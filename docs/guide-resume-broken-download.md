@@ -17,7 +17,7 @@ If it gives up and shows **Error**:
 
 Grabbit saves each download's progress as it goes, so a Windows crash, a power cut or closing Grabbit loses at most the last moments.
 
-1. Start Grabbit. The download is in the list under **Unfinished**.
+1. Start Grabbit. The download is in the list, under **Active** (or **Errors** if it failed).
 2. Select it and click **Resume**.
 
 ## When the link has expired

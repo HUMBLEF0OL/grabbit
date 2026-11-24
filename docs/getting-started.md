@@ -61,11 +61,10 @@ From top to bottom:
   - **Tasks** — add downloads, torrents, magnet links, batch downloads and videos from a page; **Link grabber**; **RSS feeds**; show the drop target; import and export the list; exit.
   - **File** — the selected download: **Stop**, **Delete**, **Delete with files**, **Resume**, **Redownload**.
   - **Downloads** — **Stop all**, **Delete completed**, **Find**, the **Scheduler**, queues, the **Speed Limiter** and **Options** (every setting, torrents' too).
-  - **View** — show or hide the categories, sort the list (**Arrange files**), **Theme**, **Interface size** (every window larger, 100 % to 200 %; **Ctrl +**, **Ctrl −** and **Ctrl 0** too), **Draw with** (OpenGL or Direct3D) and **Language**.
+  - **View** — sort the list (**Arrange files**), **Theme**, **Interface size** (every window larger, 100 % to 200 %; **Ctrl +**, **Ctrl −** and **Ctrl 0** too), **Draw with** (OpenGL or Direct3D) and **Language**.
   - **Help** — help pages and tutorials (on the website), **Keyboard shortcuts**, **Report a problem**, **Check for updates**, **About**, **Tell a friend** and **Support Grabbit** (Grabbit's page on GitHub, to star it: optional, nothing in Grabbit changes).
 - **Toolbar.** **Add**, **Resume**, **Stop**, **Stop all**, **Delete**, **Delete completed**, **Options**, **Scheduler**, **Start queue**, **Stop queue**. **Add** takes links, magnet links, `.torrent` files and video pages alike. The small arrow next to **Add**, **Start queue** and **Stop queue** opens more choices.
-- **Categories** (left). Choose what the list shows: **All downloads**, **Unfinished**, **Finished** and **Queues**, each with its categories. Drag the gap between the pane and the list to make it wider.
-- **Download list** (right). One row per download. See [The download list](download-list.md).
+- **Download list**. One row per download; the tabs above it (**All**, **Active**, **Waiting**, **Errors**, **Finished**, and **Sharing** while a torrent shares) and the **Type** button choose what it shows. See [The download list](download-list.md).
 
 ## Dark mode
 

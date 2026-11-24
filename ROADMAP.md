@@ -757,8 +757,16 @@ These ship in a later version, when they're ready.
 - 🔄 In English, the list's dates on the system's 12- or 24-hour clock
   ([#392](https://github.com/anefzaoui/misterdownloadmanager/issues/392)): in review
 - 🔄 Help: when an antivirus or VirusTotal flags MDM
-- 🔄 A torrent's upload speed, peers and share ratio as columns in the download list
-  ([#357](https://github.com/anefzaoui/misterdownloadmanager/issues/357)): the last one in review
+- 🔄 A torrent's upload speed, peers and share ratio in the download list
+  ([#357](https://github.com/anefzaoui/misterdownloadmanager/issues/357)): they are now in the
+  row's note and the details (plan 14), no longer as columns
+- 🔄 The download list redesigned; details in the list instead of per-download windows (plan 14,
+  `design/graphite/plans/14-download-list.md`). Done: the list's model (14a): view tabs (All,
+  Active, Sharing, Waiting, Errors, Finished) and a Type menu in place of the Categories tree,
+  five columns sorted by a click on their heads, Display options (row height, columns, Show
+  finished downloads), each row's state, note and hover commands, a menu by the row's state, a
+  bar for several selected rows, the empty states, Stop's question where the server can't
+  resume, F6, and Delete for a category in Options → Save to
 - 🔄 The browser extension's media list naming a file after its page, as an option: in review
 - ✅ A new look, "Graphite": a theme with its own colours, icons and typeface, the main window
   and every dialog restyled, with an optional paste bar and details pane; the plan and mockups are

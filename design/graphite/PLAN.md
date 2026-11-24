@@ -113,6 +113,14 @@ A phase is ticked when its PR is merged into `dev` on origin (00, Paperwork).
 - [x] 11 Options in the main window (complete: 11a PR 79, 11b1 PR 80, 11b2 PR 81, merged
       2026-11-19; 11c Appearance not wanted; the moved windows' help pictures retaken in the
       closing PR)
+- [ ] 14a The list's model (plan 14: views, Type menu, sort, Display options, row menus, the
+      selection bar; written, not merged)
+- [ ] 14b The list's look
+- [ ] 14c The details dock
+- [ ] 14d The progress and Done windows retired
+- [ ] 14e The dock's look
+- [ ] 14f Flyout, notifications, taskbar, When done
+- [ ] 14g The flyout's look
 
 ## What is in this folder
 

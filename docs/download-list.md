@@ -2,84 +2,70 @@
 
 [← Back to docs index](README.md)
 
-Every download, finished or not, has a row in the list. The categories on the left choose which rows you see.
+Every download, finished or not, has a row in the list. The tabs above it and the **Type** button
+choose which rows you see.
 
 The strip under the list says how many downloads it shows and how many are selected, and while
 downloads run, how many and how fast in all (the tray icon's tip says the same). When the list
-is empty it says why: nothing in this category or queue, or the column filters hide everything
-(with **Clear all filters**).
+is empty it says why, with the one thing to do about it: the first time, **Paste a link** and
+**Get the browser extension**; a search that hides every download, **Clear search**; only
+finished downloads while **Show finished downloads** is off, that switch; a tab with nothing in
+it, **Show everything**.
 
-Grabbit opens where you left it: the window's place and size, the Categories pane, its open
-branches and the category or queue you were looking at.
+Grabbit opens where you left it: the window's place and size, the tab and the type you were
+looking at, the sort and the columns.
 
-## Columns
+## Tabs and types
 
-![The download list with its columns: Source, File name, Q, Size and Status, and more to the right](images/help/list-columns.webp)
-*Click a column title to sort; its funnel filters.*
+- **All** — everything, in groups: what is downloading or stopped, what shares, what failed,
+  what waits, what is finished.
+- **Active** — downloading and stopped downloads.
+- **Sharing** — finished torrents still sent to other peers; the tab shows only while one is.
+- **Waiting** — downloads waiting in a queue (or for the download limit) for their turn.
+- **Errors** — downloads that failed.
+- **Finished** — complete downloads.
+
+Each tab says how many downloads it holds. **Type** narrows every tab to **Web files**,
+**Videos** or **Torrents** (**All types** again shows them all); its menu says how many of each
+there are. The search in the title bar narrows further, and the strip then says how many it
+shows of how many.
+
+A row shows its state and, on hover or when selected, a note: where it comes from, how far it
+stopped, how many peers a torrent has, the queue it waits in, the folder a finished one is in, or
+**Error:** and why it failed. On hover it also shows its own commands, such as **Stop**,
+**Resume**, **Retry**, **Open** and **Open folder**, and **More**, its menu.
+
+## Columns and sorting
 
 | Column | What it shows |
 |---|---|
-| **Source** | **Web** (a web server) or **Torrent**. |
-| **File name** | The file's name, after its type's icon: Windows Explorer's, or Grabbit's where the system has none. |
-| **Q** | A queue icon when the download is in a queue. |
-| **Size** | The file's size, when the server told it. |
-| **Status** | How far it is, or **Complete**, **Error** and so on. |
+| **Name** | The file's name, its state and its note. |
+| **Transfer rate** | The current speed (a sharing torrent's: what it sends, "up"). |
 | **Time left** | While it downloads. |
-| **Transfer rate** | The current speed. |
-| **Upload speed** | A torrent: what it sends to peers, while it runs. |
-| **Peers** | A torrent's connected peers while it runs, seeders and leechers alike. |
-| **Share ratio** | A torrent: what it has sent to peers against what it took. |
-| **Last try date** | When it last ran. |
-| **Added** | When you added it. |
-| **Description** | Your note from **Download file info** or **Properties**. |
+| **Size** | The file's size, when the server told it. |
+| **Added** | When you added it: the time for today, else the date. |
 
-- **Sort:** click a column title. Click again to reverse the order, and a third time to go back to the order of addition. **View → Arrange files** does the same from the menu.
-- **Move a column:** drag its title sideways.
-- **Resize a column:** drag the line between two titles; double-click it to fit the column to
-  its contents.
-- **Choose columns:** right-click any column title and tick the ones you want. **Reset columns**
-  in the same menu puts them back as they first were.
-
-Grabbit remembers the columns, their widths and the sort order.
-
-## Filters
-
-Each column title has a faint funnel. Click it to filter the list by that column:
-
-- **Source**, **Q** and **Status** offer a few values to tick, such as only **Error** under **Status**, or only **Not in a queue** under **Q**.
-- The other columns take text: type a word, and only rows whose cell contains it stay.
-
-A filtered column's funnel turns blue. To remove every filter, right-click a column title and choose **Clear all filters**. Filters last until you close Grabbit.
+- **Sort:** click a column title. Click it again to reverse the order. **Name** and **Time left**
+  start A to Z and shortest first, the others largest or newest first. Downloads with no speed or
+  no time left come last either way. In **All**, each group is sorted on its own. **View → Arrange
+  files** does the same from the menu.
+- **Display options** (at the right, above the list): **Comfortable** or **Compact** rows; which
+  of **Transfer rate**, **Time left**, **Size** and **Added** show; and **Show finished
+  downloads** (off keeps **All** to work in progress; **Finished** still lists them).
+- In a window narrower than 900 points, **Size** and **Added** fold away (Display options says
+  so); a sort by one of them goes by **Name** until it shows again.
 
 ## Categories
 
-The pane on the left has four branches:
-
-![The Categories pane: All downloads with a category per file type, Unfinished, Finished and Queues](images/help/list-categories.webp)
-*All downloads, Unfinished, Finished and Queues, each by category.*
-
-- **All downloads** — everything, with a node per category below it.
-- **Unfinished** — downloads that aren't complete yet, by category.
-- **Finished** — complete downloads, by category.
-- **Queues** — each queue; select one to see only its downloads.
-
 Each download falls into a category by its file type: **General**, **Compressed**, **Documents**, **Music**, **Programs** or **Video**. Torrents have their own **Torrents** category. Each category has its own folder, by default inside your Downloads folder (`Downloads\Compressed`, `Downloads\Video` and so on; General uses `Downloads` itself).
 
-Right-click a category for:
+Categories are set in **Options → Save to**:
 
-- **Browse** — open its folder in Explorer.
-- **Properties** — change its name, its file types and its folder. General and Torrents only change their folder. A renamed category keeps its folder; a built-in one keeps its name until you rename it.
-- **Add category...** — make your own, for example **Books** for `EPUB MOBI`. Give it a name, the file types (separated by spaces, `*` allowed) and a folder.
+- **New** — make your own, for example **Books** for `EPUB MOBI`. Give it a name, the file types (separated by spaces, `*` allowed) and a folder.
+- **Edit...** — change its name, its file types and its folder. General and Torrents only change their folder. A renamed category keeps its folder; a built-in one keeps its name until you rename it.
 - **Delete** — remove a category, your own or a built-in one (not General or Torrents). Grabbit asks what happens to its downloads: **Move its downloads to General**, or **Remove its downloads from the list** (a download that is running moves to General instead). Their files stay where they are either way. From then on, files of its types go to another category that has them, or to General.
 
-![A category's properties: its name, file types and folder](images/help/category-properties.webp)
-*Right-click a category → Properties: its name, file types and folder.*
-
 To bring the built-in categories back as they came, with their names, file types and folders, use **Options → Save to → Restore the built-in categories**. Your own categories, General and Torrents stay as they are.
-
-The top branches show how many downloads they hold. **View → Hide categories** gives the list
-the whole window.
-
 ## Dropping links and files
 
 Drag a link from a browser (or a page's text with links in it) onto the list to add it: one
@@ -87,16 +73,32 @@ link opens **Download file info**, several open **Link grabber** to choose which
 `.torrent` file to add the torrent, or a list of addresses (`.txt`, `.ef2`) to import it. The
 list is outlined while something you can drop is over it.
 
-Right-click the list's blank space for **Add new download...**, **Select all**, **Arrange files**,
-**Clear all filters** and **Delete completed**.
+Right-click the list's blank space for **Add new download...**, **Select all**, **Arrange files**
+and **Delete completed**.
 
 ## Opening a download
 
-- **Double-click** or press **Enter** on an unfinished download to see its progress window.
-- On a finished download, double-click shows its **Properties**. To open the file instead, right-click any download and choose **On double-click → Open**.
+- A click on a row shows its details under the list (for now, in the **Details** pane).
+- **Double-click** or press **Enter**: a finished download opens its file (its folder when it has
+  no one main file, or the file was moved or deleted); an unfinished one shows its progress window.
 - **Alt+Enter** always opens **Properties**.
 
-The right-click menu has everything you can do with a download: **Open**, **Open with...**, **Open folder**, **Move/Rename...**, **Redownload**, **Resume**, **Stop**, **Copy address** (**Ctrl+C**; a torrent has **Copy magnet link** instead), **Refresh download address...**, **Verify checksum...**, **Delete**, **Add to queue** and **Properties**. **Open folder** is there once the download is finished, or for a torrent while it downloads.
+The right-click menu (also **Shift+F10**, the Menu key, or a row's **More**) starts with what the
+download needs most: **Stop** while it runs, **Resume** when stopped or waiting, **Retry** or
+**Refresh download address...** after an error, **Stop sharing** for a sharing torrent, **Open**
+when finished. Then **Open folder**, the queue items (**Add to queue**, or **Move to queue** and
+**Remove from queue**), **Copy address** (**Ctrl+C**; a torrent has **Copy magnet link** instead),
+**Open with...**, **Move/Rename...**, **Redownload**, **Verify checksum...**, **Extract**,
+**Properties**, **Delete** and **Delete with files**. A running download can't be deleted: stop it
+first (a sharing torrent can).
+
+With two or more downloads selected, a bar under the list says how many and offers what they
+allow together: **Stop**, **Resume**, **Stop sharing**, **Remove from queue**, **Add to queue**,
+**Delete** (the ones not downloading) and **Clear the selection**. The right-click menu then acts
+on all of them too.
+
+Stopping a download whose server can't resume asks first: **Keep downloading** or **Stop anyway**
+(it would start over from the beginning).
 
 ## Properties
 

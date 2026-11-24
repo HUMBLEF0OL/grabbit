@@ -32,7 +32,7 @@ In the paste bar's address box, **Enter** does what its button says, **Esc** lea
 
 | Keys | What they do |
 |---|---|
-| **Enter** | Open the selected download (a double-click follows right-click → **On double-click**) |
+| **Enter** | Open the selected download: a finished one's file (its folder without one main file), an unfinished one's progress window; a double-click does the same |
 | **Alt+Enter** | **Properties** of the selected download |
 | **Ctrl+M** or **F2** | Move or rename the selected download |
 | **Shift+F10** or the **Menu** key | Open the selected download's menu |

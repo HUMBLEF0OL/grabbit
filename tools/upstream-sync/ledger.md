@@ -25,6 +25,15 @@ Fork changes a later pick may conflict with (port those picks by hand, naming th
   `picked_gone`, `looking`, `folder_gone`), and `opening` keeps the file being opened with its
   `launch::Asked<PathBuf, Opened>`. `chrome.rs`'s popup gives the keys back to its opener on
   Escape, holds the Enter or Space that opened it, and resets on a fresh opening.
+- Plan 14a: the Categories tree, its views (`app::View`'s Cat, Unfinished, Finished, Queue) and
+  the list's column chooser, drag, resize and column filters are gone; `app::View` is now
+  `views::View` (All, Active, Sharing, Waiting, Errors, Finished) with `views::TypeFilter`, saved
+  as `Settings::saved_view` (the list file's `columns` layout and `settings.view` are no longer
+  read). The list keeps five columns (Name, Transfer rate, Time left, Size, Added): upstream
+  #357's Peers, Share ratio and Upload speed columns were dropped (their numbers are in the row's
+  note and, from 14c, the dock), as were Q, Status, Last try date, Description and Source. The
+  "On double-click" choice (`double_click_open`) is gone; `App::start` takes a three-way `Show`.
+  Find's Status and Source chips went (`find::field` no longer takes the list's state).
 
 | upstream | status | date | ref | upstream subject | note |
 |---|---|---|---|---|---|

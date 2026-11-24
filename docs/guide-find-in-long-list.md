@@ -24,25 +24,17 @@ Click the funnel at the end of the **Find** field. Under **Match in**, tick wher
 
 **Match case** tells capitals apart. **Match whole word only** skips matches inside a longer word (`setup` finds `my setup.exe`, not `setup2.exe`).
 
-The same menu shows only some downloads by **Status** (Downloading, Stopped, Waiting, Complete, Error) and **Source** (Web, Torrent): click a chip to hide or show those. They are the column filters below, so a filter set on a column title shows here too. A dot on the funnel means something narrows the list; **Clear all** shows everything again. **Esc** closes the menu.
+A dot on the funnel means a choice other than the defaults is set; **Clear all** puts them back. **Esc** closes the menu.
 
-## Filter the list
+## Narrow it down with the tabs, types and sorting
 
-Each column title has a faint funnel. Click it to keep only some rows:
-
-- On **Status**, tick only **Error** to see the downloads that failed.
-- On **Source**, tick only **Torrent**.
-- On **Q**, tick **In a queue** or **Not in a queue**.
-- On **File name**, **Description** and the other columns, type a word.
-
-A filtered column's funnel turns blue. Right-click a column title and choose **Clear all filters**, or **Clear all** in the **Find** field's funnel menu, to see everything again.
-
-## Narrow it down with categories and sorting
-
-- Click **Unfinished** or **Finished** in the categories, or a category such as **Video**, to see only those downloads.
-- Click a column title to sort: **Added** for the newest, **Size** for the biggest, **File name** for A to Z. Click again to reverse.
+- Click a tab above the list: **Errors** for the downloads that failed, **Waiting** for the ones in a queue, **Finished**, **Active** and so on. Each says how many it holds.
+- Click **Type** and choose **Web files**, **Videos** or **Torrents** to see only those, in every tab.
+- **Display options → Show finished downloads** off keeps **All** to work in progress.
+- Click a column title to sort: **Added** for the newest, **Size** for the biggest, **Name** for A to Z. Click again to reverse.
 - With the list selected, type the first letters of a name to jump straight to it.
 
+When **F3** finds a match the tab or the type hides, the list goes to **All** and **All types** to show it.
 ## Next steps
 
 - [The download list in detail →](download-list.md)

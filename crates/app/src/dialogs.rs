@@ -1714,21 +1714,22 @@ fn done_shown(looking: bool, waited: std::time::Duration) -> (bool, bool) {
     (!looking || waited >= DONE_LOOK_WAIT, !looking)
 }
 
-/// What the Done window learns off its thread once it is made (plan 13a).
-struct Looked {
+/// What the Done window learns off its thread once it is made (plan 13a); the list's main-file
+/// cache too (plan 14a).
+pub(crate) struct Looked {
     /// Where it looked (the download's place then: a drag out may have moved it since).
-    at: PathBuf,
+    pub(crate) at: PathBuf,
     /// A folder download's files (None: `at` is the file).
-    files: Option<Vec<(PathBuf, u64)>>,
+    pub(crate) files: Option<Vec<(PathBuf, u64)>>,
     /// Why the main file (a folder without one: the folder) can't open: it isn't there.
-    gone: Option<String>,
+    pub(crate) gone: Option<String>,
     /// The folder Open folder would show isn't there either.
-    folder_gone: bool,
+    pub(crate) folder_gone: bool,
 }
 
 /// [`Looked`] for a download at `path` (`files` lists a folder download's files, reading the
 /// disk; None: `path` is the file). On a thread other than the window's.
-fn look_done(
+pub(crate) fn look_done(
     path: PathBuf,
     moved_away: bool,
     files: impl FnOnce() -> Option<Vec<(PathBuf, u64)>>,
@@ -1767,7 +1768,7 @@ fn follow(f: &mut PathBuf, from: &Path, to: &Path) {
 }
 
 /// Why Open folder can't show a download: its folder `dir` isn't there any more.
-fn folder_gone_text(dir: &Path) -> String {
+pub(crate) fn folder_gone_text(dir: &Path) -> String {
     crate::i18n::fmt(
         // i18n: Open folder of a download whose folder is gone; {folder} = the folder
         crate::i18n::t("{folder} isn't there any more. It was moved, renamed or deleted."),
@@ -3732,6 +3733,10 @@ pub struct Confirm {
     text: String,
     /// The icon tile before the question (Redownload's `gx-refresh`), where the mockup has one.
     icon: Option<&'static str>,
+    /// Its own answers instead of Yes and No: (the one that does it, the one that doesn't);
+    /// the one that doesn't is then the default, Enter and Escape alike, and comes first (the
+    /// list's can't-resume question: Keep downloading, Stop anyway).
+    answers: Option<(&'static str, &'static str)>,
 }
 
 impl Confirm {
@@ -3740,6 +3745,15 @@ impl Confirm {
             title,
             text,
             icon: None,
+            answers: None,
+        }
+    }
+
+    /// With `yes` (`Done`) and `no` (closed, the default) as its buttons.
+    pub fn answers(self, yes: &'static str, no: &'static str) -> Self {
+        Confirm {
+            answers: Some((yes, no)),
+            ..self
         }
     }
 
@@ -3759,6 +3773,7 @@ impl Confirm {
         const W: f32 = 480.0;
         const BODY: f32 = 72.0;
         let icon = self.icon;
+        let answers = self.answers;
         question(
             ctx,
             &key,
@@ -3793,13 +3808,14 @@ impl Confirm {
                 );
                 grow_to(ui.ctx(), &key, lines, 3);
                 let o = o + vec2(0.0, extra);
-                // Enter Yes, Escape No, as before.
-                let pressed = winui::footer(
-                    ui,
-                    o,
-                    W,
-                    BODY,
-                    &mut [
+                // Enter Yes, Escape No, as before; with its own answers, the one that doesn't
+                // first, Enter and Escape both.
+                let (yes, no) = match answers {
+                    None => (0, 1),
+                    Some(_) => (1, 0),
+                };
+                let mut buttons = match answers {
+                    None => [
                         FooterItem::Button(
                             FooterButton::new("Yes", ButtonKind::Default).enter(true),
                         ),
@@ -3807,10 +3823,19 @@ impl Confirm {
                             FooterButton::new("No", ButtonKind::Normal).escape(true),
                         ),
                     ],
-                );
-                if pressed == Some(1) {
+                    Some((y, n)) => [
+                        FooterItem::Button(
+                            FooterButton::new(n, ButtonKind::Default)
+                                .enter(true)
+                                .escape(true),
+                        ),
+                        FooterItem::Button(FooterButton::new(y, ButtonKind::Normal)),
+                    ],
+                };
+                let pressed = winui::footer(ui, o, W, BODY, &mut buttons);
+                if pressed == Some(no) {
                     Outcome::Closed
-                } else if pressed == Some(0) {
+                } else if pressed == Some(yes) {
                     Outcome::Done(())
                 } else {
                     Outcome::Open

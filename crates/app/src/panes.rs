@@ -219,30 +219,51 @@ pub fn paste_bar(
     event.or(download.clicked().then_some(PasteEvent::Submit))
 }
 
-/// One of the main window's Tab stops (Tab_Stop).
+/// One of the main window's Tab stops (Tab_Stop), in the Tab order of plan 14's Keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
     /// The paste bar's address field.
     Paste,
-    /// The Categories tree.
-    Tree,
-    /// The download list.
+    /// The list pane's view tabs (one stop, arrows move).
+    Header,
+    /// The Type button.
+    Type,
+    /// Display options.
+    Display,
+    /// The column heads, a Sort toolbar (one stop, arrows move).
+    Sort,
+    /// The download list (or an empty state's buttons).
     List,
+    /// The selection bar, while two or more rows are selected (one stop, arrows move).
+    Bar,
 }
 
-/// The next Tab stop from `from` (`back`: Shift+Tab) among the shown parts (`paste`: the paste
-/// bar, `tree`: the Categories pane; the list is always shown), in the order Paste → Tree →
-/// List → Paste; a hidden stop is skipped. None when there is nowhere to go (only the list).
-pub fn next_stop(from: Stop, back: bool, paste: bool, tree: bool) -> Option<Stop> {
-    const ORDER: [Stop; 3] = [Stop::Paste, Stop::Tree, Stop::List];
-    let shown = |s: Stop| match s {
+/// The stops in Tab order.
+pub const ORDER: [Stop; 7] = [
+    Stop::Paste,
+    Stop::Header,
+    Stop::Type,
+    Stop::Display,
+    Stop::Sort,
+    Stop::List,
+    Stop::Bar,
+];
+
+/// Is `s` shown: the paste field with the paste bar (`paste`), the selection bar while it is
+/// (`bar`), the list pane's own stops always.
+fn stop_shown(s: Stop, paste: bool, bar: bool) -> bool {
+    match s {
         Stop::Paste => paste,
-        Stop::Tree => tree,
-        Stop::List => true,
-    };
+        Stop::Bar => bar,
+        _ => true,
+    }
+}
+
+/// The next Tab stop from `from` (`back`: Shift+Tab) among the shown ones, in [`ORDER`] round;
+/// a hidden stop is skipped.
+pub fn next_stop(from: Stop, back: bool, paste: bool, bar: bool) -> Option<Stop> {
     let at = ORDER.iter().position(|s| *s == from)?;
     let n = ORDER.len();
-    // Every stop passed on the way is hidden.
     (1..n)
         .map(|step| {
             if back {
@@ -252,57 +273,98 @@ pub fn next_stop(from: Stop, back: bool, paste: bool, tree: bool) -> Option<Stop
             }
         })
         .map(|k| ORDER[k])
-        .find(|s| shown(*s))
+        .find(|s| stop_shown(*s, paste, bar))
 }
 
-/// What the main window's Tab rotation reads from `App` in a frame.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TabState {
-    /// The paste bar is shown.
-    pub paste: bool,
-    /// The Categories pane is shown.
-    pub tree: bool,
-    /// The tree has the keys (`App::tree_keys`).
-    pub tree_keys: bool,
-    /// A menu or a popup menu of the main window is open.
-    pub menu_open: bool,
-    /// The list's filter box is open.
-    pub filter_open: bool,
-    /// The open filter box's first and last controls, from its last frame drawn
-    /// (`ListState::filter_ends`): Tab goes round between them.
-    pub filter_ends: Option<(egui::Id, egui::Id)>,
-}
+/// F6's parts, round: the paste bar, the list pane's header (its view tabs), the list, the
+/// selection bar (from 14c the dock); a part that isn't shown is skipped. The toolbar and the
+/// title bar take no keys of their own yet, so F6 doesn't stop there.
+pub const REGIONS: [Stop; 4] = [Stop::Paste, Stop::Header, Stop::List, Stop::Bar];
 
-/// The stop that has the keys now: the paste field when it has egui's focus (the bar shown),
-/// else the tree when it has the keys (the pane shown), else the list.
-pub fn current_stop(ctx: &egui::Context, s: &TabState) -> Stop {
-    if s.paste && ctx.memory(|m| m.has_focus(paste_field_id())) {
-        Stop::Paste
-    } else if s.tree && s.tree_keys {
-        Stop::Tree
-    } else {
-        Stop::List
+/// The part `s` belongs to for F6: Type, Display options and the Sort toolbar are the header's.
+fn region_of(s: Stop) -> Stop {
+    match s {
+        Stop::Type | Stop::Display | Stop::Sort => Stop::Header,
+        s => s,
     }
 }
 
-/// Tab and Shift+Tab in the main window, before any of its widgets is laid out: the stop Tab
-/// moved the keys to from `from` ([`current_stop`]). Moving to the paste field asks it to take
-/// the focus (`focus_next`); moving to the tree or the list takes the focus from it. The caller
-/// gives the tree or the list the keys.
+/// F6 (Shift+F6 `back`) from `from`: the next shown part's first stop.
+pub fn next_region(from: Stop, back: bool, paste: bool, bar: bool) -> Stop {
+    let at = REGIONS
+        .iter()
+        .position(|s| *s == region_of(from))
+        .unwrap_or(2);
+    let n = REGIONS.len();
+    (1..=n)
+        .map(|step| {
+            if back {
+                (at + n - step) % n
+            } else {
+                (at + step) % n
+            }
+        })
+        .map(|k| REGIONS[k])
+        .find(|s| stop_shown(*s, paste, bar))
+        .unwrap_or(Stop::List)
+}
+
+/// What the main window's Tab rotation reads from `App` in a frame.
+#[derive(Clone, Copy, Debug)]
+pub struct TabState {
+    /// The paste bar is shown.
+    pub paste: bool,
+    /// The selection bar is shown (two or more rows selected).
+    pub bar: bool,
+    /// The list pane's stop that has the keys when the paste field hasn't (`App::list_stop`).
+    pub stop: Stop,
+    /// A menu or a popup menu of the main window is open.
+    pub menu_open: bool,
+    /// Find's dropdown is open.
+    pub filter_open: bool,
+    /// The open dropdown's first and last controls, from its last frame drawn: Tab goes round
+    /// between them.
+    pub filter_ends: Option<(egui::Id, egui::Id)>,
+}
+
+impl Default for TabState {
+    fn default() -> Self {
+        TabState {
+            paste: false,
+            bar: false,
+            stop: Stop::List,
+            menu_open: false,
+            filter_open: false,
+            filter_ends: None,
+        }
+    }
+}
+
+/// The stop that has the keys now: the paste field when it has egui's focus (the bar shown),
+/// else the list pane's stop that has them (the list when that one isn't shown).
+pub fn current_stop(ctx: &egui::Context, s: &TabState) -> Stop {
+    if s.paste && ctx.memory(|m| m.has_focus(paste_field_id())) {
+        Stop::Paste
+    } else if s.stop == Stop::Paste || !stop_shown(s.stop, s.paste, s.bar) {
+        Stop::List
+    } else {
+        s.stop
+    }
+}
+
+/// Tab and Shift+Tab (and F6, Shift+F6: [`next_region`]) in the main window, before any of its
+/// widgets is laid out: the stop the keys moved to from `from` ([`current_stop`]). Moving to the
+/// paste field asks it to take the focus (`focus_next`); moving to another stop takes the focus
+/// from it. The caller gives that stop the keys.
 ///
-/// - The list's filter box is open (no menu): Tab goes round its controls as before the paste
-///   bar and the details pane ([`filter_box_tab`]); no stop moves.
-/// - Another widget has egui's focus (a filter box's control, the Download button from a
-///   screen reader): Tab is egui's, as before the paste bar.
+/// - Find's dropdown is open (no menu): Tab goes round its controls ([`filter_box_tab`]); no
+///   stop moves.
+/// - Another widget has egui's focus (a dropdown's control, a button from a screen reader): Tab
+///   is egui's.
 /// - A menu, a popup menu or the history list is open: no move. With nothing focused, egui's
-///   own move is cancelled, so the field (or a details pane button) does not take the focus
-///   behind it.
-/// - Only the list is shown: no move, and Tab is not consumed. With nothing focused, egui's own
-///   move is cancelled, so a details pane button (or the empty list's link) does not take the
-///   focus.
-/// - Else Tab and Shift+Tab are consumed and egui's own move is cancelled: with nothing focused
-///   it would give the first focusable widget (the field, or the details pane's first button)
-///   the focus. The bar hidden, this is the tree ↔ list toggle of before.
+///   own move is cancelled, so the field does not take the focus behind it.
+/// - Else the key is consumed and egui's own move is cancelled: with nothing focused it would
+///   give the first focusable widget (the field) the focus.
 pub fn tab_keys(ctx: &egui::Context, st: &mut PasteBar, s: TabState, from: Stop) -> Option<Stop> {
     let field = paste_field_id();
     let focused = ctx.memory(|m| m.focused());
@@ -323,33 +385,29 @@ pub fn tab_keys(ctx: &egui::Context, st: &mut PasteBar, s: TabState, from: Stop)
     if s.filter_open {
         return None;
     }
-    // Every stop is reached both ways round: none forward is none at all, and Tab stays in the
-    // input as before. With nothing focused, egui's own move is cancelled all the same.
-    if next_stop(from, false, s.paste, s.tree).is_none() {
-        if focused.is_none() {
-            cancel();
-        }
-        return None;
-    }
-    let (tab, back) = ctx.input_mut(|i| {
-        // Shift+Tab first: Tab's pattern (no modifiers) matches Shift+Tab too.
+    let (tab, back, f6, f6_back) = ctx.input_mut(|i| {
+        // Shift first: the plain pattern (no modifiers) matches Shift too.
         let back = i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
         let fwd = i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
-        (fwd || back, back)
+        let f6_back = i.consume_key(egui::Modifiers::SHIFT, egui::Key::F6);
+        let f6 = i.consume_key(egui::Modifiers::NONE, egui::Key::F6);
+        (fwd || back, back, f6 || f6_back, f6_back)
     });
-    if !tab {
+    let to = if f6 {
+        next_region(from, f6_back, s.paste, s.bar)
+    } else if tab {
+        next_stop(from, back, s.paste, s.bar)?
+    } else {
         return None;
-    }
+    };
     cancel();
-    let to = next_stop(from, back, s.paste, s.tree)?;
     match to {
         Stop::Paste => st.focus_next = true,
-        Stop::Tree | Stop::List => st.leave(ctx),
+        _ => st.leave(ctx),
     }
     Some(to)
 }
-
-/// Tab at an end of the list's open filter box (`s.filter_ends`): Tab on its last control gives
+/// Tab at an end of Find's open dropdown (`s.filter_ends`): Tab on its last control gives
 /// its first the focus, Shift+Tab on its first gives its last; with nothing (or the paste
 /// field) focused, Tab enters the box at its first control and Shift+Tab at its last. Between
 /// its controls egui's own order moves the focus, which stays in the box. Without this, egui's
@@ -2034,125 +2092,63 @@ mod tests {
         ]
     }
 
-    /// Paste → Tree → List → Paste forward, the other way back; a hidden stop is skipped; with
-    /// only the list there is nowhere to go.
+    /// Plan 14a's Tab order: paste field, view tabs, Type, Display options, Sort, list,
+    /// selection bar, round; the paste bar and the selection bar skipped while hidden.
     #[test]
     fn next_stop_goes_round_the_shown_stops() {
-        use Stop::{List, Paste, Tree};
-        let all = |from, back| next_stop(from, back, true, true);
-        assert_eq!(
-            [all(Paste, false), all(Tree, false), all(List, false)],
-            [Some(Tree), Some(List), Some(Paste)]
-        );
-        assert_eq!(
-            [all(Paste, true), all(Tree, true), all(List, true)],
-            [Some(List), Some(Paste), Some(Tree)]
-        );
-        // The paste bar hidden: the tree and the list, as before it.
-        for back in [false, true] {
-            assert_eq!(next_stop(Tree, back, false, true), Some(List));
-            assert_eq!(next_stop(List, back, false, true), Some(Tree));
-            // The Categories pane hidden: the field and the list.
-            assert_eq!(next_stop(Paste, back, true, false), Some(List));
-            assert_eq!(next_stop(List, back, true, false), Some(Paste));
-            // Only the list.
-            assert_eq!(next_stop(List, back, false, false), None);
-        }
-    }
-
-    /// Property 9 for one `(from, back, paste, tree)`: a hidden stop is never returned; from a
-    /// shown stop, `back`'s way round visits every shown stop once before coming back to it, the
-    /// other way returns the start, the bar hidden it is Tree ↔ List and with only the list there
-    /// is nowhere to go.
-    fn check_rotation(
-        from: Stop,
-        back: bool,
-        paste: bool,
-        tree: bool,
-    ) -> Result<(), proptest::test_runner::TestCaseError> {
-        use proptest::{prop_assert, prop_assert_eq};
-        let shown = |s: Stop| match s {
-            Stop::Paste => paste,
-            Stop::Tree => tree,
-            Stop::List => true,
+        use Stop::*;
+        let round = |paste, bar, back| {
+            let mut at = List;
+            let mut seen = vec![at];
+            loop {
+                at = next_stop(at, back, paste, bar).expect("a stop to go to");
+                if at == List {
+                    break;
+                }
+                seen.push(at);
+            }
+            seen
         };
-        let stops: Vec<Stop> = [Stop::Paste, Stop::Tree, Stop::List]
-            .into_iter()
-            .filter(|s| shown(*s))
-            .collect();
-        let to = next_stop(from, back, paste, tree);
-        if let Some(t) = to {
-            prop_assert!(shown(t), "{t:?} is hidden");
-        }
-        if !shown(from) {
-            return Ok(());
-        }
-        if stops.len() == 1 {
-            prop_assert_eq!(to, None, "only the list");
-            return Ok(());
-        }
-        if !paste {
-            let other = if from == Stop::Tree {
-                Stop::List
-            } else {
-                Stop::Tree
-            };
-            prop_assert_eq!(to, Some(other), "the bar hidden: Tree <-> List");
-        }
-        // Round from `from`: every shown stop once, then `from` again.
-        let mut seen = vec![from];
-        let mut at = from;
-        for _ in 1..stops.len() {
-            at = next_stop(at, back, paste, tree).expect("a stop to go to");
-            prop_assert!(!seen.contains(&at), "{at:?} twice in {seen:?}");
-            seen.push(at);
-        }
-        prop_assert_eq!(seen.len(), stops.len());
-        prop_assert_eq!(
-            next_stop(at, back, paste, tree),
-            Some(from),
-            "back to the start"
+        assert_eq!(
+            round(true, true, false),
+            [List, Bar, Paste, Header, Type, Display, Sort]
         );
-        // There and back again.
-        let there = to.expect("a stop to go to");
-        prop_assert_eq!(next_stop(there, !back, paste, tree), Some(from));
-        Ok(())
-    }
-
-    /// Property 9 over the whole input space (24 cases).
-    #[test]
-    fn the_tab_rotation_holds_for_every_input() {
-        for from in [Stop::Paste, Stop::Tree, Stop::List] {
-            for back in [false, true] {
-                for paste in [false, true] {
-                    for tree in [false, true] {
-                        if let Err(e) = check_rotation(from, back, paste, tree) {
-                            panic!("{from:?} back={back} paste={paste} tree={tree}: {e}");
-                        }
+        assert_eq!(
+            round(true, true, true),
+            [List, Sort, Display, Type, Header, Paste, Bar]
+        );
+        assert_eq!(
+            round(false, false, false),
+            [List, Header, Type, Display, Sort]
+        );
+        // There and back again, from every shown stop.
+        for paste in [false, true] {
+            for bar in [false, true] {
+                for from in ORDER.into_iter().filter(|s| stop_shown(*s, paste, bar)) {
+                    for back in [false, true] {
+                        let to = next_stop(from, back, paste, bar).unwrap();
+                        assert!(stop_shown(to, paste, bar));
+                        assert_eq!(next_stop(to, !back, paste, bar), Some(from));
                     }
                 }
             }
         }
     }
 
-    // Feature: paste-bar-details-pane, Property 9: Tab rotation.
-    // **Validates: Requirements 10.1, 10.2, 10.3, 10.4, 10.5**
-    proptest::proptest! {
-        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(100))]
-        /// For any shown sets: the way round visits every shown stop once, forward then back
-        /// returns the start, a hidden stop is never returned, the bar hidden it is Tree <-> List
-        /// and with only the list it is None.
-        #[test]
-        fn next_stop_rotates_among_the_shown_stops(
-            from in proptest::sample::select(vec![Stop::Paste, Stop::Tree, Stop::List]),
-            back in proptest::prelude::any::<bool>(),
-            paste in proptest::prelude::any::<bool>(),
-            tree in proptest::prelude::any::<bool>(),
-        ) {
-            check_rotation(from, back, paste, tree)?;
-        }
+    /// F6 goes round the parts: paste bar, header, list, selection bar; from Type, Display
+    /// options or Sort it goes on from the header; hidden parts are skipped.
+    #[test]
+    fn f6_goes_round_the_parts() {
+        use Stop::*;
+        assert_eq!(next_region(Paste, false, true, true), Header);
+        assert_eq!(next_region(Header, false, true, true), List);
+        assert_eq!(next_region(Sort, false, true, true), List);
+        assert_eq!(next_region(List, false, true, true), Bar);
+        assert_eq!(next_region(Bar, false, true, true), Paste);
+        assert_eq!(next_region(List, false, false, false), Header);
+        assert_eq!(next_region(Header, true, false, false), List);
+        assert_eq!(next_region(Type, true, true, false), Paste);
     }
-
     /// The main window's parts that take the keys, as `App::paint` has them.
     #[derive(Default)]
     struct Window {
@@ -2171,7 +2167,7 @@ mod tests {
     }
 
     /// One frame of the window: the Tab rotation before any widget (when `rotate`, as
-    /// `App::tab_keys` gives the tree or the list the keys), the band while shown, then the
+    /// `App::tab_keys` gives a list pane stop the keys), the band while shown, then the
     /// filter box's text box and Close while open (their ids kept as the list keeps them), then
     /// a button as the details pane's. Where Tab moved the keys.
     fn window(
@@ -2196,7 +2192,7 @@ mod tests {
                 if let Some(t) = to
                     && t != Stop::Paste
                 {
-                    win.s.tree_keys = t == Stop::Tree;
+                    win.s.stop = t;
                 }
             }
             if win.s.paste {
@@ -2222,10 +2218,10 @@ mod tests {
         ctx.memory(|m| m.has_focus(paste_field_id()))
     }
 
-    /// Tab from the tree with nothing focused gives the list the keys and egui's focus to no
-    /// widget (egui alone gives it to the first focusable one, the paste field); Tab from the
-    /// list focuses the field, Tab from the field gives the tree the keys and takes the focus
-    /// from the field, Shift+Tab from the tree focuses the field again.
+    /// Tab from Sort with nothing focused gives the list the keys and egui's focus to no widget
+    /// (egui alone gives it to the first focusable one, the paste field); Tab from the list
+    /// focuses the field (the selection bar hidden), Tab from the field gives the view tabs the
+    /// keys and takes the focus from the field, Shift+Tab from them focuses the field again.
     #[test]
     fn tab_rotates_and_keeps_egui_focus_off_the_field_on_the_way() {
         let _fonts = crate::theme::font_tests();
@@ -2233,8 +2229,7 @@ mod tests {
         let shift_tab = || vec![key(egui::Key::Tab, egui::Modifiers::SHIFT)];
         let shown = TabState {
             paste: true,
-            tree: true,
-            tree_keys: true,
+            stop: Stop::Sort,
             ..Default::default()
         };
         // Without the rotation, egui's Tab focuses the field: the case it guards.
@@ -2260,52 +2255,49 @@ mod tests {
             !field_focused(&ctx),
             "Tab to the list leaves the field alone"
         );
-        assert!(!win.s.tree_keys);
+        assert_eq!(win.s.stop, Stop::List);
 
         assert_eq!(window(&ctx, &mut win, tab(), true), Some(Stop::Paste));
         assert!(field_focused(&ctx), "Tab to the field focuses it");
         window(&ctx, &mut win, vec![], true);
-        assert_eq!(window(&ctx, &mut win, tab(), true), Some(Stop::Tree));
+        assert_eq!(window(&ctx, &mut win, tab(), true), Some(Stop::Header));
         assert!(!field_focused(&ctx), "Tab from the field takes its focus");
-        assert!(win.s.tree_keys);
         window(&ctx, &mut win, vec![], true);
         assert!(!field_focused(&ctx));
         assert_eq!(window(&ctx, &mut win, shift_tab(), true), Some(Stop::Paste));
-        assert!(field_focused(&ctx), "Shift+Tab from the tree");
+        assert!(field_focused(&ctx), "Shift+Tab from the view tabs");
     }
 
-    /// The paste bar hidden, Tab toggles the tree and the list as before it; with the
-    /// Categories pane hidden too, Tab is not consumed and gives egui's focus to no widget (not
-    /// the details pane's button drawn after the list); under an open menu, no move either.
+    /// The paste bar hidden, Tab goes round the list pane's stops, the selection bar among them
+    /// while it shows; F6 moves by parts; under an open menu nothing moves and no widget takes
+    /// the focus.
     #[test]
-    fn with_the_bar_hidden_tab_toggles_the_tree_and_the_list() {
+    fn with_the_bar_hidden_tab_goes_round_the_list_pane() {
         let ctx = egui::Context::default();
         let mut win = Window {
             s: TabState {
-                tree: true,
-                tree_keys: true,
+                stop: Stop::List,
+                bar: true,
                 ..Default::default()
             },
             ..Default::default()
         };
         let tab = || vec![press(egui::Key::Tab)];
-        assert_eq!(window(&ctx, &mut win, tab(), true), Some(Stop::List));
-        assert_eq!(window(&ctx, &mut win, tab(), true), Some(Stop::Tree));
+        assert_eq!(window(&ctx, &mut win, tab(), true), Some(Stop::Bar));
+        assert_eq!(window(&ctx, &mut win, tab(), true), Some(Stop::Header));
         let shift_tab = vec![key(egui::Key::Tab, egui::Modifiers::SHIFT)];
-        assert_eq!(window(&ctx, &mut win, shift_tab, true), Some(Stop::List));
-        let focused = |ctx: &egui::Context| ctx.memory(|m| m.focused());
-        win.s.tree = false;
-        assert_eq!(window(&ctx, &mut win, tab(), true), None);
-        assert!(
-            ctx.input(|i| i.key_pressed(egui::Key::Tab)),
-            "left as it was"
+        assert_eq!(window(&ctx, &mut win, shift_tab, true), Some(Stop::Bar));
+        assert_eq!(
+            window(&ctx, &mut win, vec![press(egui::Key::F6)], true),
+            Some(Stop::Header)
         );
-        window(&ctx, &mut win, vec![], true);
-        assert!(win.after.is_some(), "the pane's button drawn");
-        assert_eq!(focused(&ctx), None, "only the list: no widget focused");
-        // A menu open: no move either.
+        assert_eq!(
+            window(&ctx, &mut win, vec![press(egui::Key::F6)], true),
+            Some(Stop::List)
+        );
+        let focused = |ctx: &egui::Context| ctx.memory(|m| m.focused());
+        // A menu open: no move.
         win.s = TabState {
-            tree: true,
             menu_open: true,
             ..Default::default()
         };
@@ -2313,8 +2305,7 @@ mod tests {
         window(&ctx, &mut win, vec![], true);
         assert_eq!(focused(&ctx), None, "a menu open: no widget focused");
     }
-
-    /// An open filter box keeps Tab among its controls, both ways round, with the paste bar
+    /// Find's open dropdown keeps Tab among its controls, both ways round, with the paste bar
     /// shown or not and a details pane button drawn after the box: Tab past its last control
     /// (Close) reaches its first again, Shift+Tab before its first reaches Close (as on `dev`),
     /// and with nothing focused Tab enters it at its first control and Shift+Tab at Close. No
@@ -2328,7 +2319,6 @@ mod tests {
             let mut win = Window {
                 s: TabState {
                     paste,
-                    tree: true,
                     filter_open: true,
                     ..Default::default()
                 },

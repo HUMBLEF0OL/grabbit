@@ -297,32 +297,6 @@ caption = "1 the queues, 2 Download limits, 3 the queue's schedule, 4 its files.
 # ---- Download list ------------------------------------------------------------------------------
 
 [[shot]]
-id = "list-columns"
-page = "download-list.md"
-under = "Columns"
-take = "@main"
-crop = [224, 148, 0, 310]
-alt = "The download list with its columns: Source, File name, Q, Size and Status, and more to the right"
-caption = "Click a column title to sort; its funnel filters."
-
-[[shot]]
-id = "list-categories"
-page = "download-list.md"
-under = "Categories"
-take = "@main"
-crop = { around = ["Tree:Categories"], pad = 0 }
-alt = "The Categories pane: All downloads with a category per file type, Unfinished, Finished and Queues"
-caption = "All downloads, Unfinished, Finished and Queues, each by category."
-
-[[shot]]
-id = "category-properties"
-page = "download-list.md"
-under = "Categories"
-take = "category:music"
-alt = "A category's properties: its name, file types and folder"
-caption = "Right-click a category → Properties: its name, file types and folder."
-
-[[shot]]
 id = "properties"
 page = "download-list.md"
 under = "Properties"

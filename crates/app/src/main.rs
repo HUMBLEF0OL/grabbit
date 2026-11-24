@@ -71,6 +71,7 @@ mod tray;
 mod update;
 mod videodlg;
 mod videolookup;
+mod views;
 mod wake;
 mod webmark;
 mod whereis;
