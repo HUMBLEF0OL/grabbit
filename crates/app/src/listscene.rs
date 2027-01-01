@@ -63,6 +63,7 @@ pub struct Kept {
     pub selection: crate::selection::Selection,
     pub scroll: f32,
     pub dock: Option<u64>,
+    pub dock_tab: crate::progress::dock::Tab,
     /// The window's size before the scene made it narrow (maximized: the one under that).
     pub size: Option<egui::Vec2>,
     /// It was maximized then.
@@ -73,7 +74,81 @@ pub struct Scene {
     board: Board,
     items: Vec<Item>,
     now: Vec<(u64, Now)>,
+    /// The download `+dock:` opens the dock on.
+    pub docked: Option<DockLook>,
     pub kept: Kept,
+}
+
+/// A state the dock is pictured in (`/show dock:<state>`, plan 14c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Docked {
+    Running,
+    Torrent,
+    Video,
+    Error,
+    Expired,
+    Done,
+    DoneNoMain,
+    Moved,
+    FolderGone,
+    TorrentDone,
+    Notice,
+    Merging,
+    Helper,
+    Joining,
+    Stopped,
+    UnknownSize,
+    Waiting,
+    Finishing,
+    Checking,
+    Sharing,
+    WebPage,
+    Service,
+    CantResume,
+}
+
+impl Docked {
+    pub const ALL: [(&'static str, Docked); 23] = [
+        ("running", Docked::Running),
+        ("torrent", Docked::Torrent),
+        ("video", Docked::Video),
+        ("error", Docked::Error),
+        ("expired", Docked::Expired),
+        ("done", Docked::Done),
+        ("done-nomain", Docked::DoneNoMain),
+        ("moved", Docked::Moved),
+        ("folder-gone", Docked::FolderGone),
+        ("torrent-done", Docked::TorrentDone),
+        ("notice", Docked::Notice),
+        ("merging", Docked::Merging),
+        ("helper", Docked::Helper),
+        ("joining", Docked::Joining),
+        ("stopped", Docked::Stopped),
+        ("unknown-size", Docked::UnknownSize),
+        ("waiting", Docked::Waiting),
+        ("finishing", Docked::Finishing),
+        ("checking", Docked::Checking),
+        ("sharing", Docked::Sharing),
+        ("webpage", Docked::WebPage),
+        ("service", Docked::Service),
+        ("cant-resume", Docked::CantResume),
+    ];
+
+    pub fn named(name: &str) -> Option<Docked> {
+        Self::ALL.iter().find(|(n, _)| *n == name).map(|(_, d)| *d)
+    }
+}
+
+/// What the dock shows of a made-up download besides its item.
+pub struct DockLook {
+    pub id: u64,
+    /// The state drawn as a look only (`Progress::show_tab`), where the item's own isn't enough.
+    look: Option<&'static str>,
+    figures: crate::progress::Figures,
+    pub main: Option<crate::views::MainFile>,
+    pub opens: Option<crate::dialogs::Opens>,
+    pub limit: Option<crate::model::Limit>,
+    pub service: Option<String>,
 }
 
 /// The ids of the made-up downloads: from here, where no real one comes.
@@ -86,6 +161,7 @@ impl Scene {
             board,
             items: Vec::new(),
             now: Vec::new(),
+            docked: None,
             kept,
         };
         match board {
@@ -305,6 +381,338 @@ impl Scene {
     }
 }
 
+/// The made-up downloads the dock is pictured with.
+impl Scene {
+    /// Adds a download in `state` for the dock, the newest in the list. Its id.
+    pub fn add_docked(&mut self, state: Docked) -> u64 {
+        use crate::views::MainFile;
+        let web = "https://downloads.example.org/pub";
+        let page = "https://video.example.com/watch";
+        let file = |s: &mut Self, name: &str, size: Option<f64>, share: f64, state: State| {
+            s.add((web, name), (size, share), state, 0);
+        };
+        let video = |s: &mut Self, size: f64, share: f64, state: State| {
+            let it = s.add(
+                (page, "Lecture 5 - Graphs.mp4"),
+                (Some(size), share),
+                state,
+                0,
+            );
+            it.video = Some(crate::model::VideoSpec {
+                selector: String::new(),
+                subs: Default::default(),
+                parts: Vec::new(),
+            });
+        };
+        let (mut look, mut limit, mut service) = (None, None, None);
+        let (mut main, mut opens) = (None, None);
+        match state {
+            Docked::Running => {
+                file(
+                    self,
+                    "debian-live.iso",
+                    Some(6144.0),
+                    0.38,
+                    State::Downloading,
+                );
+                self.moves(2.9, Some(1314.0));
+                limit = Some(crate::model::Limit::One((3.5 * MB) as u64));
+            }
+            Docked::CantResume => {
+                file(
+                    self,
+                    "scans-2026.zip",
+                    Some(720.0),
+                    0.55,
+                    State::Downloading,
+                );
+                self.moves(2.1, Some(154.0));
+            }
+            Docked::UnknownSize => {
+                file(self, "export.json", None, 1.0, State::Downloading);
+                self.moves(0.9, None);
+                look = Some("unknown-size");
+            }
+            Docked::Finishing => {
+                file(
+                    self,
+                    "debian-live.iso",
+                    Some(6144.0),
+                    1.0,
+                    State::Downloading,
+                );
+                look = Some("finishing");
+            }
+            Docked::Service => {
+                file(self, "open-films", Some(4300.0), 0.0, State::Downloading);
+                look = Some("service");
+                service = Some("Real-Debrid".to_owned());
+                let it = self.items.last_mut().expect("just added");
+                it.remote = Some(Default::default());
+            }
+            Docked::Stopped => file(self, "map-tiles.zip", Some(930.0), 0.64, State::Stopped),
+            Docked::Waiting => file(
+                self,
+                "backup-2026-12.tar",
+                Some(2048.0),
+                0.0,
+                State::Waiting,
+            ),
+            Docked::Error | Docked::Expired | Docked::WebPage => {
+                let (kind, error) = match state {
+                    Docked::Error => (
+                        State::Error,
+                        mdm_engine::Error::Status(reqwest::StatusCode::NOT_FOUND),
+                    ),
+                    Docked::Expired => (
+                        State::ExpiredLink,
+                        mdm_engine::Error::Status(reqwest::StatusCode::FORBIDDEN),
+                    ),
+                    _ => (State::WebPage, mdm_engine::Error::GotWebPage),
+                };
+                file(self, "driver-setup.exe", Some(96.0), 0.38, kind);
+                let it = self.items.last_mut().expect("just added");
+                it.error = Some(crate::errors::describe(&error));
+                let mut snap = snapshot(it, mdm_engine::download::State::Failed);
+                snap.failure = Some(error);
+                it.snap = Some(snap);
+            }
+            Docked::Done | Docked::Moved | Docked::FolderGone => {
+                file(self, "garden-plans.pdf", Some(48.0), 1.0, State::Complete);
+                let at = &self.items.last().expect("just added").dest;
+                main = Some(match state {
+                    Docked::Moved => MainFile::Gone(crate::dialogs::gone_text(at)),
+                    Docked::FolderGone => MainFile::FolderGone(crate::dialogs::folder_gone_text(
+                        at.parent().unwrap_or(at),
+                    )),
+                    _ => MainFile::Main,
+                });
+                opens = Some(crate::dialogs::Opens::of(at, None));
+            }
+            Docked::Notice => {
+                video(self, 310.0, 1.0, State::Complete);
+                let it = self.items.last_mut().expect("just added");
+                it.notices = vec!["The site refused the English subtitles".to_owned()];
+                main = Some(MainFile::Main);
+                opens = Some(crate::dialogs::Opens::of(&it.dest, None));
+            }
+            Docked::Video | Docked::Helper | Docked::Merging | Docked::Joining => {
+                let share = if matches!(state, Docked::Video | Docked::Helper) {
+                    0.64
+                } else {
+                    1.0
+                };
+                video(self, 310.0, share, State::Downloading);
+                match state {
+                    Docked::Merging => look = Some("merging"),
+                    Docked::Joining => {
+                        let it = self.items.last_mut().expect("just added");
+                        it.snap = Some(snapshot(it, mdm_engine::download::State::Merging));
+                    }
+                    _ => {
+                        self.moves(1.4, Some(80.0));
+                        look = (state == Docked::Helper).then_some("helper");
+                    }
+                }
+            }
+            Docked::Torrent => {
+                self.torrent("field-guides", 1200.0, 0.57, State::Downloading, 12);
+                self.moves(1.6, Some(322.0));
+            }
+            Docked::Checking => {
+                self.torrent("field-guides", 1200.0, 0.57, State::Checking, 0);
+                look = Some("checking");
+            }
+            Docked::Sharing | Docked::TorrentDone | Docked::DoneNoMain => {
+                let sharing = state == Docked::Sharing;
+                let now = if sharing {
+                    State::Sharing
+                } else {
+                    State::Complete
+                };
+                self.torrent("field-guides", 1200.0, 1.0, now, 6);
+                if sharing {
+                    self.moves(0.3, None);
+                    look = Some("sharing");
+                }
+                let at = self.items.last().expect("just added").dest.clone();
+                let files = if state == Docked::DoneNoMain {
+                    (1..=9)
+                        .map(|n| (at.join(format!("Chapter {n}.pdf")), (150 - n * 3) << 20))
+                        .collect()
+                } else {
+                    vec![
+                        (at.join("field-guides.pdf"), 1180 << 20),
+                        (at.join("cover.jpg"), 2 << 20),
+                    ]
+                };
+                let of = crate::dialogs::Opens::of(&at, Some(files));
+                main = Some(if of.main.is_some() {
+                    MainFile::Main
+                } else {
+                    MainFile::FolderOnly
+                });
+                opens = Some(of);
+            }
+        }
+        let rate = self
+            .now
+            .last()
+            .and_then(|(_, n)| n.rate)
+            .unwrap_or_default();
+        let it = self.items.last_mut().expect("just added");
+        it.resumable = Some(state != Docked::CantResume);
+        it.server = Some(crate::whereis::Seen {
+            rtt_ms: Some(80),
+            ..Default::default()
+        });
+        if it.status == Status::Downloading && it.snap.is_none() && it.torrent.is_none() {
+            it.snap = Some(snapshot(it, mdm_engine::download::State::Downloading));
+        }
+        let figures = crate::progress::Figures {
+            rate,
+            torrent: it.torrent.is_some().then(|| swarm(it, rate)),
+        };
+        let id = it.id;
+        self.docked = Some(DockLook {
+            id,
+            look,
+            figures,
+            main,
+            opens,
+            limit,
+            service,
+        });
+        id
+    }
+
+    /// Gives the dock's `pr` what its made-up download's job would say.
+    pub fn dress(&self, pr: &mut crate::progress::Progress) {
+        let docked = self.docked.as_ref().filter(|d| d.id == pr.id);
+        if let Some(look) = docked.and_then(|d| d.look) {
+            pr.show_tab(look);
+        }
+        pr.sample(match docked {
+            Some(d) => d.figures.clone(),
+            None => crate::progress::Figures {
+                rate: self.now(pr.id).and_then(|n| n.rate).unwrap_or_default(),
+                torrent: None,
+            },
+        });
+    }
+}
+
+/// An engine's view of `it` in `state`: eight parts, each as far as the whole, a connection
+/// each.
+fn snapshot(it: &Item, state: mdm_engine::download::State) -> mdm_engine::Snapshot {
+    use mdm_engine::download::{ConnStatus, ConnView, SegmentView};
+    const PARTS: u64 = 8;
+    let size = it.size.unwrap_or(0);
+    let share = it.fraction().unwrap_or_default();
+    let part = size / PARTS;
+    let running = state == mdm_engine::download::State::Downloading;
+    let parts = if size > 0 { PARTS } else { 0 };
+    mdm_engine::Snapshot {
+        state,
+        url: it.url.clone(),
+        file: Some(it.dest.clone()),
+        size: it.size,
+        downloaded: it.downloaded,
+        resumable: it.resumable,
+        segments: (0..parts)
+            .map(|k| {
+                // Not all as far as each other.
+                let far = (share * (0.7 + 0.085 * k as f64)).min(1.0);
+                SegmentView {
+                    start: k * part,
+                    cursor: k * part + (part as f64 * far) as u64,
+                    end: (k + 1) * part,
+                }
+            })
+            .collect(),
+        connections: (0..if running { PARTS } else { 0 })
+            .map(|k| ConnView {
+                id: k as mdm_engine::planner::WorkerId,
+                downloaded: (it.downloaded / PARTS) + k * 1_300_000,
+                status: if k == 5 {
+                    ConnStatus::Retrying(mdm_engine::Error::Status(
+                        reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                    ))
+                } else {
+                    ConnStatus::Receiving
+                },
+                speed: if k == 5 { 0 } else { 340_000 + k * 21_000 },
+            })
+            .collect(),
+        error: None,
+        failure: None,
+        events: Vec::new(),
+        server: None,
+        finishing: None,
+    }
+}
+
+/// A torrent's files, peers, trackers and pieces, as its session would say them.
+fn swarm(it: &Item, rate: f64) -> crate::torrents::Details {
+    let total = it.size.unwrap_or(0);
+    let share = it.fraction().unwrap_or_default();
+    let done = it.status == Status::Complete;
+    let names = ["field-guides.pdf", "cover.jpg", "index.csv", "readme.txt"];
+    let sizes = [total / 100 * 97, total / 100 * 2, total / 200, total / 400];
+    let of = |size: u64| (size as f64 * share) as u64;
+    crate::torrents::Details {
+        files: names
+            .iter()
+            .zip(sizes)
+            .enumerate()
+            .map(|(k, (name, size))| {
+                let entry = mdm_torrent::FileEntry {
+                    path: name.into(),
+                    size,
+                    padding: false,
+                };
+                (k, entry, k != 3, of(size))
+            })
+            .collect(),
+        piece_length: 2 << 20,
+        peers: (1..=6)
+            .map(|k: u64| mdm_torrent::Peer {
+                // Addresses kept for documentation (RFC 5737).
+                addr: format!("192.0.2.{}:6881", 10 + k),
+                client: Some("qBittorrent 5.0".to_owned()),
+                fetched: (k * 19) << 20,
+                uploaded: (k * 4) << 20,
+                kind: Some("tcp".to_owned()),
+            })
+            .collect(),
+        trackers: vec![
+            "udp://tracker.example.org:6969/announce".to_owned(),
+            "https://tracker.example.net/announce".to_owned(),
+        ],
+        pieces: (0..600)
+            .map(|k| done || k * 7919 % 600 < (600.0 * share) as usize)
+            .collect(),
+        stats: Some(mdm_torrent::Stats {
+            phase: if done {
+                mdm_torrent::Phase::Finished
+            } else {
+                mdm_torrent::Phase::Downloading
+            },
+            checked: None,
+            done: it.downloaded,
+            total,
+            uploaded: it.torrent.as_ref().map_or(0, |t| t.uploaded),
+            fetched: it.downloaded,
+            down_speed: if done { 0.0 } else { rate },
+            up_speed: 240_000.0,
+            file_done: sizes.into_iter().map(of).collect(),
+            peers_live: 12,
+            peers_seen: 184,
+            error: None,
+        }),
+    }
+}
+
 /// The rows a scene has selected, by name.
 pub fn selected(board: Board) -> &'static [&'static str] {
     match board {
@@ -339,6 +747,7 @@ mod tests {
             selection: Default::default(),
             scroll: 0.0,
             dock: None,
+            dock_tab: Default::default(),
             size: None,
             maximized: false,
         }

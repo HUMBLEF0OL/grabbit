@@ -42,8 +42,6 @@ pub struct Layout {
     pub menus_in_caption: bool,
     /// The paste bar under the toolbar: [`Layout::PASTE_H`] when shown, 0 when hidden (plan 06).
     pub paste_h: f32,
-    /// The details pane at the trailing edge: its width when shown, 0 when hidden (plan 06).
-    pub details_w: f32,
 }
 
 impl Layout {
@@ -62,14 +60,10 @@ impl Layout {
         list_gap: 0.0,
         menus_in_caption: true,
         paste_h: 0.0,
-        details_w: 0.0,
     };
 
     /// The paste bar's band, its bottom rule included (the mockup's `.paste`: 8 + 32 + 8).
     pub const PASTE_H: f32 = 48.0;
-
-    /// The details pane's splitter grip: its first 4 points, inside its leading rule.
-    pub const DETAILS_GRIP: f32 = 4.0;
 
     /// The menu row under the system's title bar, its bottom line included (IDM's: non-client
     /// y -20..-1), when the title bar isn't ours.
@@ -89,13 +83,11 @@ impl Layout {
         }
     }
 
-    /// This frame's panes on top of `self` (plan 06): the paste bar's height when `paste`, the
-    /// details pane's width when given (0 for `None`); every other field as it is.
-    /// `with_panes(false, None)` is `self`.
-    pub fn with_panes(self, paste: bool, details_w: Option<f32>) -> Layout {
+    /// This frame's panes on top of `self` (plan 06): the paste bar's height when `paste`; every
+    /// other field as it is. `with_panes(false)` is `self`.
+    pub fn with_panes(self, paste: bool) -> Layout {
         Layout {
             paste_h: if paste { Layout::PASTE_H } else { 0.0 },
-            details_w: details_w.unwrap_or(0.0),
             ..self
         }
     }
@@ -121,15 +113,9 @@ impl Layout {
         self.paste_top() + self.paste_h
     }
 
-    /// The list's trailing edge in a client area `w` wide: before its margin and the details
-    /// pane.
+    /// The list's trailing edge in a client area `w` wide: before its margin.
     pub fn list_end(&self, w: f32) -> f32 {
-        w - self.list_right - self.details_w
-    }
-
-    /// The details pane's leading edge in a client area `w` wide.
-    pub fn details_left(&self, w: f32) -> f32 {
-        w - self.details_w
+        w - self.list_right
     }
 
     /// The strip's top in a client area `h` high.
@@ -215,15 +201,7 @@ mod a11y_tests {
         let mut nodes = Default::default();
         for _ in 0..2 {
             (nodes, _) = frame(&ctx, vec![], |ui| {
-                toolbar(
-                    ui,
-                    &Layout::GRAPHITE,
-                    Pos2::ZERO,
-                    1240.0,
-                    &BUTTONS,
-                    None,
-                    None,
-                )
+                toolbar(ui, &Layout::GRAPHITE, Pos2::ZERO, 1240.0, &BUTTONS, None)
             });
         }
         let mut want: Vec<(String, bool)> = BUTTONS
@@ -235,7 +213,7 @@ mod a11y_tests {
     }
 
     /// At F6's toolbar stop (plan 14a) Enter and Space press the button that has the keys, not
-    /// a greyed one; Down opens a drop-down's menu, also a greyed one's; the toggle is last.
+    /// a greyed one; Down opens a drop-down's menu, also a greyed one's.
     #[test]
     fn the_toolbars_keys_press_its_button() {
         let _fonts = crate::theme::font_tests();
@@ -256,7 +234,6 @@ mod a11y_tests {
                     Pos2::ZERO,
                     1240.0,
                     &BUTTONS,
-                    details(false),
                     Some(at),
                 )
             })
@@ -275,10 +252,6 @@ mod a11y_tests {
             press(9, ArrowDown),
             Some(ToolbarEvent::Drop(9, _))
         ));
-        assert!(matches!(
-            press(BUTTONS.len(), Enter),
-            Some(ToolbarEvent::Toggle)
-        ));
     }
 
     /// 04's overflow (plans/04-typeface.md): at 200 % the window is about 710 points wide, and
@@ -291,15 +264,7 @@ mod a11y_tests {
         let mut nodes = Default::default();
         for _ in 0..2 {
             (nodes, _) = frame(&ctx, vec![], |ui| {
-                toolbar(
-                    ui,
-                    &Layout::GRAPHITE,
-                    Pos2::ZERO,
-                    710.0,
-                    &BUTTONS,
-                    None,
-                    None,
-                )
+                toolbar(ui, &Layout::GRAPHITE, Pos2::ZERO, 710.0, &BUTTONS, None)
             });
         }
         let rights: Vec<f64> = nodes
@@ -335,32 +300,12 @@ mod a11y_tests {
         v
     }
 
-    /// The main window's Details toggle, on or off.
-    fn details(on: bool) -> Option<ToolbarToggle<'static>> {
-        Some(ToolbarToggle {
-            icon: Icon::Details,
-            label: "Details",
-            on,
-        })
-    }
-
-    /// The toolbar's nodes after two frames 1240 wide with `toggle`.
-    fn toolbar_nodes(
-        ctx: &egui::Context,
-        toggle: impl Fn() -> Option<ToolbarToggle<'static>>,
-    ) -> std::collections::HashMap<NodeId, Node> {
+    /// The toolbar's nodes after two frames 1240 wide.
+    fn toolbar_nodes(ctx: &egui::Context) -> std::collections::HashMap<NodeId, Node> {
         let mut nodes = Default::default();
         for _ in 0..2 {
             (nodes, _) = frame(ctx, vec![], |ui| {
-                toolbar(
-                    ui,
-                    &Layout::GRAPHITE,
-                    Pos2::ZERO,
-                    1240.0,
-                    &BUTTONS,
-                    toggle(),
-                    None,
-                )
+                toolbar(ui, &Layout::GRAPHITE, Pos2::ZERO, 1240.0, &BUTTONS, None)
             });
         }
         nodes
@@ -380,101 +325,47 @@ mod a11y_tests {
         })
     }
 
-    /// With the Details toggle the toolbar has 11 buttons: the 10 as before, then "Details",
-    /// usable, its toggled state the setting's (requirements 11.4).
+    /// The toolbar's 10 buttons, none with a toggled state; a screen reader's Click on one is
+    /// that button's.
     #[test]
-    fn the_toolbar_exposes_the_details_toggle_after_its_buttons() {
+    fn a_screen_readers_click_presses_a_toolbar_button() {
         let _fonts = crate::theme::font_tests();
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
-        for on in [false, true] {
-            let buttons = toolbar_buttons(&toolbar_nodes(&ctx, || details(on)));
-            assert_eq!(buttons.len(), 11, "{buttons:?}");
-            for ((label, disabled, toggled, _), (_, want, enabled)) in buttons.iter().zip(&BUTTONS)
-            {
-                assert_eq!(
-                    (label.as_str(), *disabled, *toggled),
-                    (*want, !enabled, None)
-                );
-            }
-            let (label, disabled, toggled, _) = &buttons[10];
-            let want = if on { Toggled::True } else { Toggled::False };
+        let nodes = toolbar_nodes(&ctx);
+        let buttons = toolbar_buttons(&nodes);
+        assert_eq!(buttons.len(), BUTTONS.len(), "{buttons:?}");
+        for ((label, disabled, toggled, _), (_, want, enabled)) in buttons.iter().zip(&BUTTONS) {
             assert_eq!(
                 (label.as_str(), *disabled, *toggled),
-                ("Details", false, Some(want))
+                (*want, !enabled, None)
             );
         }
-    }
-
-    /// A screen reader's Click on Details presses the toggle (requirements 11.5).
-    #[test]
-    fn a_screen_readers_click_presses_the_toolbars_details_toggle() {
-        let _fonts = crate::theme::font_tests();
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let nodes = toolbar_nodes(&ctx, || details(false));
-        let click = click_on(&nodes, "Details");
-        let (_, event) = frame(&ctx, vec![click], |ui| {
-            toolbar(
-                ui,
-                &Layout::GRAPHITE,
-                Pos2::ZERO,
-                1240.0,
-                &BUTTONS,
-                details(false),
-                None,
-            )
-        });
-        assert!(matches!(event, Some(ToolbarEvent::Toggle)));
-    }
-
-    /// Without a toggle the toolbar is as before (requirements 4.10): its 10 buttons, none with
-    /// a toggled state, where they are beside the toggle; a Click on one is still that button's.
-    #[test]
-    fn without_a_toggle_the_toolbar_is_as_before() {
-        let _fonts = crate::theme::font_tests();
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let nodes = toolbar_nodes(&ctx, || None);
-        let plain = toolbar_buttons(&nodes);
-        assert_eq!(plain.len(), 10, "{plain:?}");
-        assert!(plain.iter().all(|b| b.2.is_none() && b.0 != "Details"));
-        let with = toolbar_buttons(&toolbar_nodes(&ctx, || details(true)));
-        assert_eq!(plain[..], with[..10]);
         let click = click_on(&nodes, "Add");
         let (_, event) = frame(&ctx, vec![click], |ui| {
-            toolbar(
-                ui,
-                &Layout::GRAPHITE,
-                Pos2::ZERO,
-                1240.0,
-                &BUTTONS,
-                None,
-                None,
-            )
+            toolbar(ui, &Layout::GRAPHITE, Pos2::ZERO, 1240.0, &BUTTONS, None)
         });
         assert!(matches!(event, Some(ToolbarEvent::Click(0))));
     }
 
     /// Property 15, toolbar fit: for any width from 710 (04's 200 %) to 2400, drawn from any
-    /// `o.x`, every button's and the Details toggle's right edge is within `o.x + width`, and
-    /// the toggle starts past the last button. One context for every case (a frame's fonts).
+    /// `o.x`, every button's right edge is within `o.x + width`. One context for every case (a frame's fonts).
     ///
     /// **Validates: Requirements 4.9**
     #[test]
-    fn the_toolbar_and_its_details_toggle_fit_any_width_from_710() {
+    fn the_toolbar_fits_any_width_from_710() {
         use proptest::test_runner::{Config, TestCaseError, TestRunner};
         let _fonts = crate::theme::font_tests();
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut runner = TestRunner::new(Config::with_cases(256));
-        let widths = (0.0f32..=120.0, 710.0f32..=2400.0, proptest::bool::ANY);
-        let result = runner.run(&widths, |(ox, width, on)| {
+        let widths = (0.0f32..=120.0, 710.0f32..=2400.0);
+        let result = runner.run(&widths, |(ox, width)| {
             let o = pos2(ox, 0.0);
             let mut nodes = Default::default();
             for _ in 0..2 {
                 (nodes, _) = frame_wide(&ctx, ox + width, vec![], |ui| {
-                    toolbar(ui, &Layout::GRAPHITE, o, width, &BUTTONS, details(on), None)
+                    toolbar(ui, &Layout::GRAPHITE, o, width, &BUTTONS, None)
                 });
             }
             let buttons = toolbar_buttons(&nodes);
@@ -482,17 +373,14 @@ mod a11y_tests {
             let bounds: Vec<[f64; 4]> = buttons.iter().filter_map(|b| b.3).collect();
             let fail = |why: &str| {
                 Err(TestCaseError::fail(format!(
-                    "{why}: o.x {ox}, width {width}, on {on}, {buttons:?}"
+                    "{why}: o.x {ox}, width {width}, {buttons:?}"
                 )))
             };
-            if buttons.len() != 11 || bounds.len() != 11 || buttons[10].0 != "Details" {
-                return fail("11 buttons, Details last");
+            if buttons.len() != 10 || bounds.len() != 10 {
+                return fail("10 buttons");
             }
             if !bounds.iter().all(|b| b[2] <= end) {
                 return fail("a right edge past o.x + width");
-            }
-            if bounds[10][0] < bounds[9][2] {
-                return fail("the toggle over the last button");
             }
             Ok(())
         });
@@ -627,19 +515,18 @@ mod layout_tests {
         assert_eq!(Layout::current(true).panes_top(), 58.0);
     }
 
-    /// Plan 06: with the paste bar and the details pane both off, the layout is today's for
-    /// either title bar (panes at 58 under Graphite's, 78 under the system's).
+    /// Plan 06: with the paste bar off, the layout is today's for either title bar (panes at 58 under Graphite's, 78 under the system's).
     #[test]
-    fn both_panes_off_is_todays_layout() {
+    fn no_paste_bar_is_todays_layout() {
         for drawn in [true, false] {
-            let l = Layout::current(drawn).with_panes(false, None);
+            let l = Layout::current(drawn).with_panes(false);
             assert_eq!(l, Layout::current(drawn));
-            assert_eq!((l.paste_h, l.details_w), (0.0, 0.0));
+            assert_eq!(l.paste_h, 0.0);
             assert_eq!(l.list_end(1240.0), 1240.0);
         }
         let (drawn, system) = (Layout::current(true), Layout::current(false));
-        assert_eq!(drawn.with_panes(false, None).panes_top(), 58.0);
-        assert_eq!(system.with_panes(false, None).panes_top(), 78.0);
+        assert_eq!(drawn.with_panes(false).panes_top(), 58.0);
+        assert_eq!(system.with_panes(false).panes_top(), 78.0);
     }
 
     /// The paste bar's 48 points go between the toolbar and the panes: its top is the
@@ -647,56 +534,34 @@ mod layout_tests {
     /// the system's).
     #[test]
     fn the_paste_bar_moves_the_panes_down() {
-        let l = Layout::current(true).with_panes(true, None);
+        let l = Layout::current(true).with_panes(true);
         assert_eq!(l.paste_h, Layout::PASTE_H);
         assert_eq!(l.paste_top(), 58.0);
         assert_eq!(l.panes_top(), 106.0);
-        let s = Layout::current(false).with_panes(true, None);
+        let s = Layout::current(false).with_panes(true);
         assert_eq!(s.paste_top(), 78.0);
         assert_eq!(s.panes_top(), 126.0);
         // The paste bar leaves the list's trailing edge alone.
         assert_eq!(l.list_end(1240.0), 1240.0);
     }
 
-    /// The details pane's width comes off the list's trailing edge, after the list's margin;
-    /// the pane starts where the list ends when there is no margin.
-    #[test]
-    fn the_details_pane_ends_the_list_before_it() {
-        let l = Layout::current(true).with_panes(false, Some(276.0));
-        assert_eq!(l.details_w, 276.0);
-        assert_eq!(l.panes_top(), 58.0);
-        assert_eq!(l.list_end(1240.0), 964.0);
-        assert_eq!(l.details_left(1240.0), 964.0);
-        // A layout with a right margin: the margin and the pane both come off.
-        let m = Layout {
-            list_right: 2.0,
-            ..l
-        };
-        assert_eq!(m.list_end(1240.0), 962.0);
-        // Both on: the paste bar and the pane together.
-        let both = Layout::current(false).with_panes(true, Some(300.0));
-        assert_eq!((both.panes_top(), both.list_end(1000.0)), (126.0, 700.0));
-    }
-
     // Feature: paste-bar-details-pane, Property 6: Layout neutrality.
     // **Validates: Requirements 5.5**
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
-        /// Both panes off is today's layout for either title bar, and `with_panes` changes no
-        /// field but the paste bar's height and the details pane's width.
+        /// The paste bar off is today's layout for either title bar, and `with_panes` changes no
+        /// field but the paste bar's height.
         #[test]
         fn with_panes_changes_only_the_panes(
             drawn in proptest::prelude::any::<bool>(),
             paste in proptest::prelude::any::<bool>(),
-            details in proptest::option::of(0.0f32..=100_000.0),
         ) {
             let base = Layout::current(drawn);
-            proptest::prop_assert_eq!(base.with_panes(false, None), base);
-            let l = base.with_panes(paste, details);
+            proptest::prop_assert_eq!(base.with_panes(false), base);
+            let l = base.with_panes(paste);
             proptest::prop_assert_eq!(
                 Layout {
                     paste_h: base.paste_h,
-                    details_w: base.details_w,
                     ..l
                 },
                 base
@@ -709,22 +574,19 @@ mod layout_tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
         /// The paste bar is 48 high when shown and 0 when hidden, right under the toolbar; the
-        /// panes start under both; the details pane's width comes off the list's trailing edge
-        /// after its margin.
+        /// panes start under both; the list ends at its margin.
         #[test]
         fn the_panes_add_up(
             drawn in proptest::prelude::any::<bool>(),
             paste in proptest::prelude::any::<bool>(),
-            d in 0.0f32..=100_000.0,
             w in 0.0f32..=100_000.0,
         ) {
-            let l = Layout::current(drawn).with_panes(paste, Some(d));
+            let l = Layout::current(drawn).with_panes(paste);
             let paste_h = if paste { 48.0 } else { 0.0 };
             proptest::prop_assert_eq!(l.paste_h, paste_h);
             proptest::prop_assert_eq!(l.paste_top(), l.toolbar_top() + l.toolbar_h);
             proptest::prop_assert_eq!(l.panes_top(), l.toolbar_top() + l.toolbar_h + paste_h);
-            proptest::prop_assert_eq!(l.details_w, d);
-            proptest::prop_assert_eq!(l.list_end(w), w - l.list_right - d);
+            proptest::prop_assert_eq!(l.list_end(w), w - l.list_right);
         }
     }
 }
@@ -761,25 +623,21 @@ use crate::winui::{fill, px};
 
 // ---- shell icons ---------------------------------------------------------------------------
 
-/// What an icon shows: a file type (by extension) or one of the theme's.
+/// What an icon shows: one of the theme's.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum IconKey {
-    /// 32 × 32 (Download File Info).
-    ExtLarge(String),
     /// The theme icon set's icon for a need (`crate::themeicons`), else Graphite's.
     Themed(&'static str),
     /// Graphite's icon for a need, whatever the theme (`themeicons::graphite`).
     Graphite(&'static str),
 }
 
-/// The small icons drawn by key: the icon set's, Graphite's (the
-/// Scheduler's queues) and the file types', which fileicons.rs draws.
+/// The small icons drawn by key: the icon set's and Graphite's (the Scheduler's queues).
 #[derive(Default)]
 pub struct ShellIcons;
 
 impl ShellIcons {
-    /// Paint the icon for `key` with its top-left at English point `min` (16 × 16, the large ones
-    /// 32): placed where that is on screen, not mirrored. A generic page if unavailable.
+    /// Paint the icon for `key` with its top-left at English point `min` (16 × 16): placed where that is on screen, not mirrored. A generic page if unavailable.
     pub fn paint(&mut self, ui: &Ui, key: IconKey, min: Pos2) {
         self.paint_in(ui, ui.painter(), key, min);
     }
@@ -787,12 +645,7 @@ impl ShellIcons {
     /// `paint` through `painter`, so the icon keeps to its clip (a list scrolled sideways must
     /// not draw its icons over the pane beside it).
     pub fn paint_in(&mut self, ui: &Ui, painter: &egui::Painter, key: IconKey, min: Pos2) {
-        let side = if matches!(key, IconKey::ExtLarge(_)) {
-            32.0
-        } else {
-            16.0
-        };
-        let rc = winui::rect(Rect::from_min_size(min, vec2(side, side)));
+        let rc = winui::rect(Rect::from_min_size(min, vec2(16.0, 16.0)));
         match &key {
             IconKey::Themed(need) => {
                 if !crate::themeicons::paint(ui, painter, need, rc, true) {
@@ -801,15 +654,6 @@ impl ShellIcons {
             }
             IconKey::Graphite(need) => {
                 crate::themeicons::paint_graphite(ui, painter, need, rc, true);
-            }
-            IconKey::ExtLarge(e) => {
-                // The key holds the extension alone (empty when there is none).
-                let name = if e.is_empty() {
-                    "file".to_string()
-                } else {
-                    format!("x.{e}")
-                };
-                crate::fileicons::paint(ui, painter, crate::fileicons::Kind::File(&name), rc);
             }
         }
     }
@@ -1304,6 +1148,16 @@ fn runs_on_repeat(key: egui::Key, repeat: bool) -> bool {
     repeat && matches!(key, egui::Key::Enter | egui::Key::Space)
 }
 
+/// Drop a held Enter's or Space's repeats: what is drawn next has each press once.
+pub fn drop_repeats(ctx: &egui::Context) {
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            !matches!(e, egui::Event::Key { key, pressed: true, repeat, modifiers, .. }
+                if runs_on_repeat(*key, *repeat) && !modifiers.ctrl && !modifiers.command)
+        })
+    });
+}
+
 /// Whether a menu last drawn in pass `last` opens anew in pass `pass`: it skipped a pass (it was
 /// closed in between), so what it kept from its last opening is stale.
 fn new_opening(last: u64, pass: u64) -> bool {
@@ -1346,12 +1200,7 @@ fn keyboard<C: Clone>(
     let mut keys = ctx.input(menu_keys);
     // The repeats menu_keys ignores are still the open menu's: they don't reach the controls
     // underneath (a dialog's default button on a held Enter).
-    ctx.input_mut(|i| {
-        i.events.retain(|e| {
-            !matches!(e, egui::Event::Key { key, pressed: true, repeat, modifiers, .. }
-                if runs_on_repeat(*key, *repeat) && !modifiers.ctrl && !modifiers.command)
-        })
-    });
+    drop_repeats(ctx);
     // Pressed in the menu's own windows: popup_level noted them as those windows drew.
     keys.extend(
         ctx.data_mut(|d| d.remove_temp::<Vec<egui::Key>>(sub_key.with("window-keys")))
@@ -1798,7 +1647,7 @@ pub fn start_at(ctx: &egui::Context, id: &str, i: usize) {
 }
 
 /// Open a menu with its entry `i`'s submenu open and the submenu's first entry highlighted, as
-/// the keyboard leaves it (`/show menu:torrent`, for screenshots).
+/// the keyboard leaves it (`/show menu:3:theme`, for screenshots).
 pub fn open_sub_at(ctx: &egui::Context, id: &str, i: usize) {
     show_cues(ctx);
     let sub_key = egui::Id::unique(("popup-sub", id));
@@ -2606,16 +2455,6 @@ pub enum ToolbarEvent {
     /// A drop-down button's arrow: its menu opens at this point (the button's left edge,
     /// [`Layout::drop_y`] under the toolbar's top).
     Drop(usize, Pos2),
-    /// The toggle at the toolbar's end (Details) was pressed.
-    Toggle,
-}
-
-/// A toggle at the toolbar's end: its icon, label and whether it is on (filled with
-/// `toolbar.checked`, exposed with its toggled state).
-pub struct ToolbarToggle<'a> {
-    pub icon: Icon,
-    pub label: &'a str,
-    pub on: bool,
 }
 
 /// Graphite's toolbar buttons: their top inside the band and their height (DESIGN.md: the
@@ -2638,17 +2477,15 @@ fn ends_group(icon: Icon) -> bool {
 /// the label), 2 apart in a group and a 1-point rule between groups; under the pointer the
 /// toolbar's hot face rounded 8; a drop-down's arrow inside its button's end, which is its own
 /// part (a split button, as IDM's layout has it). Down to where the panes start
-/// ([`Layout::panes_top`]). `toggle`: a toggle button at the band's trailing end (the
-/// mockup's Details), at least `RULE_GAP` after the last button.
+/// ([`Layout::panes_top`]).
 pub fn toolbar(
     ui: &mut Ui,
     layout: &Layout,
     o: Pos2,
     width: f32,
     buttons: &[(Icon, &str, bool)],
-    toggle: Option<ToolbarToggle<'_>>,
-    // The button that has the keys (F6's toolbar stop; `buttons.len()`: the toggle): Enter or
-    // Space presses it, Down opens its menu.
+    // The button that has the keys (F6's toolbar stop): Enter or Space presses it, Down opens
+    // its menu.
     keys: Option<usize>,
 ) -> Option<ToolbarEvent> {
     let p = ui.painter().clone();
@@ -2687,14 +2524,11 @@ pub fn toolbar(
                     GAP
                 }
             })
-            .sum::<f32>()
-        + if toggle.is_some() { RULE_GAP } else { 0.0 };
+            .sum::<f32>();
     // A toolbar wider than the window (long labels, 200 %): the longest labels give way first.
-    // The toggle's label among them, by the same rules (no arrow).
     let natural: Vec<(f32, f32)> = buttons
         .iter()
         .map(|(icon, label, _)| (label, is_dropdown(icon)))
-        .chain(toggle.as_ref().map(|t| (&t.label, false)))
         .map(|(label, dropdown)| {
             let ext = text_width_font(&p, font.clone(), crate::i18n::tc("toolbar", label)).ceil();
             // label_cap pads a label by 12: Graphite's by PAD. A drop-down's arrow is a part of
@@ -2847,66 +2681,6 @@ pub fn toolbar(
             } else {
                 x += GAP;
             }
-        }
-    }
-    if let Some(t) = toggle {
-        // At the band's trailing end (the mockup's `.tg.end`), never nearer the last button
-        // than RULE_GAP; filled with `toolbar.checked` while on.
-        let full = crate::i18n::tc("toolbar", t.label);
-        let full_ext = text_width_font(&p, font.clone(), full).ceil();
-        let bw = min_w.max((full_ext + PAD).min(cap));
-        let cut = full_ext + PAD > bw;
-        let shown = if cut {
-            winui::ellipsize(&p, &font, full, (bw - PAD).max(0.0))
-        } else {
-            full.to_owned()
-        };
-        let left = (o.x + width - SIDE - bw).max(x + RULE_GAP);
-        let english = Rect::from_min_size(pos2(left, top + TB_BUTTON_TOP), vec2(bw, TB_BUTTON_H));
-        let rc = winui::rect(english);
-        let resp = ui.interact(
-            rc,
-            egui::Id::unique(("tb", "toggle")),
-            winui::pointer_only(),
-        );
-        winui::expose(&resp, egui::Role::Button, full, true, Some(t.on));
-        let resp = if cut { resp.on_hover_text(full) } else { resp };
-        let radius = crate::theme::metrics().button_radius;
-        let face = if resp.hovered() {
-            Some(if resp.is_pointer_button_down_on() && pointer_down {
-                c.toolbar_pressed
-            } else {
-                c.toolbar_hot
-            })
-        } else if t.on {
-            Some(c.toolbar_checked)
-        } else {
-            None
-        };
-        if let Some(face) = face {
-            p.rect_filled(rc, radius, face);
-        }
-        let cx = english.left() + bw / 2.0;
-        let icon_rc = Rect::from_min_size(
-            pos2((cx - 10.0).round(), english.top() + 6.0),
-            vec2(20.0, 20.0),
-        );
-        t.icon.image(true).paint_at(ui, winui::rect(icon_rc));
-        let ext = text_width_font(&p, font.clone(), &shown).ceil();
-        text_font(
-            &p,
-            font.clone(),
-            (cx - ext / 2.0).round(),
-            english.top() + 39.0,
-            &shown,
-            c.text_secondary,
-        );
-        let has_keys = keys == Some(buttons.len());
-        if has_keys {
-            winui::focus_ring_round(&p, rc, radius);
-        }
-        if resp.clicked() || (has_keys && pressed) {
-            event = Some(ToolbarEvent::Toggle);
         }
     }
     event

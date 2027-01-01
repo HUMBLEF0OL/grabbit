@@ -22,7 +22,7 @@ pub const DUPLICATE: [&str; 4] = [
     crate::i18n::mark("Add the duplicate with a numbered file name"),
     crate::i18n::mark("Add the duplicate and overwrite the existing file"),
     crate::i18n::mark(
-        "If existing file is complete, show download complete dialog; otherwise resume it.",
+        "If the existing file is complete, select it in the list; otherwise resume it",
     ),
 ];
 const SOUND_EVENTS: [&str; 4] = [
@@ -4305,7 +4305,7 @@ const PROGRESS_W: f32 = 400.0;
 const PROGRESS_BODY: f32 = 96.0;
 
 /// Downloads → Customize "Download progress" dialog → Edit... (upstream 1041): whether a
-/// download's progress window opens when it starts, and where to find it when it doesn't.
+/// download that starts while Grabbit is hidden in the tray opens its progress window.
 fn progress_dialog(ui: &mut Ui, o: Pos2, shown: &mut bool) -> Outcome<()> {
     let p = ui.painter().clone();
     let e = winui::EDGE;
@@ -4314,7 +4314,7 @@ fn progress_dialog(ui: &mut Ui, o: Pos2, shown: &mut bool) -> Outcome<()> {
         o.x + e,
         o.y + 29.0,
         crate::i18n::t(
-            "Without the progress window, downloads go on in the main window's list. Double-click one there to see its progress.",
+            "For downloads that start while Grabbit is in the notification area. Otherwise the main window's list shows their progress.",
         ),
         LIGHT_TEXT(),
         o.x + PROGRESS_W - e,

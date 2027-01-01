@@ -894,7 +894,7 @@ pub fn selection_bar(
     };
     let room = area.width() - 16.0;
     let words = total(true, &said) <= room;
-    // Narrower still, beside a wide details pane: the number alone.
+    // Narrower still, in a very narrow window: the number alone.
     let count = if words || total(false, &said) <= room {
         said.clone()
     } else {

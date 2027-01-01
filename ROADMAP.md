@@ -768,7 +768,11 @@ These ship in a later version, when they're ready.
   bar for several selected rows, the empty states, Stop's question where the server can't
   resume, F6, and Delete for a category in Options → Save to; and its look (14b): a ring for each
   row's state, icon commands, the header with the total rate, the floating selection bar, and
-  Stop's question at the Stop pressed
+  Stop's question at the Stop pressed; and the details dock under the list (14c) in place of the
+  Details pane, its toolbar button and the Torrent submenu: a download's command, progress, Info,
+  connections, and a torrent's files, peers and trackers; a start with the window shown opens it
+  instead of a progress window. Left: the progress and Done windows retired, the dock's own look,
+  and a small window by the tray for downloads started while Grabbit is hidden
 - 🔄 The browser extension's media list naming a file after its page, as an option: in review
 - ✅ A new look, "Graphite": a theme with its own colours, icons and typeface, the main window
   and every dialog restyled, with an optional paste bar and details pane; the plan and mockups are

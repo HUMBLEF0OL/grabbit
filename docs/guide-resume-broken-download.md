@@ -6,7 +6,7 @@ A download that stopped halfway doesn't have to start over. Grabbit keeps what i
 
 ## After a cut connection
 
-When the connection drops, Grabbit retries on its own. In the progress window, the connection table shows **Retrying** and the reason. Usually the download goes on by itself once the connection is back.
+When the connection drops, Grabbit retries on its own. In the download's details under the list, **Connections** shows **Retrying** and the reason. Usually the download goes on by itself once the connection is back.
 
 If it gives up and shows **Error**:
 
@@ -41,7 +41,7 @@ If the site replaced the file with a new version, the parts Grabbit has don't fi
 
 ## When resuming isn't possible
 
-Look at **Can resume** in the progress window (click **Show details**). **No** means the server can't send a file in parts. Grabbit then uses one connection, and a download that stops has to start over. For such servers, avoid stopping the download, and avoid a very low speed limit, which can make the server drop the connection.
+Look at **Can resume** in the download's details (click it in the list). **No** means the server can't send a file in parts. Grabbit then uses one connection, and a download that stops has to start over. For such servers, avoid stopping the download, and avoid a very low speed limit, which can make the server drop the connection.
 
 ## Next steps
 

@@ -6,29 +6,29 @@
 
 Every download keeps a log of its recent events: retries, redirects, the server's answers and errors.
 
-- Hover over the download's **Status** in the list to see them.
-- Or open its progress window (double-click an unfinished download). The connection table shows what each connection is doing, and **Retrying** with the reason when one fails.
+- Point at the download's name in the list to see the latest ones. After an error, the reason is beside the name.
+- Click the download: in its details under the list, **Connections** shows what each connection is doing, and **Retrying** with the reason when one fails.
 - **File properties** (**Alt+Enter**) shows **Last try** and its **Result**.
 
 ## A download says Error
 
-1. Read the reason (hover over **Status**).
+1. Read the reason beside its name (point at it to see all of it).
 2. Select the download and click **Resume**. Many errors are a server or connection having a bad moment.
 3. If the link has expired (common for links from sites you sign in to, or links with a time limit in them), get a new one: right-click → **Refresh download address...**. See [Resume a broken download](guide-resume-broken-download.md).
 4. If it says **the file changed on the server**, the file isn't the one Grabbit started with. Right-click → **Redownload** to start again from the beginning.
 5. If it says **Google Drive won't give this file now**, Drive's download limit for that file was reached. See [Google Drive links](adding-downloads.md#google-drive-links).
-6. If it says **the site sent a web page instead of the file**, the link led to the site's own page: a file host's countdown, a captcha, a **Download** button to press, or a sign-in. Grabbit never saves that page as your file. Click **Open in browser** in the download's progress window (or open the link yourself), finish there, and when the browser starts the real download, Grabbit's extension hands it to Grabbit. Without the extension, let the browser download it.
+6. If it says **the site sent a web page instead of the file**, the link led to the site's own page: a file host's countdown, a captcha, a **Download** button to press, or a sign-in. Grabbit never saves that page as your file. Click **Open in browser** in the download's details (or open the link yourself), finish there, and when the browser starts the real download, Grabbit's extension hands it to Grabbit. Without the extension, let the browser download it.
 7. If it says **this site lets only browsers through**, the site's bot check (Cloudflare's, for one) turned Grabbit away. Grabbit has already asked once more connecting the way your browser does, with your browser's cookies for that site, and once under its own name (some checks let a program that says what it is through), and the site still wants its check answered in a browser. Hold **Alt** as you click the link: the browser opens it in the tab, runs the site's check there ("Just a moment...", sometimes a box to tick), and keeps the download that comes after it. Grabbit leaves that download alone for a minute after your click. See [Browser integration](browser-integration.md#keys-to-force-or-prevent-capture).
 
 ## A download starts over instead of resuming
 
-- Look at **Can resume** in the progress window (click **Show details**). **No** means the server can't send a file in parts, so Grabbit can't continue it later.
+- Look at **Can resume** in the download's details (click it in the list). **No** means the server can't send a file in parts, so Grabbit can't continue it later.
 - Some servers report a new date for the same file every time. Tick **Options → Downloads → Ignore file modification time changes when resuming a download**.
 
 ## Downloads are slow
 
 - Check that the Speed Limiter is off: **Downloads → Speed Limiter → Turn off**. Also look at **Downloads → Speed Limiter → Settings → Limit all downloads together to**, which applies even with the limiter off.
-- Check the download's own **Limit** in its progress window (**Show details**).
+- Check the download's own **Limit** in its details (click it in the list).
 - Check **Options → Connection**. A low **Default maximum connections**, or an exception for the server, means fewer connections. Rows marked **(auto)** are servers that refused more connections; Grabbit can't do more there.
 - Check **Download limits** in the Scheduler. When the limit is reached, downloads wait with **Waiting: the download limit is reached (Scheduler)**.
 

@@ -4,7 +4,7 @@
 
 ## The progress window
 
-Each running download has its own progress window. It opens when the download starts (unless you turned that off in **Options → Downloads → Customize "Download progress" dialog → Edit...**); to open it again, double-click the download in the list.
+A download shows its progress in its [details](download-list.md#a-downloads-details), under the list: click it there. One that starts while the main window is hidden in the notification area opens a progress window with the same figures (unless you turned that off in **Options → Downloads → Customize "Download progress" dialog → Edit...**).
 
 ![The progress window](images/progress.webp)
 
@@ -60,11 +60,11 @@ The buttons:
 - Closing the window with its close box, or pressing **Esc**, keeps the download running.
 - **Hide to the notification area** (a short dash with an arrow down to the corner; on Windows in
   the title bar, left of Minimize) puts the window in the notification area; **Downloads in
-  progress** in the tray icon's menu brings it back. See [The tray icon](getting-started.md#the-tray-icon).
+  progress** in the tray icon's menu opens the main window with the download's details. See [The tray icon](getting-started.md#the-tray-icon).
 
 ## Where the server is
 
-**Download file info**, the progress window and **Properties** show where a download's server is: its country's flag and name, then the time a round trip to it takes, such as **about 24 ms (near)**.
+**Download file info**, a download's details and **Properties** show where a download's server is: its country's flag and name, then the time a round trip to it takes, such as **about 24 ms (near)**.
 
 - **Near** (green): under 60 ms, usually the same country or the next one.
 - **Medium** (amber): 60 to 150 ms, usually the same continent.
@@ -108,10 +108,10 @@ Each connection writes straight into the file's place on disk, in a part file na
 
 A download resumes where it stopped: after you stop it, after the connection drops, or after Windows or Grabbit crashes. Grabbit saves how far each part has got as it goes.
 
-- A connection that fails is retried on its own. The progress window's table shows **Retrying** and the reason.
+- A connection that fails is retried on its own. **Connections**, in its details, shows **Retrying** and the reason.
 - To continue a stopped download, select it and click **Resume** on the toolbar (or **File → Resume**).
 - Before continuing, Grabbit checks that the file on the server is still the same. If it changed, the download stops with **the file changed on the server**. Use **Redownload** to start again from the beginning.
-- If **Can resume** (under **Show details**) is **No**, the server can't send a file in parts. Grabbit then downloads it over one connection, and a download that stops has to start over.
+- If **Can resume** (in the download's details) is **No**, the server can't send a file in parts. Grabbit then downloads it over one connection, and a download that stops has to start over.
 
 [Resume a broken download](guide-resume-broken-download.md) covers expired links too.
 
@@ -158,7 +158,7 @@ Tick **Only while I'm using the computer** to apply it only while you use the mo
 
 ### For one download
 
-In the download's progress window, click **Show details**:
+Click the download in the list; its details open under it. In a progress window, click **Show details**:
 
 1. In the **Limit** row, tick **Limit to**.
 2. Type the speed in KB/s. The new limit applies once typed.

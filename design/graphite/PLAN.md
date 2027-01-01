@@ -117,7 +117,8 @@ A phase is ticked when its PR is merged into `dev` on origin (00, Paperwork).
       selection bar; merged, PR 136)
 - [x] 14b The list's look (the ring glyph, rows, header, Display options, selection bar, Stop's
       question, empty views, `/show list:<scene>`; merged into `dev` without a PR)
-- [ ] 14c The details dock
+- [x] 14c The details dock (in place of the Details pane; starts open it; When done by download;
+      `/show dock:<state>[:<tab>]`)
 - [ ] 14d The progress and Done windows retired
 - [ ] 14e The dock's look
 - [ ] 14f Flyout, notifications, taskbar, When done

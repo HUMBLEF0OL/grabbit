@@ -1388,7 +1388,7 @@ impl TorrentSettings {
     }
 }
 
-/// Right-click → Torrent → Add trackers… (#39): tracker addresses, one a line, for download `id`.
+/// A torrent's details → Trackers → Add trackers… (#39): tracker addresses, one a line, for download `id`.
 /// OK gives them once each is one MDM may contact (`mdm_torrent::trackers::allowed`).
 pub struct AddTrackers {
     pub id: u64,

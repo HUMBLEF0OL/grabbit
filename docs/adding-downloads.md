@@ -42,12 +42,12 @@ A file's address opens **Download file info**, a magnet link or a `.torrent` ope
 
 The paste bar keeps a list of the last 20 addresses added. The arrow at the end of the box (or **Alt+Down** or **F4**) opens it, and **Up** and **Down** in the box step through the same addresses.
 
-**Ctrl+V** while nothing else has the keyboard puts the clipboard's address in the paste bar. It adds nothing until you press **Enter**. With the paste bar hidden, or the clipboard holding several links, **Ctrl+V** opens the **Add** window with them instead. **Esc** leaves the box, and **Tab** moves between the paste bar, the categories and the download list.
+**Ctrl+V** while nothing else has the keyboard puts the clipboard's address in the paste bar. It adds nothing until you press **Enter**. With the paste bar hidden, or the clipboard holding several links, **Ctrl+V** opens the **Add** window with them instead. **Esc** leaves the box, and **Tab** moves between the paste bar, the list's controls, the list and a download's details.
 
 ## FTP and FTPS
 
 FTP downloads work like web downloads: several connections at once, pause and resume, and the
-same progress window.
+same details under the list.
 
 - `ftp://` — plain FTP.
 - `ftpes://` — FTP secured with TLS from the start of the session (explicit FTPS, `AUTH TLS`, usually port 21). Use it when the server says it supports TLS.
@@ -56,7 +56,7 @@ same progress window.
 The server's certificate is checked against Windows' trusted certificates, as for `https://`.
 
 An `https://` site whose certificate is refused (expired, self-signed or from an issuer the system doesn't
-trust, made for another site name) isn't downloaded from: Download file info, the progress window
+trust, made for another site name) isn't downloaded from: Download file info, the download's details
 and the list say which of these it is, as a browser warns about the same site. Grabbit has no way
 around it.
 
@@ -129,7 +129,7 @@ Grabbit asks the server for the file's name and size, and shows them in **Downlo
 
 Then choose:
 
-- **Download now** (or **Enter**) — download now. The progress window opens.
+- **Download now** (or **Enter**) — download now. Its [details](download-list.md#a-downloads-details) open under the list.
 - **Later** — add it to a queue without starting. See below.
 - **Cancel** (or **Esc**) — add nothing.
 
@@ -196,10 +196,10 @@ By default Grabbit asks what to do when you add an address it already has. You c
 - **Show a dialog and ask what to do.**
 - **Add the duplicate with a numbered file name**
 - **Add the duplicate and overwrite the existing file**
-- **If existing file is complete, show download complete dialog; otherwise resume it.**
+- **If the existing file is complete, select it in the list; otherwise resume it**
 
 ## Next steps
 
 - [Send browser downloads to Grabbit →](browser-integration.md)
-- [Watch a download in the progress window →](connections-and-speed.md)
+- [Watch a download →](connections-and-speed.md)
 - [Queue downloads for later →](queues-and-scheduler.md)

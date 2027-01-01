@@ -26,7 +26,7 @@ These pages explain each part of the program. The tutorials walk through the thi
 
 ## Speed and connections
 
-- **[Connections and speed](connections-and-speed.md)** — the progress window, how Grabbit splits a file over several connections, resuming, and the Speed Limiter.
+- **[Connections and speed](connections-and-speed.md)** — a download's progress, how Grabbit splits a file over several connections, resuming, and the Speed Limiter.
 
 ## Video and torrents
 

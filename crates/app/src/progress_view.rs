@@ -15,7 +15,11 @@ use egui::{Color32, FontFamily, FontId, Pos2, Rect, Response, Sense, Stroke, Ui,
 use mdm_engine::Snapshot;
 use mdm_engine::download::ConnStatus;
 
-use super::{Action, Progress, Samples, TTab, TorrentCmd};
+// The details dock, drawn with this module's painters (crates/app/src/dock.rs).
+#[path = "dock.rs"]
+pub(crate) mod dock;
+
+use super::{Action, Draft, Progress, Samples, TTab, TorrentCmd};
 use crate::model::{Item, Status};
 use crate::queue::{TurnOff, WhenDone};
 use crate::torrents::Details;
@@ -95,6 +99,8 @@ enum Fact {
     Sent,
     Pieces,
     Limit,
+    /// A sharing torrent's: its upload limit alone.
+    UpLimit,
     Remember,
     Note,
     WhenDone,
@@ -105,7 +111,7 @@ impl Fact {
     /// A row of text is 16 high; one with a text box or a drop-down 26.
     fn height(self) -> f32 {
         match self {
-            Fact::Limit | Fact::WhenDone => ROW_H,
+            Fact::Limit | Fact::UpLimit | Fact::WhenDone => ROW_H,
             _ => 16.0,
         }
     }
@@ -157,7 +163,12 @@ pub fn under_lines(_view: &StateView) -> usize {
 }
 
 fn facts_end(kind: Kind, top: f32) -> f32 {
-    facts(kind).iter().fold(top, |y, f| y + f.height() + GAP) - GAP
+    rows_end(&facts(kind), top)
+}
+
+/// Where `rows` from `top` end.
+fn rows_end(rows: &[Fact], top: f32) -> f32 {
+    rows.iter().fold(top, |y, f| y + f.height() + GAP) - GAP
 }
 
 /// A table's height at its fewest rows.
@@ -611,7 +622,8 @@ fn facts_of(
     let look = pr.sample_look;
     let no_size = look == Some(Look::UnknownSize);
     let bytes_come = item.status == Status::Downloading && !item.past_last_byte();
-    let speed = bytes_come.then(|| crate::model::rate(item.rate()));
+    let bytes_a_second = pr.rate_of(item);
+    let speed = bytes_come.then(|| crate::model::rate(bytes_a_second));
     // The limit holding it back beside the speed (upstream issue 1191).
     let rate = speed.clone().map(|rate| match pr.limit {
         Some(limit) => limit.after(&rate),
@@ -675,7 +687,7 @@ fn facts_of(
         left: if no_size {
             String::new()
         } else {
-            item.time_left()
+            item.time_left_at(bytes_a_second)
         },
         rate,
         speed,
@@ -1426,7 +1438,7 @@ fn compact(
     d: Option<&Details>,
 ) {
     let view = &shown.view;
-    paint_name(ui, p, o, &item.file_name, view.word.as_ref());
+    paint_name(ui, p, o, LEFT_W, &item.file_name, view.word.as_ref());
     let no_size = pr.sample_look == Some(Look::UnknownSize);
     let strip = view
         .strip
@@ -1436,13 +1448,20 @@ fn compact(
 }
 
 /// The name (13/500) at the top, the state's `word` at the row's end (in the error colour for
-/// a failure).
-fn paint_name(ui: &Ui, p: &egui::Painter, o: Pos2, name: &str, word: Option<&(String, bool)>) {
-    let right = o.x + EDGE + LEFT_W;
+/// a failure), `width` wide.
+fn paint_name(
+    ui: &Ui,
+    p: &egui::Painter,
+    o: Pos2,
+    width: f32,
+    name: &str,
+    word: Option<&(String, bool)>,
+) {
+    let right = o.x + EDGE + width;
     let mut name_right = right;
     if let Some((word, error)) = word {
         let c = if *error { winui::ERROR() } else { muted() };
-        let room = LEFT_W / 2.0;
+        let room = width / 2.0;
         let rc = cell_right(
             ui,
             p,
@@ -1763,14 +1782,15 @@ pub(super) fn body(
     if pr.details {
         pr.init_limits(item);
         let top = facts_top(under_lines(&shown.view));
-        action = left_details(pr, ui, &p, o, item, snap, d, top);
+        action = fact_rows(pr, ui, &p, o, item, snap, d, top, &facts(kind));
         // The right column's tables reach down to the left column's end.
         let bottom = facts_end(kind, top);
         let right = match kind {
             Kind::Torrent => torrent_column(pr, ui, &p, o, item, d, bottom),
             Kind::File => {
                 let y = graph(ui, &p, o, pr);
-                connections(ui, &p, o, y + 16.0, snap, bottom);
+                let rows = rows_down_to(y + 16.0 + HEAD, bottom);
+                connections(ui, &p, o, y + 16.0, snap, rows);
                 Action::None
             }
             Kind::Video => {
@@ -1803,10 +1823,10 @@ fn key(p: &egui::Painter, o: Pos2, y: f32, tall: bool, label: &str) {
     );
 }
 
-/// Details' left column under the compact block, from `top`: the facts of `kind` ([`facts`]).
-/// The action asked for (the folder or copy buttons).
+/// Details' left column under the compact block, and the dock's Info: the facts `rows` from
+/// `top`. The action asked for (the folder or copy buttons).
 #[allow(clippy::too_many_arguments)]
-fn left_details(
+fn fact_rows(
     pr: &mut Progress,
     ui: &mut Ui,
     p: &egui::Painter,
@@ -1815,6 +1835,7 @@ fn left_details(
     snap: Option<&Snapshot>,
     d: Option<&Details>,
     top: f32,
+    rows: &[Fact],
 ) -> Action {
     let mut action = Action::None;
     let right = o.x + EDGE + LEFT_W;
@@ -1826,7 +1847,7 @@ fn left_details(
         r(o, bx, y - 4.0, ICON_BUTTON, ICON_BUTTON)
     };
     let mut y = top;
-    for fact in facts(Kind::of(item)) {
+    for &fact in rows {
         let base = o.y + y + 12.0;
         match fact {
             Fact::Saved => {
@@ -1877,6 +1898,23 @@ fn left_details(
                     if icon_button(ui, button_after(rc, y), "gx-copy", copy).clicked() {
                         action = Action::Torrent(TorrentCmd::CopyMagnet);
                     }
+                } else if item.remote.is_some() {
+                    // Its files come from a debrid service: no address of its own to copy.
+                    let service = pr.service.as_deref().unwrap_or_else(|| {
+                        // i18n: the From row of a download whose debrid account was removed from Options
+                        crate::i18n::t("A debrid service")
+                    });
+                    cell(
+                        ui,
+                        p,
+                        face(13.0),
+                        x,
+                        base,
+                        right,
+                        service,
+                        secondary(),
+                        "from-service",
+                    );
                 } else {
                     let url = crate::i18n::ltr(item.url.as_str());
                     let rc = cell(
@@ -2011,7 +2049,9 @@ fn left_details(
                     "pieces",
                 );
             }
-            Fact::Limit => limits(pr, ui, p, o, item.torrent.is_some(), y),
+            Fact::Limit if item.torrent.is_some() => limits(pr, ui, p, o, Limits::Both, y),
+            Fact::Limit => limits(pr, ui, p, o, Limits::Down, y),
+            Fact::UpLimit => limits(pr, ui, p, o, Limits::Up, y),
             Fact::WhenDone => when_done(pr, ui, p, o, item.torrent.is_some(), y),
             // Drawn with Limit and with When done.
             Fact::Remember | Fact::Note | Fact::Force => {}
@@ -2063,10 +2103,21 @@ fn format_of(item: &Item) -> String {
     }
 }
 
+/// Which limits a Limit row sets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Limits {
+    /// The download's.
+    Down,
+    /// A torrent's, and what it sends to others.
+    Both,
+    /// A sharing torrent's: only what it sends.
+    Up,
+}
+
 /// The Limit row (the old Speed Limiter tab's, plan 13b) at `y`: this download's limit, a
-/// torrent's upload limit beside it; Remember for this file and its note under it. Reported to
-/// the app as typed.
-fn limits(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, torrent: bool, y: f32) {
+/// torrent's upload limit beside it (alone for a sharing one); Remember for this file and its
+/// note under a download limit. Reported to the app as typed.
+fn limits(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, which: Limits, y: f32) {
     // i18n: label in a download window's details: its speed limit
     key(p, o, y, true, crate::i18n::mark("Limit"));
     // A typed rate applies once typed (focus leaves, Enter), not at each digit (typing 100 would
@@ -2077,37 +2128,45 @@ fn limits(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, torrent: b
             || (rate_box.has_focus() && winui::enter_pressed(ui))
             || winui::value_set_by_assistive(rate_box)
     };
-    let off = |on: bool| if on { muted() } else { super::disabled() };
     let was_on = pr.limiter;
-    let (down_label, box_x, box_w) = if torrent {
-        // i18n: a torrent's Limit row: the download limit's check box (then the upload one, "Up")
-        (crate::i18n::mark("Down"), VALUE_X + 60.0, 56.0)
-    } else {
-        // i18n: a download's Limit row: the check box before its speed limit box
-        (crate::i18n::mark("Limit to"), VALUE_X + 76.0, 72.0)
-    };
-    winui::checkbox_until(
-        ui,
-        o + vec2(VALUE_X, y + 7.0),
-        &mut pr.limiter,
-        down_label,
-        true,
-        Some(o.x + box_x - 6.0),
-    );
-    let rate_box = winui::edit_right(
-        ui,
-        r(o, box_x, y, box_w, ROW_H),
-        &mut pr.limit_kb,
-        pr.limiter,
-    );
-    pr.limit_kb.retain(|c| c.is_ascii_digit());
-    let down_typed = typed(ui, &rate_box);
-    let mut unit_x = box_x + box_w + GAP;
-    if torrent {
+    let mut down_typed = false;
+    let mut down_box = None;
+    // Where the upload limit starts, and where the unit goes.
+    let mut up_x = VALUE_X;
+    let mut unit_x = VALUE_X;
+    if which != Limits::Up {
+        let (down_label, box_x, box_w) = if which == Limits::Both {
+            // i18n: a torrent's Limit row: the download limit's check box (then the upload one, "Up")
+            (crate::i18n::mark("Down"), VALUE_X + 60.0, 56.0)
+        } else {
+            // i18n: a download's Limit row: the check box before its speed limit box
+            (crate::i18n::mark("Limit to"), VALUE_X + 76.0, 72.0)
+        };
+        winui::checkbox_until(
+            ui,
+            o + vec2(VALUE_X, y + 7.0),
+            &mut pr.limiter,
+            down_label,
+            true,
+            Some(o.x + box_x - 6.0),
+        );
+        let rate_box = winui::edit_right(
+            ui,
+            r(o, box_x, y, box_w, ROW_H),
+            &mut pr.limit_kb,
+            pr.limiter,
+        );
+        pr.limit_kb.retain(|c| c.is_ascii_digit());
+        down_typed = typed(ui, &rate_box);
+        down_box = Some(rate_box);
+        // Board 3: Up 16 after the Down box.
+        up_x = box_x + box_w + 16.0;
+        unit_x = box_x + box_w + GAP;
+    }
+    if which != Limits::Down {
         let was_up = pr.up_on;
-        // Board 3: Up 16 after the Down box, its box 8 after its caption (the check box's
-        // caption is 16 after the box's start, winui::checkbox_light_until).
-        let up_x = box_x + box_w + 16.0;
+        // Its box 8 after its caption (the check box's caption is 16 after the box's start,
+        // winui::checkbox_light_until).
         // i18n: a torrent's Limit row: the upload limit's check box (a limit for what it sends to others)
         let up_label = crate::i18n::mark("Up");
         let up_box_x = up_x + 16.0 + winui::text_width(p, crate::i18n::t(up_label)).ceil() + GAP;
@@ -2127,8 +2186,14 @@ fn limits(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, torrent: b
         if (was_up != pr.up_on || (pr.up_on && typed(ui, &up_box))) && !(pr.up_on && kb == 0) {
             pr.pending_upload = Some(pr.up_on.then_some(kb * 1024));
         }
+        draft(
+            pr,
+            &up_box,
+            (pr.up_on && kb > 0).then_some(Draft::Up(kb * 1024)),
+        );
         unit_x = up_box_x + 56.0 + GAP;
     }
+    let on = (which != Limits::Up && pr.limiter) || (which != Limits::Down && pr.up_on);
     winui::text_font(
         p,
         face(12.0),
@@ -2136,8 +2201,11 @@ fn limits(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, torrent: b
         o.y + y + 17.0,
         // i18n: unit after a speed limit box: kilobytes per second
         crate::i18n::t("KB/s"),
-        off(pr.limiter || pr.up_on),
+        if on { muted() } else { super::disabled() },
     );
+    if which == Limits::Up {
+        return;
+    }
     let remembered = pr.remember;
     let y = y + ROW_H + GAP;
     winui::checkbox(
@@ -2165,6 +2233,23 @@ fn limits(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, torrent: b
     {
         pr.pending_limit = Some((pr.limiter.then_some(kb * 1024), pr.remember));
     }
+    if let Some(b) = down_box {
+        let now = (pr.limiter && kb > 0).then_some(Draft::Down(kb * 1024, pr.remember));
+        draft(pr, &b, now);
+    }
+}
+
+/// What limit box `b` holds while it is typed in (`now`, None for no rate); nothing once it is
+/// left, where it is reported.
+fn draft(pr: &mut Progress, b: &Response, now: Option<Draft>) {
+    // egui's focus, which outlives Grabbit's window being in front (`Response::has_focus` is
+    // false behind another program's).
+    if b.ctx.memory(|m| m.has_focus(b.id)) {
+        pr.draft = now.map(|d| (b.ctx.viewport_id(), b.id, d));
+        pr.draft_pass = b.ctx.cumulative_pass_nr();
+    } else if pr.draft.is_some_and(|(_, id, _)| id == b.id) {
+        pr.draft = None;
+    }
 }
 
 /// When done's list at `y`, "Then keeps sharing" beside its first two choices for a torrent
@@ -2173,18 +2258,20 @@ fn when_done(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, torrent
     // i18n: label in a download window's details: what happens when the download finishes
     key(p, o, y, true, crate::i18n::mark("When done"));
     let w = if torrent { 184.0 } else { 200.0 };
+    let (mut choice, mut force) = pr.when;
     if let Some(i) = winui::combo_light(
         ui,
         r(o, VALUE_X, y, w, ROW_H),
         &WHEN_DONE,
-        pr.when,
+        choice,
         true,
-        "progress-when-done",
+        // The download's own: the dock shows one after another.
+        &format!("progress-when-done-{}", pr.id),
     ) {
-        pr.when = i;
-        pr.when_by_hand = true;
+        choice = i;
+        pr.pending_when = Some(Action::WhenDone { choice, force });
     }
-    if torrent && pr.keep_sharing && pr.when <= 1 {
+    if torrent && pr.keep_sharing && choice <= 1 {
         winui::fit(
             ui,
             p,
@@ -2197,15 +2284,18 @@ fn when_done(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, torrent
             "keeps-sharing",
         );
     }
-    if pr.when >= 3 {
-        winui::checkbox(
+    if choice >= 3
+        && winui::checkbox(
             ui,
             o + vec2(VALUE_X, y + ROW_H + GAP + 2.0),
-            &mut pr.force,
+            &mut force,
             // i18n: under When done's Shut down, Sleep or Hibernate: don't let other programs delay it
             "Force apps to close",
             true,
-        );
+        )
+        .clicked()
+    {
+        pr.pending_when = Some(Action::WhenDone { choice, force });
     }
 }
 
@@ -2223,18 +2313,27 @@ pub struct Sampler {
 impl Sampler {
     pub const KEPT: usize = 60;
 
+    /// The longest gap between readings (seconds) filled with the next one's rate: out of sight
+    /// the app's clock runs every 2 s.
+    const SPAN: f64 = 3.0;
+
     /// The download's `rate` (bytes a second) at `now` (seconds): kept when a second has gone
-    /// since the last reading. The seconds missed in between (the window hidden in the
-    /// notification area, no frames while stopped) read 0; the clock moves by whole seconds, so
-    /// the readings don't drift.
+    /// since the last reading. The seconds missed in between read as this one, or 0 after a
+    /// longer gap (the computer slept); the clock moves by whole seconds, so the readings don't
+    /// drift.
     pub fn feed(&mut self, now: f64, rate: f64) {
         if let Some(last) = self.last {
             let gone = (now - last).floor();
             if gone < 1.0 {
                 return;
             }
+            let missed = if gone <= Self::SPAN {
+                rate.max(0.0)
+            } else {
+                0.0
+            };
             for _ in 0..((gone as usize) - 1).min(Self::KEPT) {
-                self.push(0.0);
+                self.push(missed);
             }
             self.last = Some(last + gone);
         } else {
@@ -2248,6 +2347,15 @@ impl Sampler {
             self.readings.pop_front();
         }
         self.readings.push_back(rate);
+    }
+
+    /// A minute of readings round `rate`, for a made-up download's picture.
+    pub fn sample(rate: f64) -> Sampler {
+        let wave = |k: usize| 1.0 + 0.12 * ((k as f64) * 0.7).sin() - 0.08 * ((k % 7) as f64 / 7.0);
+        Sampler {
+            readings: (0..Self::KEPT).map(|k| rate * wave(k)).collect(),
+            last: None,
+        }
     }
 
     /// Oldest first.
@@ -2407,7 +2515,14 @@ fn table(
     let top = y + TITLES_H;
     let body_h = shown as f32 * ROW_H;
     let body = r(o, RIGHT_X, top, RIGHT_W, body_h);
-    let key = egui::Id::unique(("progress-table", id, ui.ctx().viewport_id()));
+    // Where it is scrolled to is its download's (the dock's pane is).
+    let key = (
+        "progress-table",
+        id,
+        winui::pane_id(),
+        ui.ctx().viewport_id(),
+    );
+    let key = egui::Id::unique(key);
     let first = super::first_row(ui, key, body, rows.len(), shown);
     let clip = p.with_clip_rect(body);
     let mut clicked = None;
@@ -2494,15 +2609,15 @@ fn conn_rank(s: &ConnStatus) -> u8 {
 }
 
 /// The connections at `y` under the speed graph (boards 2, 10): number, received, speed or
-/// what it is doing; receiving ones first ([`conn_rank`]), by number within each group. As many
-/// whole rows as reach down to `bottom`.
+/// what it is doing; receiving ones first ([`conn_rank`]), by number within each group; `shown`
+/// rows at once.
 fn connections(
     ui: &mut Ui,
     p: &egui::Painter,
     o: Pos2,
     y: f32,
     snap: Option<&Snapshot>,
-    bottom: f32,
+    shown: usize,
 ) {
     let mut conns: Vec<_> = snap
         .map(|s| s.connections.iter().collect())
@@ -2591,9 +2706,7 @@ fn connections(
             end: true,
         },
     ];
-    let y = y + HEAD;
-    let shown = rows_down_to(y, bottom);
-    table(ui, p, o, y, shown, "connections", &cols, &rows, None);
+    table(ui, p, o, y + HEAD, shown, "connections", &cols, &rows, None);
 }
 
 /// A row of tabs at the right column's `y`, underlined (board 3): the chosen one in the ink with
@@ -2700,10 +2813,33 @@ fn torrent_column(
     let under = y + TITLES_H + shown as f32 * ROW_H + 12.0;
     // In the order they are seen, for Tab: Recheck files at the tabs' end, the table, the
     // commands under it.
-    let recheck = recheck_files(pr, ui, o, item);
-    if let Some(d) = d {
-        tab_table(pr, ui, p, o, d, y, shown);
+    let tab = pr.ttab;
+    let recheck = if tab == TTab::Files {
+        recheck_files(pr, ui, o, item, TOP)
     } else {
+        Action::None
+    };
+    tab_table(pr, tab, ui, p, o, d, y, shown);
+    match torrent_commands(pr, tab, ui, o, item, d, under) {
+        Action::None => recheck,
+        action => action,
+    }
+}
+
+/// `tab`'s table of a torrent at `y`, `shown` rows (a box ticked on Files waits in
+/// `pending_choose`).
+#[allow(clippy::too_many_arguments)]
+fn tab_table(
+    pr: &mut Progress,
+    tab: TTab,
+    ui: &mut Ui,
+    p: &egui::Painter,
+    o: Pos2,
+    d: Option<&Details>,
+    y: f32,
+    shown: usize,
+) {
+    let Some(d) = d else {
         winui::text_font(
             p,
             face(12.0),
@@ -2712,26 +2848,9 @@ fn torrent_column(
             crate::i18n::t("Shown while the torrent is downloading."),
             muted(),
         );
-    }
-    match torrent_commands(pr, ui, o, item, d, under) {
-        Action::None => recheck,
-        action => action,
-    }
-}
-
-/// The chosen tab's table of a torrent at `y`, `shown` rows (a box ticked on Files waits in
-/// `pending_choose`).
-#[allow(clippy::too_many_arguments)]
-fn tab_table(
-    pr: &mut Progress,
-    ui: &mut Ui,
-    p: &egui::Painter,
-    o: Pos2,
-    d: &Details,
-    y: f32,
-    shown: usize,
-) {
-    match pr.ttab {
+        return;
+    };
+    match tab {
         TTab::Files => {
             // i18n: a torrent file the user chose not to download
             let skipped = crate::i18n::t("Skipped");
@@ -2871,9 +2990,10 @@ fn tab_table(
     }
 }
 
-/// Recheck files (plan 13b) at the tabs' end on a torrent's Files tab; pressed, its command.
-fn recheck_files(pr: &Progress, ui: &mut Ui, o: Pos2, item: &Item) -> Action {
-    let Some(spec) = item.torrent.as_ref().filter(|_| pr.ttab == TTab::Files) else {
+/// Recheck files (plan 13b), a torrent's Files tab's, ending at the column's right edge at `y`;
+/// pressed, its command.
+fn recheck_files(pr: &Progress, ui: &mut Ui, o: Pos2, item: &Item, y: f32) -> Action {
+    let Some(spec) = item.torrent.as_ref() else {
         return Action::None;
     };
     let busy = pr.host.as_ref().is_some_and(|h| h.busy(&spec.hash));
@@ -2881,7 +3001,7 @@ fn recheck_files(pr: &Progress, ui: &mut Ui, o: Pos2, item: &Item) -> Action {
     let label = crate::i18n::mark("Recheck files");
     let w = (winui::text_width(ui.painter(), crate::i18n::t(label)) + 24.0).ceil();
     let on = !busy && item.status != Status::Queued;
-    let rc = r(o, RIGHT_X + RIGHT_W - w, TOP, w, HEAD - 1.0);
+    let rc = r(o, RIGHT_X + RIGHT_W - w, y, w, HEAD - 1.0);
     let look = if on {
         ButtonKind::Ghost
     } else {
@@ -2905,7 +3025,8 @@ fn recheck_files(pr: &Progress, ui: &mut Ui, o: Pos2, item: &Item) -> Action {
 /// pieces first on Files; Add trackers... and Ask trackers again on Trackers; `under`: where
 /// they go. The one pressed.
 fn torrent_commands(
-    pr: &mut Progress,
+    pr: &Progress,
+    tab: TTab,
     ui: &mut Ui,
     o: Pos2,
     item: &Item,
@@ -2933,7 +3054,7 @@ fn torrent_commands(
     };
     let width = |label: &str| (winui::text_width(&p, crate::i18n::t(label)) + 24.0).ceil();
     let mut action = Action::None;
-    match pr.ttab {
+    match tab {
         TTab::Files => {
             // The boxes show the torrent's own choices; a click asks the app to change them.
             let mut in_order = spec.in_order;
@@ -3169,6 +3290,8 @@ pub fn widened_left(left: i32, width: i32, work_left: i32, work_right: i32) -> i
 /// The Done window's width (the compact progress window's) and its edges.
 pub const DONE_W: f32 = COMPACT_W;
 pub const DONE_EDGE: f32 = EDGE;
+/// The name row's room in it.
+pub const NAME_W: f32 = LEFT_W;
 /// The footer's buttons' height.
 pub const DONE_BUTTON_H: f32 = BUTTON_H;
 /// A facts row, and a line under Saved to (why the file can't open, a notice).
@@ -3235,7 +3358,7 @@ pub fn row_from_right(parts: &[(f32, bool)]) -> Vec<f32> {
 
 /// The name row's name and description for screen readers: "{name}, file" (a folder download's
 /// "{name}, folder") and what it does.
-pub fn name_row_text(name: &str, folder: bool) -> (String, String) {
+pub fn name_row_text(name: &str, folder: bool, copies: bool) -> (String, String) {
     let template = if folder {
         // i18n: the Done window's name row for screen readers: {file} the downloaded folder's name
         crate::i18n::t("{file}, folder")
@@ -3244,31 +3367,48 @@ pub fn name_row_text(name: &str, folder: bool) -> (String, String) {
         crate::i18n::t("{file}, file")
     };
     let label = crate::i18n::fmt(template, &[("file", &crate::i18n::isolate(name))]);
-    // i18n: the Done window's name row for screen readers: what it does
-    let described = crate::i18n::t("Drag it into a folder or an app, or press Ctrl+C to copy it");
+    let described = if copies {
+        // i18n: the Done window's name row for screen readers: what it does
+        crate::i18n::t("Drag it into a folder or an app, or press Ctrl+C to copy it")
+    } else {
+        // i18n: a finished download's name in its details, for screen readers: what it does
+        crate::i18n::t("Drag it into a folder or an app")
+    };
     (label, described.to_owned())
 }
 
 /// The Done window's name row (board 13): the name; under the pointer or with the keys, the
-/// grip at its start and "Drag out, or Ctrl+C" at its end. A Tab stop the file is dragged out
-/// of, or copied from with Ctrl+C (the caller does both, dialogs.rs). Its response.
-pub(crate) fn name_row(ui: &mut Ui, o: Pos2, name: &str, folder: bool, id: egui::Id) -> Response {
-    let rc = r(o, 0.0, NAME_BASE - 17.0, EDGE + LEFT_W, 28.0);
+/// grip at its start and "Drag out, or Ctrl+C" at its end (`copies`; the dock's only "Drag
+/// out": Ctrl+C copies the address in the list). `width`: the name's room. A Tab stop the file
+/// is dragged out of, or copied from with Ctrl+C (the caller does both). Its response.
+pub(crate) fn name_row(
+    ui: &mut Ui,
+    o: Pos2,
+    width: f32,
+    (name, folder, copies): (&str, bool, bool),
+    id: egui::Id,
+) -> Response {
+    let rc = r(o, 0.0, NAME_BASE - 17.0, EDGE + width, 28.0);
     let resp = ui.interact(rc, id, Sense::click_and_drag());
     winui::focus_on_press(&resp);
-    let (label, described) = name_row_text(name, folder);
+    let (label, described) = name_row_text(name, folder, copies);
     // A group: it is no list's item, and a click does nothing of its own.
     winui::expose(&resp, egui::Role::Group, &label, true, None);
     resp.ctx
         .accesskit_node_builder(resp.id, |n| n.set_description(described));
     let p = ui.painter().clone();
-    let mut name_right = o.x + EDGE + LEFT_W;
+    let mut name_right = o.x + EDGE + width;
     if resp.hovered() || resp.has_focus() {
         p.rect_filled(rc, 4.0, crate::theme::colors().button_hot);
         let grip = Rect::from_min_size(pos2(rc.left(), rc.center().y - 6.0), vec2(12.0, 12.0));
         crate::themeicons::paint_graphite_in(ui, &p, "gx-grip", grip, muted());
-        // i18n: the Done window's name row, under the pointer or with the keys: what it does
-        let hint = crate::i18n::t("Drag out, or Ctrl+C");
+        let hint = if copies {
+            // i18n: the Done window's name row, under the pointer or with the keys: what it does
+            crate::i18n::t("Drag out, or Ctrl+C")
+        } else {
+            // i18n: a finished download's name in its details, under the pointer or with the keys: what it does
+            crate::i18n::t("Drag out")
+        };
         let at = draw_right(
             &p,
             face(12.0),
@@ -3291,6 +3431,29 @@ pub(crate) fn name_row(ui: &mut Ui, o: Pos2, name: &str, folder: bool, id: egui:
     } else {
         resp
     }
+}
+
+/// A finished download's `lines` from `y` in the error colour, each read out at once (why the
+/// file can't open, a notice), wrapped as [`done_line_counts`] measures them. Where they end.
+fn done_lines(ui: &Ui, p: &egui::Painter, o: Pos2, mut y: f32, lines: &[String]) -> f32 {
+    for (k, line) in lines.iter().enumerate() {
+        let (rc, n) = message_lines(
+            ui,
+            p,
+            o.x + EDGE,
+            o.y + y + 15.0,
+            o.x + EDGE + LEFT_W,
+            line,
+            winui::ERROR(),
+            MESSAGE_LINES,
+            &format!("done-line-{k}"),
+        );
+        let id = egui::Id::unique(("done-line", k, ui.ctx().viewport_id()));
+        let read = ui.interact(rc, id, Sense::hover());
+        winui::expose(&read, egui::Role::Alert, line, true, None);
+        y += n.max(1) as f32 * DONE_LINE + GAP;
+    }
+    y
 }
 
 /// The Done window's facts under its strip (boards 5, 7, 14): Saved to, a link that shows the
@@ -3346,25 +3509,7 @@ pub(crate) fn done_facts(
     } else {
         winui::tip(resp, tip)
     };
-    y += DONE_ROW + GAP;
-    for (k, line) in lines.iter().enumerate() {
-        // Wrapped as `done_line_counts` measured it, so the window has room for each line.
-        let (rc, n) = message_lines(
-            ui,
-            &p,
-            o.x + EDGE,
-            o.y + y + 15.0,
-            right,
-            line,
-            winui::ERROR(),
-            MESSAGE_LINES,
-            &format!("done-line-{k}"),
-        );
-        let id = egui::Id::unique(("done-line", k, ui.ctx().viewport_id()));
-        let read = ui.interact(rc, id, Sense::hover());
-        winui::expose(&read, egui::Role::Alert, line, true, None);
-        y += n.max(1) as f32 * DONE_LINE + GAP;
-    }
+    y = done_lines(ui, &p, o, y + DONE_ROW + GAP, lines);
     if let Some(main) = main {
         // i18n: label in the Done window: the file the download is mostly made of (Open opens it)
         key(&p, o, y, false, crate::i18n::mark("Main file"));
@@ -3670,15 +3815,15 @@ mod tests {
         assert_eq!(s.readings().front(), Some(&40.0), "the oldest dropped");
     }
 
-    /// Seconds without a frame (the window in the notification area) read 0, so a pause shows
-    /// as one; the clock moves by whole seconds, not to the frame's time.
+    /// A second or two missed (out of sight the app's clock runs every 2 s) read as the next
+    /// reading; a longer gap reads 0. The clock moves by whole seconds, not to the frame's time.
     #[test]
-    fn the_sampler_fills_missed_seconds_with_nothing() {
+    fn the_sampler_fills_missed_seconds() {
         let mut s = Sampler::default();
         s.feed(0.0, 5.0);
         s.feed(3.5, 7.0);
         let got: Vec<f64> = s.readings().iter().copied().collect();
-        assert_eq!(got, [5.0, 0.0, 0.0, 7.0]);
+        assert_eq!(got, [5.0, 7.0, 7.0, 7.0]);
         s.feed(3.9, 9.0);
         assert_eq!(
             s.readings().len(),
@@ -4111,10 +4256,10 @@ mod tests {
         assert!(matches!(v.strip, Some(Strip::Plain { fraction: 1.0, .. })));
         assert_eq!(v.value, Some(1.0), "its strip says 100 (board 5)");
         // The name row for screen readers: a file, or a folder download's folder.
-        let (file, what) = name_row_text("a.iso", false);
+        let (file, what) = name_row_text("a.iso", false, true);
         assert_eq!(craft_i18n::strip_isolates(&file), "a.iso, file");
         assert!(what.contains("Ctrl+C"));
-        let (folder, _) = name_row_text("Album", true);
+        let (folder, _) = name_row_text("Album", true, false);
         assert_eq!(craft_i18n::strip_isolates(&folder), "Album, folder");
         let count = |v: &StateView| match &v.under {
             Under::Detail(a, _) => craft_i18n::strip_isolates(a),

@@ -67,8 +67,8 @@ three dots), its menu. Point at a command to read its name.
 - **Display options** (at the right, above the list): **Comfortable** or **Compact** rows; which
   of **Transfer rate**, **Time left**, **Size** and **Added** show; and **Show finished
   downloads** (off keeps **All** to work in progress; **Finished** still lists them).
-- In a window narrower than 900 points, **Size** and **Added** fold away, and beside a wide
-  details pane **Time left** and **Transfer rate** can too (Display options says so); a sort by one
+- In a window narrower than 900 points, **Size** and **Added** fold away, and in a very
+  narrow one **Time left** and **Transfer rate** can too (Display options says so); a sort by one
   of them goes by **Name** until it shows again.
 
 ## Categories
@@ -95,9 +95,10 @@ and **Delete completed**.
 
 ## Opening a download
 
-- A click on a row selects it; the **Details** pane, when it is on, shows the download.
+- A click on a row selects it and opens [its details](#a-downloads-details) under the list.
 - **Double-click** or press **Enter**: a finished download opens its file (its folder when it has
-  no one main file, or the file was moved or deleted); an unfinished one shows its progress window.
+  no one main file, or the file was moved or deleted); an unfinished one shows its details,
+  with its command (**Stop**, **Resume**...) ready for **Enter**.
 - **Alt+Enter** always opens **Properties**.
 
 The right-click menu (also **Shift+F10**, the Menu key, or a row's **More**) starts with what the
@@ -130,17 +131,17 @@ downloading** (also **Esc**) or **Stop anyway** (it would start over from the be
 
 **Move/Rename** (**Ctrl+M**) moves or renames the file of a finished download, or of one that hasn't started yet. With several downloads selected it asks for a folder and moves them all there, each under its own name.
 
-## Details pane
+## A download's details
 
-**View → Details pane**, or **Details** at the end of the toolbar, shows a pane beside the list with the selected download. The same again hides it. It is off at first.
+Click a download and its details open under the list, which keeps at least a third of the room. They stay open as you go to other downloads, and show the last one you clicked or went to with the arrow keys; selecting more with **Ctrl** or **Shift** leaves them as they are. **Esc** or the **×** closes them. A download you start opens them too, while the main window is shown.
 
-The pane shows the download's icon and name, how far it is, and 8 cells that fill as each eighth of the file comes in. While it runs, and after it stopped in this session, the cells say how many connections it has (a video or a torrent shows none). When its size is known, they also say how much of it has come, for example 57.96 MB of 92.00 MB. Below them come **Status**, **Transfer rate** and **Time left** (while it runs), **Can resume**, **Save to**, **Address** (never with its password), **Queue** and **Last try date**, each when it has a value. The figures change as the download runs.
+At the top are the download's name, with a handle to drag a finished file by, and its command: **Stop**, **Resume**, **Retry**, **Refresh download address...**, **Open in browser** or **Stop sharing**. A finished download has **Open** and, under the arrow beside it, **Open with...**; with no one main file, **Open folder** and **Open file** with its largest files. A file moved or deleted since is said, with **Open folder** in its place. Below are how far it is, the speed and the last minute's graph, and beside them:
 
-Its buttons are **Resume** or **Stop**, **Open folder** (greyed until the download is finished, though the right-click menu always offers it; a torrent's folder is there while it downloads) and **Show progress window** (greyed for a finished download). A download that failed because its link expired, or because the server refused it (403) or says it is gone (410), also gets **Refresh download address...** above them: it opens the page the link came from and **Properties**, where you paste the new address.
+- **Info** — where it is saved (the button opens the folder), where it comes from (the button copies the address), its server, whether it can resume, its own **Limit**, and **When done**. See [Connections and speed](connections-and-speed.md#the-progress-window).
+- **Connections** — what each connection of a running file is doing.
+- **Files**, **Peers** and **Trackers** — for a torrent. See [Torrents](torrents.md#while-it-downloads).
 
-With nothing selected the pane says **Select a download to see its details**; with several, how many they are and their total size.
-
-Drag the pane's edge by the list to make it wider or narrower. It is never wider than half the window, keeps the list at least 200 points wide when the window has room, and Grabbit remembers the width. When that leaves the list narrower than 900 points, its **Size** and **Added** columns fold away.
+The tab you choose stays as you go from one download to another that has it.
 
 ## Verify checksum
 

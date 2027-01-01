@@ -31,7 +31,8 @@ In the paste bar's address box, **Enter** does what its button says, **Esc** lea
 
 | Keys | What they do |
 |---|---|
-| **Enter** | Open the selected download: a finished one's file (its folder without one main file), an unfinished one's progress window; a double-click does the same |
+| **Enter** | Open the selected download: a finished one's file (its folder without one main file), an unfinished one's details, with its command ready; a double-click does the same |
+| **Esc** | Close the details; again, clear the selection |
 | **Alt+Enter** | **Properties** of the selected download |
 | **Ctrl+M** or **F2** | Move or rename the selected download |
 | **Shift+F10** or the **Menu** key | Open the selected download's menu |
@@ -58,8 +59,8 @@ In the paste bar's address box, **Enter** does what its button says, **Esc** lea
 
 | Keys | What they do |
 |---|---|
-| **Tab** / **Shift+Tab** | The next / previous stop: the paste bar, the tabs above the list, **Type**, **Display options**, the column titles, the list, and the bar over its end while two or more downloads are selected |
-| **F6** / **Shift+F6** | The next / previous part of the window: the toolbar, the paste bar, the tabs above the list, the list, the bar over its end, the title bar's menus |
+| **Tab** / **Shift+Tab** | The next / previous stop: the paste bar, the tabs above the list, **Type**, **Display options**, the column titles, the list, the bar over its end while two or more downloads are selected, and the open details' buttons, tabs and boxes |
+| **F6** / **Shift+F6** | The next / previous part of the window: the toolbar, the paste bar, the tabs above the list, the list, the bar over its end, the details, the title bar's menus |
 | **Left** / **Right** | On the tabs: show the next / previous one. On the column titles, the toolbar, the title bar's menus or the bar over the list: move along it |
 | **Enter** or **Space** | On a column title: sort by it (again: reversed). On a button: press it. On a menu: open it |
 | **Down** | On the toolbar's **Add**, **Start queue** and **Stop queue**: open its menu. On a menu: open it |

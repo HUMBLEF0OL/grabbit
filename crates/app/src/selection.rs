@@ -37,6 +37,11 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// The keys go on from download `id`'s row; what is selected stays.
+    pub fn focus_on(&mut self, id: u64) {
+        (self.focus, self.anchor) = (Some(id), Some(id));
+    }
+
     /// `rows`: the ids of the list's rows as shown.
     pub fn apply(&mut self, pick: Pick, rows: &[u64]) {
         let at = |i: usize| rows.get(i).copied();

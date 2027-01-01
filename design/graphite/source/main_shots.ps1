@@ -13,7 +13,8 @@
 # and with -Extra the list's blank space's menu (blank) and the list's boards with made-up
 # downloads (/show list:<scene>, plan 14b): list-main, list-many, list-torrents, list-empty,
 # list-nomatch, list-nothing, list-onlyfinished, list-options, list-menu, list-confirm,
-# list-narrow (last: it makes the window narrower). Plan 14a took out the Categories tree's
+# list-narrow (last: it makes the window narrower), and a download's details under the list
+# (/show dock:<state>[:<tab>], plan 14c) as dock-<state>[-<tab>]. Plan 14a took out the Categories tree's
 # and the column filters' states (nocats, wide, node, queue, columns, filter, filtered). The toolbar's
 # drop-down menus have no /show: only chrome.rs's layout_tests check their place.
 param(
@@ -39,7 +40,12 @@ $States = @($States | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $all = @("plain", "menu-0", "menu-1", "menu-2", "menu-3", "menu-4", "context", "empty")
 # An unknown size's arc turns while it is drawn: these pictures may differ by it.
 $scenes = @("main", "many", "torrents", "empty", "nomatch", "nothing", "onlyfinished", "options", "menu", "confirm", "narrow")
-if ($Extra) { $all += @("blank") + @($scenes | ForEach-Object { "list-$_" }) }
+$docks = @("running", "running:connections", "torrent", "torrent:files", "torrent:peers", "torrent:trackers", "video",
+  "error", "expired", "done", "done-nomain", "moved", "folder-gone", "torrent-done", "notice", "merging", "helper",
+  "joining", "stopped", "unknown-size", "waiting", "finishing", "checking", "sharing", "webpage", "service", "cant-resume")
+if ($Extra) {
+  $all += @("blank") + @($docks | ForEach-Object { "dock-$_" -replace ":", "-" }) + @($scenes | ForEach-Object { "list-$_" })
+}
 if ($States.Count) {
   $unknown = @($States | Where-Object { $all -notcontains $_ })
   if ($unknown.Count) { throw "no such state (or one of -Extra's without -Extra): $($unknown -join ', ')" }
@@ -169,6 +175,7 @@ $how = @{
   "blank" = @(@("context:blank"), $true)
 }
 foreach ($s in $scenes) { $how["list-$s"] = @(@("list:$s"), ($s -eq "menu")) }
+foreach ($s in $docks) { $how["dock-$s" -replace ":", "-"] = @(@("dock:$s"), $false) }
 $modes = if ($Mode) { @($Mode) } else { @("light", "dark") }
 foreach ($m in $modes) {
   $dark = $m -eq "dark"
@@ -197,7 +204,7 @@ foreach ($m in $modes) {
           Start-Sleep -Milliseconds 800
           $file = Join-Path $dir "$s$suffix.png"
           $title = if ($composed) { "" } else { $main }
-          Capture $app.Id $title $file ($s -like "list-*")
+          Capture $app.Id $title $file ($s -match "^(list|dock)-")
           "  $t\$s$suffix.png"
           Close-Menus $app.Id
           Start-Sleep -Milliseconds 800

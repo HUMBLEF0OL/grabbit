@@ -115,14 +115,12 @@ pub const EXTRAS: &[(&str, &str)] = &[
         "Download: the paste bar's button, updates, the drop target",
     ),
     ("gx-search", "Find, Find next, Look up"),
-    ("gx-sidebar", "Toolbar: the details pane"),
     (
         "gx-refresh",
         "Synchronization queue, Redownload, Retry, Refresh download address",
     ),
     ("gx-gauge", "Download limits, Speed Limiter"),
     ("gx-filter", "Find's search options"),
-    ("gx-window", "Show progress window, Open Grabbit"),
     ("gx-external", "Open, Open in browser"),
     ("gx-apps", "Open with..."),
     ("gx-edit", "Move/Rename, Edit queue"),
@@ -401,8 +399,7 @@ static SETS: LazyLock<Mutex<HashMap<String, Arc<Set>>>> = LazyLock::new(|| {
             "gx-info.svg", "gx-key.svg", "gx-keyboard.svg", "gx-link.svg", "gx-merge.svg",
             "gx-network.svg", "gx-plus.svg", "gx-power.svg", "gx-puzzle.svg",
             "gx-refresh.svg", "gx-rss.svg", "gx-search.svg", "gx-send.svg", "gx-shield.svg",
-            "gx-sidebar.svg", "gx-sun.svg", "gx-moon.svg", "gx-upload.svg", "gx-user.svg", "gx-volume.svg",
-            "gx-window.svg",
+            "gx-sun.svg", "gx-moon.svg", "gx-upload.svg", "gx-user.svg", "gx-volume.svg",
             "gx-world.svg",
             "misc-down.svg", "misc-emblem-ok.svg", "misc-remove.svg", "misc-up.svg",
             "st-complete.svg", "st-error.svg",
@@ -425,8 +422,7 @@ static SETS: LazyLock<Mutex<HashMap<String, Arc<Set>>>> = LazyLock::new(|| {
             "gx-info.svg", "gx-key.svg", "gx-keyboard.svg", "gx-link.svg", "gx-merge.svg",
             "gx-network.svg", "gx-plus.svg", "gx-power.svg", "gx-puzzle.svg",
             "gx-refresh.svg", "gx-rss.svg", "gx-search.svg", "gx-send.svg", "gx-shield.svg",
-            "gx-sidebar.svg", "gx-sun.svg", "gx-moon.svg", "gx-upload.svg", "gx-user.svg", "gx-volume.svg",
-            "gx-window.svg",
+            "gx-sun.svg", "gx-moon.svg", "gx-upload.svg", "gx-user.svg", "gx-volume.svg",
             "gx-world.svg",
             "misc-down.svg", "misc-emblem-ok.svg", "misc-remove.svg", "misc-up.svg",
             "st-complete.svg", "st-error.svg",
@@ -834,8 +830,9 @@ mod tests {
         let n = ids.len();
         ids.dedup();
         assert_eq!(ids.len(), n, "an id twice");
-        // Plan 14a: gx-pointer (On double-click) and gx-minus (Remove from queue) went.
-        assert_eq!(EXTRAS.len(), 42);
+        // Plan 14a: gx-pointer (On double-click) and gx-minus (Remove from queue) went; 14c:
+        // gx-sidebar and gx-window (the Details pane's).
+        assert_eq!(EXTRAS.len(), 40);
         let graphite = set("graphite").unwrap();
         for (extra, _) in EXTRAS {
             assert!(extra.starts_with("gx-"), "{extra}");

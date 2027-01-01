@@ -12,6 +12,7 @@ use crate::model::{Item, Status};
 // progress_view.rs).
 #[path = "progress_view.rs"]
 pub(crate) mod view;
+pub(crate) use view::{dock, when_done_index, when_done_of};
 // Laid out in English pixels: `fill` makes each one where it is on screen (a right-to-left
 // interface mirrors it), `text` starts at an English pen.
 use crate::winui::{self, fill_l as fill, r, text};
@@ -301,8 +302,8 @@ enum TTab {
     Trackers,
 }
 
-/// A torrent's own commands in Details (plan 13b), the row menu's Torrent submenu's: the app runs
-/// the same `Cmd::Torrent*` ones.
+/// A torrent's own commands in Details (plan 13b): the app runs the
+/// `Cmd::Torrent*` ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TorrentCmd {
     AddTrackers,
@@ -331,20 +332,26 @@ pub struct Progress {
     up_kb: String,
     /// An upload limit change to report (`Action::UploadLimit`).
     pending_upload: Option<Option<u64>>,
+    /// A limit being typed: the window its box is in, the box, and what it asks for. Reported once the box has lost the
+    /// keys without being drawn again (another tab, another download in the dock).
+    draft: Option<(egui::ViewportId, egui::Id, Draft)>,
+    /// The pass that last drew that box.
+    draft_pass: u64,
     /// Files ticked or unticked in a torrent's Files tab, to report (`Action::Choose`).
     pending_choose: Option<Action>,
-    /// When done's choice, an index into [`view::WHEN_DONE`] ([`view::when_done_of`]).
-    when: usize,
-    /// When done was chosen by hand in this window: it no longer follows Options' setting.
-    pub(crate) when_by_hand: bool,
-    /// With Shut down, Sleep or Hibernate: "Force apps to close".
-    force: bool,
+    /// When done's choice as the app has it (set each frame, plan 14c: its map, by download):
+    /// an index into [`view::WHEN_DONE`], and "Force apps to close".
+    pub when: (usize, bool),
+    /// When done chosen here, to report (`Action::WhenDone`).
+    pending_when: Option<Action>,
     /// Stop was pressed on a download whose server can't resume: the window asks first (Keep
     /// downloading, Stop anyway).
     confirm_stop: bool,
-    /// Torrent settings' "Keep sharing torrents after they finish" (When done says "Then keeps
-    /// sharing").
+    /// It goes on sharing once it finishes (When done says "Then keeps sharing"): Torrent
+    /// settings' "Keep sharing torrents after they finish", and its sharing wasn't stopped.
     pub keep_sharing: bool,
+    /// A debrid download's service by name, its From row (set by the app each frame).
+    pub service: Option<String>,
     /// The queue it waits in, by name (set by the app each frame): "Waiting in Main queue".
     pub queue: Option<String>,
     /// The main queue's name (set by the app each frame): `/show progress:waiting` names it for a
@@ -353,8 +360,8 @@ pub struct Progress {
     /// The torrent session (the app's), for a finished torrent still shared without a `Run`:
     /// its tabs read the session directly.
     pub host: Option<crate::torrents::Host>,
-    /// Hidden in the notification area (#63): not shown, its tab and choices kept for when it
-    /// comes back (the tray's "Downloads in progress", or the download double-clicked).
+    /// Hidden in the notification area (#63): not shown, and not again: the dock shows its
+    /// download, with the tab, choices and graph kept here.
     pub hidden: bool,
     /// A tray shows MDM's icon, so the window can be hidden there (set by the app each frame).
     pub tray: bool,
@@ -384,6 +391,22 @@ pub struct Progress {
     /// `/show progress:recording` / `progress:saving`: the status word and the Stop and save
     /// button as for a live stream being recorded, or saved (a screenshot's state).
     sample_live: Option<mdm_tools::video::LiveState>,
+    /// A made-up download's figures (`/show dock:<state>`), which a real one's job says.
+    sample_figures: Option<Figures>,
+}
+
+/// A made-up download's figures: its speed, a torrent's files, peers and pieces.
+#[derive(Clone, Default)]
+pub struct Figures {
+    pub rate: f64,
+    pub torrent: Option<crate::torrents::Details>,
+}
+
+/// A limit being typed (bytes/s): the download's (as `Action::Limit`), a torrent's upload.
+#[derive(Clone, Copy)]
+enum Draft {
+    Down(u64, bool),
+    Up(u64),
 }
 
 pub enum Action {
@@ -416,11 +439,16 @@ pub enum Action {
     OpenFolder,
     /// A torrent's command from Details (plan 13b).
     Torrent(TorrentCmd),
+    /// When done chosen for this download: an index into [`view::WHEN_DONE`], and "Force apps to
+    /// close" (the app keeps it, plan 14c).
+    WhenDone {
+        choice: usize,
+        force: bool,
+    },
 }
 
 impl Progress {
-    /// `show_complete`: Options' "Show download complete dialog", this file's first state.
-    pub fn new(id: u64, show_complete: bool) -> Self {
+    pub fn new(id: u64) -> Self {
         Progress {
             id,
             details: false,
@@ -429,16 +457,18 @@ impl Progress {
             limit_kb: "10".into(),
             limit_init: false,
             pending_limit: None,
+            draft: None,
+            draft_pass: 0,
             remember: false,
             up_on: false,
             up_kb: "50".into(),
             pending_upload: None,
             pending_choose: None,
-            when: view::when_done_index(show_complete),
-            when_by_hand: false,
-            force: false,
+            when: (view::when_done_index(true), false),
+            pending_when: None,
             confirm_stop: false,
             keep_sharing: false,
+            service: None,
             queue: None,
             main_queue: None,
             host: None,
@@ -454,45 +484,36 @@ impl Progress {
             sample_helper: None,
             sample_look: None,
             sample_live: None,
+            sample_figures: None,
         }
+    }
+
+    /// Draw `figures` as the download's (a scene's made-up one), its graph filled.
+    pub fn sample(&mut self, figures: Figures) {
+        self.speed = view::Sampler::sample(figures.rate);
+        self.sample_figures = Some(figures);
+    }
+
+    /// The download's speed now (a made-up one's its own).
+    fn rate_of(&self, item: &Item) -> f64 {
+        self.sample_figures
+            .as_ref()
+            .map_or_else(|| item.rate(), |f| f.rate)
+    }
+
+    /// Download `id`'s progress window, to egui.
+    pub fn window(id: u64) -> ViewportId {
+        ViewportId::from_hash_of(("progress", id))
     }
 
     pub fn show(&mut self, ctx: &egui::Context, item: &Item, snap: Option<&Snapshot>) -> Action {
         crate::crash::window("progress");
         let frac = item.fraction();
         let title = window_title(frac, &item.file_name);
-        // The bar and the segment map glide between the figures (the text shows them as they
-        // are): frames come faster for that only while the download runs and its figures move.
-        let segments: Vec<(u64, u64)> = match snap {
-            Some(s) if !s.segments.is_empty() => s
-                .segments
-                .iter()
-                .map(|g| (g.start, g.cursor.saturating_sub(g.start)))
-                .collect(),
-            _ => vec![(0, item.downloaded)],
-        };
-        let drawn = self.glide.step(
-            ctx.input(|i| i.time),
-            item.downloaded,
-            &segments,
-            item.status == Status::Complete,
-        );
-        // Never past the fraction: a video's bar holds short of the end until it is finished,
-        // as its percentage does ([`Item::fraction`]); no size, no fill.
-        let bar = match (frac, item.size.filter(|t| *t > 0)) {
-            (Some(f), Some(t)) => (drawn.done / t as f64).clamp(0.0, 1.0).min(f),
-            _ => 0.0,
-        };
-        // The speed graph's reading, one a second (0 while it doesn't download).
-        let rate = if item.status == Status::Downloading {
-            item.rate()
-        } else {
-            0.0
-        };
-        self.speed.feed(ctx.input(|i| i.time), rate);
+        let (bar, drawn) = self.drawn(ctx, item, snap);
         // The torrent's details, and the state as drawn: its line takes room in Details.
         let d = if item.torrent.is_some() {
-            self.torrent_data(item)
+            self.torrent_data(item, self.details)
         } else {
             None
         };
@@ -507,7 +528,7 @@ impl Progress {
         let client = [body[0], body[1] + TITLE_H];
         // As large as the screen allows at the interface size (#262): the rest scrolls.
         let shown = crate::dialogs::shown_size(ctx, client);
-        let vid = ViewportId::from_hash_of(("progress", self.id));
+        let vid = Self::window(self.id);
         let buttons = caption_buttons(self.tray);
         let key = egui::Id::unique(("progress-pos", self.id));
         let title_now = title.clone();
@@ -553,6 +574,7 @@ impl Progress {
                         let drawn = (bar, drawn.segments.as_slice());
                         self.body(ui, o, item, snap, drawn, &state, d.as_ref())
                     });
+                    self.judge_draft(ui.ctx());
                     // The system menu's "Hide to the notification area" (Alt+Space).
                     if let Some(h) = hwnd
                         && crate::win32::take_hide_asked(h)
@@ -623,23 +645,7 @@ impl Progress {
             crate::theme::dark_surface(),
             !closing,
         );
-        let action = match (action, self.pending_limit.take()) {
-            (Action::None, Some((limit, remember))) => Action::Limit(limit, remember),
-            (a, _) => a,
-        };
-        // An upload change waits a frame when a download one goes first (one action a frame);
-        // so does a change of files.
-        let action = match action {
-            Action::None => self
-                .pending_upload
-                .take()
-                .map_or(Action::None, Action::UploadLimit),
-            a => a,
-        };
-        let action = match action {
-            Action::None => self.pending_choose.take().unwrap_or(Action::None),
-            a => a,
-        };
+        let action = self.or_pending(action);
         if matches!(action, Action::Close | Action::Cancel) {
             crate::dialogs::forget_place(ctx, key);
         }
@@ -654,6 +660,102 @@ impl Progress {
             });
         }
         action
+    }
+
+    /// The bar's fill and the segments for this frame.
+    fn drawn(&mut self, ctx: &egui::Context, item: &Item, snap: Option<&Snapshot>) -> (f64, Drawn) {
+        // The bar and the segment map glide between the figures (the text shows them as they
+        // are): frames come faster for that only while the download runs and its figures move.
+        let segments: Vec<(u64, u64)> = match snap {
+            Some(s) if !s.segments.is_empty() => s
+                .segments
+                .iter()
+                .map(|g| (g.start, g.cursor.saturating_sub(g.start)))
+                .collect(),
+            _ => vec![(0, item.downloaded)],
+        };
+        let now = ctx.input(|i| i.time);
+        let done = item.status == Status::Complete;
+        let drawn = self.glide.step(now, item.downloaded, &segments, done);
+        // Never past the fraction: a video's bar holds short of the end until it is finished,
+        // as its percentage does ([`Item::fraction`]); no size, no fill.
+        let bar = match (item.fraction(), item.size.filter(|t| *t > 0)) {
+            (Some(f), Some(t)) => (drawn.done / t as f64).clamp(0.0, 1.0).min(f),
+            _ => 0.0,
+        };
+        (bar, drawn)
+    }
+
+    /// How many readings the speed graph has.
+    #[cfg(test)]
+    pub fn readings(&self) -> usize {
+        self.speed.readings().len()
+    }
+
+    /// The speed graph's reading at `now` (seconds), one a second (0 while it doesn't download):
+    /// taken by the app's clock, so also while neither its window nor the dock is in sight.
+    pub fn sample_speed(&mut self, now: f64, item: &Item) {
+        let rate = if item.status == Status::Downloading {
+            self.rate_of(item)
+        } else {
+            0.0
+        };
+        self.speed.feed(now, rate);
+    }
+
+    /// In the window `ui` draws, once its controls are drawn: a limit typed in it whose box has
+    /// lost the keys without being drawn is one to report (drawn, it reports itself). One typed
+    /// in another window is that window's to judge (egui keeps each window's focus apart).
+    fn judge_draft(&mut self, ctx: &egui::Context) {
+        if let Some((window, id, _)) = self.draft
+            && window == ctx.viewport_id()
+            && self.draft_pass != ctx.cumulative_pass_nr()
+            && !ctx.memory(|m| m.has_focus(id))
+        {
+            self.take_draft();
+        }
+    }
+
+    /// The limit being typed is one to report.
+    fn take_draft(&mut self) {
+        match self.draft.take() {
+            Some((.., Draft::Down(rate, remember))) => {
+                self.pending_limit = Some((Some(rate), remember));
+            }
+            Some((.., Draft::Up(rate))) => self.pending_upload = Some(Some(rate)),
+            None => {}
+        }
+    }
+
+    /// Every change not reported yet, a limit still being typed in `window` too: the dock (the
+    /// main window) leaves this download, or its own window goes.
+    pub fn left_over(&mut self, window: ViewportId) -> Vec<Action> {
+        if self.draft.is_some_and(|(at, ..)| at == window) {
+            self.take_draft();
+        }
+        std::iter::from_fn(|| match self.or_pending(Action::None) {
+            Action::None => None,
+            a => Some(a),
+        })
+        .collect()
+    }
+
+    /// `action`, or the next change a control of the layout left to report: one a frame (an
+    /// upload limit waits for a download one, a change of files for both).
+    fn or_pending(&mut self, action: Action) -> Action {
+        if !matches!(action, Action::None) {
+            return action;
+        }
+        if let Some((limit, remember)) = self.pending_limit.take() {
+            return Action::Limit(limit, remember);
+        }
+        if let Some(limit) = self.pending_upload.take() {
+            return Action::UploadLimit(limit);
+        }
+        self.pending_choose
+            .take()
+            .or_else(|| self.pending_when.take())
+            .unwrap_or(Action::None)
     }
 
     /// `drawn`: the bar's fill and the segments as they glide ([`Glide`]); `state`: as
@@ -674,10 +776,12 @@ impl Progress {
     }
 
     /// The torrent's details as the session has them (its files, peers, trackers, pieces,
-    /// numbers; only its pieces and numbers while Details is closed): from its `Run`, or for a
+    /// numbers; only its pieces and numbers unless `full`: Details, the dock): from its `Run`, or for a
     /// finished torrent still shared without one, from the session all the same.
-    fn torrent_data(&self, item: &Item) -> Option<crate::torrents::Details> {
-        let full = self.details;
+    fn torrent_data(&self, item: &Item, full: bool) -> Option<crate::torrents::Details> {
+        if let Some(figures) = &self.sample_figures {
+            return figures.torrent.clone();
+        }
         match &item.live {
             Some(crate::model::Live {
                 dl: crate::model::Job::Torrent(run),
@@ -716,25 +820,6 @@ impl Progress {
             }
             self.limit_init = true;
         }
-    }
-
-    /// When done → "Show the Done window" for this file.
-    pub fn shows_complete(&self) -> bool {
-        view::when_done_of(self.when, self.force).0
-    }
-
-    /// Options' "Show download complete dialog" went from `from` to `to` (or the Done window's
-    /// "Don't show this window again" was ticked): When done follows it unless it was chosen by
-    /// hand here (`when_by_hand`), whatever it was chosen.
-    pub fn follow_show_complete(&mut self, from: bool, to: bool) {
-        if !self.when_by_hand && self.when == view::when_done_index(from) {
-            self.when = view::when_done_index(to);
-        }
-    }
-
-    /// When done's other choices, when one is chosen (Exit Grabbit, Shut down, Sleep, Hibernate).
-    pub fn when_done(&self) -> Option<crate::queue::WhenDone> {
-        view::when_done_of(self.when, self.force).1
     }
 }
 
@@ -1113,6 +1198,97 @@ mod tests {
         assert_eq!(last_first_row(0, 6), 0);
     }
 
+    thread_local! {
+        static EVENTS: std::cell::RefCell<Vec<egui::Event>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A limit typed in a progress window is set when its box is left, not at each digit, also
+    /// while the dock (the main window) has the same download.
+    #[test]
+    fn a_limit_typed_in_the_window_waits_for_its_end() {
+        use egui::{Event, Key, Modifiers, PointerButton};
+        egui::Context::set_immediate_viewport_renderer(|ctx, viewport| {
+            let input = egui::RawInput {
+                viewport_id: viewport.ids.this,
+                events: EVENTS.with(|e| e.take()),
+                viewports: std::iter::once((viewport.ids.this, egui::ViewportInfo::default()))
+                    .collect(),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(1000.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut ui_cb = viewport.viewport_ui_cb;
+            let mut out = ctx.run_ui(input, |ui| ui_cb(ui));
+            out.textures_delta.clear();
+        });
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let url = url::Url::parse("http://127.0.0.1:9/a.zip").unwrap();
+        let category = crate::model::Category::General;
+        let mut item = Item::new(1, url, "a.zip".into(), category);
+        item.status = Status::Downloading;
+        item.own_limit = Some(10 << 10);
+        let mut pr = Progress::new(1);
+        pr.details = true;
+        let frame = |pr: &mut Progress, events: Vec<Event>| {
+            EVENTS.with(|e| e.replace(events));
+            let mut limit = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                if let Action::Limit(l, _) = pr.show(ui.ctx(), &item, None) {
+                    limit = Some(l);
+                }
+                // The dock's, drawn in the main window with the same Progress.
+                pr.judge_draft(ui.ctx());
+            });
+            out.textures_delta.clear();
+            limit
+        };
+        for _ in 0..3 {
+            assert_eq!(frame(&mut pr, vec![]), None);
+        }
+        let boxes: Vec<egui::Rect> = ctx
+            .viewport_for(Progress::window(1), |v| {
+                let drawn = v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter());
+                drawn.map(|w| (w.id, w.rect)).collect::<Vec<_>>()
+            })
+            .into_iter()
+            .filter(|(id, _)| egui::TextEdit::load_state(&ctx, *id).is_some())
+            .map(|(_, rect)| rect)
+            .collect();
+        let at = boxes.first().expect("the limit's box").center();
+        let press = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut pr, vec![Event::PointerMoved(at)]);
+        frame(&mut pr, vec![press(true)]);
+        frame(&mut pr, vec![press(false)]);
+        frame(&mut pr, vec![key(Key::End)]);
+        for digit in ["7", "8"] {
+            assert_eq!(frame(&mut pr, vec![Event::Text(digit.into())]), None);
+            assert_eq!(frame(&mut pr, vec![]), None, "not while typed");
+            // The dock leaves the download meanwhile: the window goes on with it.
+            assert!(pr.left_over(ViewportId::ROOT).is_empty());
+        }
+        assert_eq!(pr.limit_kb, "1078");
+        let set = frame(&mut pr, vec![key(Key::Tab)]).or_else(|| frame(&mut pr, vec![]));
+        assert_eq!(set, Some(Some(1078 << 10)));
+        // egui says for a second frame that the box lost the keys: the same limit again.
+        assert!([None, set].contains(&frame(&mut pr, vec![])));
+        assert_eq!(frame(&mut pr, vec![]), None, "done");
+    }
+
     /// A download of unknown size has no percentage in its title (from #384).
     #[test]
     fn the_title_has_a_percentage_only_with_a_size() {
@@ -1147,7 +1323,7 @@ mod tests {
     /// compact, and the dropped names (menu, limit, done, pieces, general) change nothing.
     #[test]
     fn show_states_are_looks_only() {
-        let mut p = Progress::new(1, true);
+        let mut p = Progress::new(1);
         p.show_tab("error");
         assert!(p.sample_error.as_deref().is_some_and(|e| e.contains("404")));
         for gone in ["menu", "limit", "done", "pieces", "general"] {

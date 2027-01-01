@@ -532,7 +532,8 @@ pub struct Host {
     outcomes: Arc<Mutex<Vec<Outcome>>>,
 }
 
-/// A torrent action (#39): the list's right-click menu (Torrent), or the Files tab.
+/// A torrent action (#39): the details' Files and Trackers tabs, the Add trackers window, or the
+/// Torrent files window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
     /// Read and check every piece again.
@@ -1062,6 +1063,7 @@ fn mark_files(folder: &Path, files: &[mdm_torrent::FileEntry]) {
 }
 
 /// What the progress window's torrent tabs show.
+#[derive(Clone)]
 pub struct Details {
     /// Each file (padding left out): its index in the torrent's list, its entry, chosen?,
     /// bytes there.

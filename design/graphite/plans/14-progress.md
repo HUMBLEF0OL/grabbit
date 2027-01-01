@@ -7,7 +7,7 @@ build it" (batch A: 14a, 14b, 14c).
 | --- | --- | --- |
 | 14a The list's model | Code, tests and docs complete, all automated checks pass; audit approved (round 5); merged into `dev` (PR 136) | `docs/14-plan`, commits `5f27da562` and `eecd9b8fe` |
 | 14b The list's look | Code, tests and docs written; audit approved (round 13); merged into `dev` without a PR, its pictures not taken | `ui/14b-list-look`, on `eecd9b8fe` |
-| 14c The details dock | Not started | |
+| 14c The details dock | Code, tests and docs complete, all automated checks pass; audit approved (round 14); committed on `dev` without a PR, its pictures not taken | `dev`, on `c4f40659b` |
 | 14d to 14g | Not started (batches B and C) | |
 
 ## 14a, bullet by bullet
@@ -198,6 +198,122 @@ Measured beside the audits: a frame with 5,000 rows takes 60 ms in an unoptimize
 100), not timed in a release build; Graphite's text and error inks are at least 4.5:1 on the list,
 menus and the selected row (the row's inks are raised to that where they are drawn).
 
+## 14c, bullet by bullet
+
+| Plan bullet | Status |
+| --- | --- |
+| The Details pane, its toggle, View item, settings, `/show details`, `gx-sidebar`, `gx-window` and tests removed | Done; old settings files still load |
+| The right part: Info's rows by kind and state, Connections, Files / Peers / Trackers, no tabs with Info alone, the tab kept with its fallback | Done (`dock.rs`), drawn with plan 13's painters |
+| The dock's state: one `Progress` outside `self.progress`, fed as the windows' are, shared with an open window | Done (`dock_view`, `feed`, `progress_action`) |
+| F6 and Tab through the dock; Escape closes it, then clears the selection; Enter opens it on its command | Done |
+| The row drops its primary's hover command; its menu flips rather than cover the dock | Done |
+| At most 62 % of the list pane, scrolling inside | Done |
+| The Torrent submenu, `Cmd::TorrentFiles`, `/show menu:torrent` | Gone |
+| Drag-out from the header, the gone folder's line | Done (`dialogs::drag_out`, `dialogs::gone_text`) |
+| Tray items show the main window and the dock | Done |
+| When done by download (`App::when_done`, `Action::WhenDone`) | Done; one not chosen by hand follows `show_complete` as it is, so `follow_show_complete` has nothing left to apply and is gone |
+| Starts by caller: new, resume, none | Done; a window opens only while the main one is hidden in the tray |
+| Open and its menu, Open file without a main file, a moved file | Done (`dialogs::Opens`, shared with the Done window) |
+| Options' duplicate choice reworded, selects the finished one | Done |
+| `/show dock:<state>[:<tab>]`, `/show list:<scene>+dock:<state>[:<tab>]` | Done, 23 states; `main_shots.ps1 -Extra` takes `dock-<state>[-<tab>]` |
+| Docs, ROADMAP, CHANGELOG, `themeicons.rs`, ledger | Done; the pages' progress-window pictures stay until 14d |
+
+Beyond the plan: a click opens the dock only once it can't become a double-click (0.3 s), so a
+double-click's second press lands on the row of the first; with the dock open, at once.
+
+Tests added: the dock's wait and its room; Enter and Escape; F6 and Tab both ways; its command for
+its download alone; Stop's question at its button; When done kept by download; one `Progress`
+shared with a window; Resume for several and a new start; a finished duplicate; the tab kept and a
+torrent's upload limit; Open folder on a gone folder; the row menu off the dock; every scene with
+every tab; starts by main window and setting, and what each caller of `start` asks
+it to show (not run: a local torrent's, by its rule alone, as adding one writes to the data
+folder; the early start behind Download File Info and the network adapter's, both none); in `dock.rs`, the tabs, Info's rows, the
+header's buttons and the body's height.
+
+## Audit of 14c
+
+Each round is a fresh, read-only `claude` CLI run on the whole diff.
+
+Round 1: changes requested, 4 to fix and 2 small ones, all fixed: after Move/Rename Open used the
+file's old place until a new look; a double-click with a shorter dock open could land on another
+row as the dock grew; a download shown while Options covers the list showed nothing (the page now
+goes when nothing in it is unsaved, else the status strip says where the download is); a download
+that finished behind Download File Info had no Done window with the main window shown; a few texts
+and comments; no test of what a video, a gallery and a torrent start with.
+
+Round 2: round 1's fixes confirmed; changes requested, 3 to fix and 3 small ones, all fixed: a
+mouse press on the dock's command took the keys from the list; the arrow beside Open opened its
+menu again instead of closing it; help pages that still named the Torrent submenu or the progress
+window; Delete and Ctrl+C did nothing from the dock's buttons; the other callers of `start` had no
+test; three comments.
+
+Round 3: changes requested, 3 to fix and 4 small ones, all fixed: a limit typed in the dock was
+lost when the dock scrolled (controls were keyed by their place on screen; in a scrolled pane they
+are now keyed by their place in it); Ctrl+V did nothing from the dock's buttons; a help page's way
+back to a hidden progress window; When done ignored for a download that finished behind Download
+File Info; a window hidden in the notification area could come back hidden; the speed graph read 0
+while the dock was out of sight; comments on the removed pane.
+
+Round 4: round 3's fixes confirmed; changes requested, 1 to fix and 1 small one, both fixed: the
+list jumped back to the dock's row when the dock grew by itself (its download started) after the
+user had scrolled away; a comment. A test for its one unconfirmed point found a defect, also fixed: a
+limit typed in the dock was lost by a click straight on another row, or whatever else took its box
+away before it was left.
+
+Round 5: changes requested, 1 to fix and 2 small ones, all fixed: that last fix set a limit typed
+in a progress window at every digit, and still lost one typed in the dock once another program
+was in front; a help page's progress window for a video from the browser.
+
+Round 6: changes requested, 1 to fix and 2 small ones, all fixed: When done's open list stayed
+open for the next download in the dock (a drop-down not drawn is now closed, and this one is keyed
+by its download; so is where a table of the dock is scrolled to, found beside it); the dock
+leaving a download set a limit half typed in its progress window; a limit typed in the dock was
+lost when Options opened from the tray.
+
+Round 7: round 6's fixes confirmed; changes requested, 1 to fix and 2 small ones, all fixed: Enter
+held on a row pressed the dock's command again and again; When done lost when a download finished
+behind Download File Info starts over under another name; Keyboard shortcuts' Tab line (and the
+help page on adding downloads, found beside it).
+
+Round 8: round 7's fixes confirmed and no fault in how it works; changes requested for 3 small
+ones, all fixed: the torrents help page on when its tabs are filled and where Recheck files is,
+and a comment.
+
+Round 9: no fault in the earlier fixes; changes requested for 2 small ones, both fixed: a screen
+reader's click on a row didn't open the dock; closing the dock didn't give the keys back to its
+row after a Ctrl+click on another.
+
+Round 10: changes requested, 1 to fix and 2 small ones, all fixed: Escape closed the dock without
+giving its row the keys when another part of the window had them; two help pages that still sent
+the reader to the Status column; a comment.
+
+Round 11: no fault in how the dock works; changes requested for 3 small ones, all fixed: a row
+didn't tell a screen reader that its details are open, nor which region they are (the plan's Row
+accessible name); a help page's way back to a hidden progress window; two comments.
+
+Round 12: no fault in how the dock works; changes requested for 2 small ones, both fixed: the rows,
+now said to be expanded or collapsed, didn't answer a screen reader's Expand and Collapse; two
+comments.
+
+Round 13: changes requested for 2 small ones, both fixed: the dock closed by a screen reader left
+the keys in a text field that had them, and, closed while its Stop asked, left them nowhere after
+the answer.
+
+Round 14: approved, nothing found.
+
+After it, one change outside the app's own use: `/show dock:`'s row is scrolled into sight again
+(round 4's fix had left a finished one's out of the picture), with a test.
+
+Checks of 14c, run one at a time:
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`: clean
+- `cargo test --workspace --no-fail-fast`: 1556 pass, none fails (35 ignored: they open windows)
+- `node tools/extension/test.mjs`: 86 checks pass
+- The window looked at (`main_shots.ps1`, dock states) in light and dark
+
+Not run for 14c: a keyboard and a screen-reader pass by a person; a release build; Interface size
+150 and 200; the PR's pictures.
+
 ## Differences from the plan's process
 
 - One branch (`docs/14-plan`) instead of `ui/14a-list-model` in its own worktree; no
@@ -206,7 +322,7 @@ menus and the selected row (the row's inks are raised to that where they are dra
 
 ## Next steps
 
-1. Write 14c (the dock) on top of 14a and 14b.
+1. Batch B (14d, 14e), then batch C (14f, 14g).
 2. One integration build for batch A: workspace tests, clippy, fmt, extension tests.
 3. External audit (the `claude` CLI is installed) on each part's diff; fix all findings in one
    pass; one verification build.

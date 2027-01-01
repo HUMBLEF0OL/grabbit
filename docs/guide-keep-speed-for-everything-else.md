@@ -28,13 +28,12 @@ Each download is then held to that speed. **Downloads → Speed Limiter → Turn
 
 ## Slow down one download only
 
-1. Double-click the download to open its progress window.
-2. Click **Show details**.
-3. In the **Limit** row, tick **Limit to** and type the speed in KB/s.
+1. Click the download: its details open under the list.
+2. In **Info**'s **Limit** row, tick **Limit to** and type the speed in KB/s.
 
 The other downloads keep their speed.
 
-> Some servers drop the connection when the speed is very low. Don't set a tight limit for a server that can't resume (**Can resume: No** in the progress window's details).
+> Some servers drop the connection when the speed is very low. Don't set a tight limit for a server that can't resume (**Can resume: No** in its details).
 
 ## Next steps
 

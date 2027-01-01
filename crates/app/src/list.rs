@@ -68,56 +68,6 @@ pub const END_ROOM: f32 = 6.0;
 const RULE_ABOVE: f32 = 14.0;
 const RULE_BELOW: f32 = 6.0;
 
-/// What a download is doing, as the details pane's segments colour it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StatusKind {
-    Downloading,
-    Stopped,
-    Waiting,
-    Complete,
-    Error,
-}
-
-impl StatusKind {
-    /// The kind of a download in `status` (the details pane).
-    pub fn of(status: crate::model::Status) -> StatusKind {
-        use crate::model::Status;
-        match status {
-            Status::Downloading => StatusKind::Downloading,
-            Status::Stopped => StatusKind::Stopped,
-            Status::Queued => StatusKind::Waiting,
-            Status::Complete => StatusKind::Complete,
-            Status::Error => StatusKind::Error,
-        }
-    }
-
-    /// Its word (the details pane's state).
-    pub fn group(self) -> &'static str {
-        match self {
-            // i18n: a download's status (state it is in, not a command): being downloaded now
-            StatusKind::Downloading => "Downloading",
-            // i18n: a download's status (state it is in, not a command): stopped by the user
-            StatusKind::Stopped => "Stopped",
-            // i18n: a download's status (state it is in, not a command): waiting in a queue for its turn
-            StatusKind::Waiting => "Waiting",
-            // i18n: a download's status (state it is in, not a command): finished, the whole file is there
-            StatusKind::Complete => "Complete",
-            // i18n: a download's status (state it is in, not a command): it failed
-            StatusKind::Error => "Error",
-        }
-    }
-
-    /// The fill of its progress (the details pane's segment cells): the bar's colour while it
-    /// moves, the error colour for an error, else muted.
-    pub fn bar_color(self) -> Color32 {
-        match self {
-            StatusKind::Downloading => crate::theme::colors().progress_bar,
-            StatusKind::Error => winui::ERROR(),
-            _ => winui::MUTED(),
-        }
-    }
-}
-
 /// A row's hover command: its icon and its label, translated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Command {
@@ -154,6 +104,10 @@ pub struct ListResponse {
     pub body: Option<Rect>,
     /// How the selection changes (a click, a key, a selection box).
     pub pick: Option<Pick>,
+    /// That pick is a screen reader's click on a row.
+    pub invoked: bool,
+    /// A screen reader collapsed the row whose details are open.
+    pub collapsed: bool,
     /// Double-click on this row.
     pub double_clicked: Option<usize>,
     /// Enter on the focused row.
@@ -199,6 +153,9 @@ pub struct ListState {
     pub menu_open: bool,
     /// The row whose menu is open (its hover commands stay shown).
     pub menu_row: Option<usize>,
+    /// The row whose details are open under the list, and their region once drawn: for screen
+    /// readers.
+    pub details: Option<(usize, Option<egui::Id>)>,
     /// The columns shown this frame (`views::shown_columns`), by slot.
     pub shown: [bool; COLS],
     /// The sort in use (`ListSort::in_use`): the heads' arrow.
@@ -229,6 +186,7 @@ impl Default for ListState {
             typed_at: 0.0,
             menu_open: false,
             menu_row: None,
+            details: None,
             shown: [true; COLS],
             sort: ListSort::default(),
             row_h: row_height(crate::views::Density::Comfortable),
@@ -652,6 +610,23 @@ pub fn show(
         if ui.input(|i| i.has_accesskit_action_request(row_id(idx), egui::accesskit::Action::Click))
         {
             out.pick = Some(Pick::Only(idx));
+            out.invoked = true;
+        }
+    }
+    // Expanded: its details open, as by a click; collapsed: they close.
+    if a11y {
+        use egui::accesskit::Action;
+        let asked =
+            |idx: usize, action| ui.input(|i| i.has_accesskit_action_request(row_id(idx), action));
+        let open = st.details.map(|(row, _)| row);
+        out.collapsed = open.is_some_and(|row| asked(row, Action::Collapse));
+        let more = winui::reachable_rows(rows.len(), st.first_at(st.scroll), page);
+        if let Some(idx) =
+            (more.into_iter()).find(|idx| open != Some(*idx) && asked(*idx, Action::Expand))
+        {
+            st.scroll_to = Some(idx);
+            out.pick = Some(Pick::Only(idx));
+            out.invoked = true;
         }
     }
     if let Some(top) = st
@@ -695,6 +670,7 @@ pub fn show(
         y1: (rc.bottom() * ppp) as f64,
     };
     let rows_hidden = rows_ui.new_child(egui::UiBuilder::new().accessibility_parent(resp.id));
+    let details = st.details;
     let expose_row = |idx: usize, row: &Row, picked: bool| {
         let bounds = screen(row_rect(idx));
         rows_hidden.interact(bounds, row_id(idx), egui::Sense::hover());
@@ -702,6 +678,16 @@ pub fn show(
             n.set_role(egui::Role::Row);
             n.set_label(row.spoken.clone());
             n.set_selected(picked);
+            // Its details: a click opens them.
+            let open = details.filter(|(at, _)| *at == idx);
+            n.set_expanded(open.is_some());
+            n.add_action(match open {
+                Some(_) => egui::accesskit::Action::Collapse,
+                None => egui::accesskit::Action::Expand,
+            });
+            if let Some((_, Some(region))) = open {
+                n.set_controls(vec![region.accesskit_id()]);
+            }
             // AccessKit counts from 0 (UI Automation and AT-SPI say idx + 1).
             n.set_row_index(idx);
             n.set_position_in_set(idx);

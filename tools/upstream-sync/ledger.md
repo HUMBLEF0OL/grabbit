@@ -34,6 +34,12 @@ Fork changes a later pick may conflict with (port those picks by hand, naming th
   note and, from 14c, the dock), as were Q, Status, Last try date, Description and Source. The
   "On double-click" choice (`double_click_open`) is gone; `App::start` takes a three-way `Show`.
   Find's Status and Source chips went (`find::field` no longer takes the list's state).
+- Plan 14c: the Details pane (`panes::DetailsView`, `show_details`, `details_width`, the toolbar's
+  toggle, `/show details`) and the row menu's Torrent submenu (`Cmd::TorrentFiles`,
+  `/show menu:torrent`) are gone; `dock.rs` draws one `Progress` under the list. A `Progress`
+  keeps no When done of its own: `App::when_done` has it by download (`Action::WhenDone`), and
+  `follow_show_complete` is gone. `App::start` opens a window only while the main one is hidden.
+  `dialogs::Complete`'s Open menu is `dialogs::Opens`, shared with the dock.
 
 | upstream | status | date | ref | upstream subject | note |
 |---|---|---|---|---|---|

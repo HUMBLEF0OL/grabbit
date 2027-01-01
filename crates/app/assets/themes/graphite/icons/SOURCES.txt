@@ -67,11 +67,9 @@ extra (drawn only where the Graphite layout asks) -> Tabler outline icon
 gx-link              link
 gx-download          download
 gx-search            search
-gx-sidebar           layout-sidebar-right
 gx-refresh           refresh
 gx-gauge             gauge
 gx-filter            filter
-gx-window            app-window
 gx-external          external-link
 gx-apps              apps
 gx-edit              pencil

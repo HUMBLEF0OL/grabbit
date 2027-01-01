@@ -31,7 +31,7 @@ pub enum TrayCmd {
     StopQueue,
     Options,
     Exit,
-    /// "Downloads in progress" → a download: its progress window, shown again (#63).
+    /// "Downloads in progress" → a download: its details in the main window, shown again (#63).
     ShowDownload(u64),
 }
 
@@ -142,7 +142,7 @@ impl Tray {
         let mark = crate::i18n::mark;
         add(&menu, mark("Add new download..."), TrayCmd::AddUrl);
         add(&menu, mark("Add batch download..."), TrayCmd::Batch);
-        // i18n: tray menu: a submenu of the downloads now running; choosing one shows its progress window
+        // i18n: tray menu: a submenu of the downloads now running; choosing one shows its details in the main window
         let downloads_label = mark("Downloads in progress");
         let downloads = Submenu::new(crate::i18n::t(downloads_label), false);
         menu.append(&downloads).ok();

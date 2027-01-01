@@ -8,7 +8,7 @@ use mdm_engine::{CertProblem, Error, NetKind, Refusal};
 use crate::i18n::{fmt, ltr, t};
 
 /// A failure a new address mends (plan 12b, E2): the link expired, or the server refused it
-/// (HTTP 403) or says it is gone (410). The Details pane's Refresh download address, and the
+/// (HTTP 403) or says it is gone (410). The details dock's Refresh download address, and the
 /// progress window's (plan 13), are offered for these.
 pub fn wants_new_address(e: &Error) -> bool {
     match e {

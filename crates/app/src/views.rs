@@ -252,7 +252,7 @@ impl Default for ListColumns {
 /// Below this list-pane width (points), Size and Added fold away (plan 14's Narrow).
 pub const FOLD_W: f32 = 900.0;
 
-/// Below these, beside a wide details pane, Time left folds too, then Transfer rate, and a row
+/// Below these, in a very narrow window, Time left folds too, then Transfer rate, and a row
 /// keeps only its More button: the name keeps its room.
 pub const TIGHT_LEFT_W: f32 = 540.0;
 pub const TIGHT_RATE_W: f32 = 440.0;
@@ -999,7 +999,7 @@ mod tests {
         assert_eq!(shown_columns(c, 899.0), [true, true, true, false, false]);
         assert_eq!(shown_columns(c, 900.0), [true; 5]);
         assert!(folded(899.0) && !folded(900.0));
-        // Beside a wide details pane: Time left goes, then the rate; the name stays.
+        // In a very narrow window: Time left goes, then the rate; the name stays.
         assert_eq!(shown_columns(c, 539.0), [true, true, false, false, false]);
         assert_eq!(shown_columns(c, 439.0), [true, false, false, false, false]);
     }

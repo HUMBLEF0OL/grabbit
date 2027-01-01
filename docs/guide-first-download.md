@@ -11,7 +11,7 @@ From a copied link to an opened file in a minute or two.
 3. Click **Download 1** (or press **Enter**).
 4. **Download file info** shows the file's name, its size and where it will be saved. The folder depends on the file's type: a ZIP goes to `Downloads\Compressed`, a video to `Downloads\Video`, and so on. Change the folder or the category if you like.
 5. Click **Download now**.
-6. The progress window shows the download: how far it is, the time left and the speed. **Show details** lists what each connection is doing.
+6. Its details open under the list: how far it is, the time left and the speed. **Connections** lists what each connection is doing.
 7. When it finishes, the **Done** window appears. Click **Open** to open the file, or **Open folder** to see it in Explorer.
 
 <!-- steps -->

@@ -1135,8 +1135,8 @@ impl Item {
     }
 
     /// It failed because the site sent a web page where its file was expected (a file host's
-    /// countdown or captcha, upstream issue 701): the browser gets past it, so the progress
-    /// window offers to open the link there. As its last run ended (the engine's failure, this
+    /// countdown or captcha, upstream issue 701): the browser gets past it, so its
+    /// details offer to open the link there. As its last run ended (the engine's failure, this
     /// session only).
     pub fn got_web_page(&self) -> bool {
         self.status == Status::Error
@@ -1155,8 +1155,8 @@ impl Item {
             .is_some_and(|r| self.dest != r.folder && self.dest.starts_with(&r.folder))
     }
 
-    /// It failed because its address no longer works (`errors::wants_new_address`): the Details
-    /// pane offers Refresh download address (plan 12b, E2). As its last run ended, this session
+    /// It failed because its address no longer works (`errors::wants_new_address`): the details
+    /// dock offers Refresh download address (plan 12b, E2). As its last run ended, this session
     /// only, as [`Self::got_web_page`].
     pub fn wants_new_address(&self) -> bool {
         self.status == Status::Error
@@ -1406,20 +1406,9 @@ pub fn stamp(t: chrono::NaiveDateTime) -> String {
 
 const STAMP: &str = "%b %d %H:%M:%S %Y";
 
-/// A stored stamp as a time (local), for sorting and for `date_text`.
+/// A stored stamp as a time (local), for sorting and for the list's Added.
 pub fn stamp_time(stored: &str) -> Option<chrono::NaiveDateTime> {
     chrono::NaiveDateTime::parse_from_str(stored.trim(), STAMP).ok()
-}
-
-/// A stored stamp as the list shows it: in the formats chosen in Options → Regional; else IDM's
-/// own text in English (on the system's 12- or 24-hour clock), and the user's Windows region
-/// format in other languages (its digits and order; month names would be in the region's
-/// language).
-pub fn date_text(stored: &str) -> String {
-    let Some(t) = stamp_time(stored) else {
-        return stored.to_owned();
-    };
-    when_text(t, false)
 }
 
 /// A local time as the interface writes dates and times (Options → Regional; else IDM's text,

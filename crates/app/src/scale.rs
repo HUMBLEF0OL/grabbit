@@ -317,6 +317,7 @@ pub fn pane<R>(
     let view = ui.max_rect();
     let (need_v, need_h) = bars(content, view.size(), ui.ctx().pixels_per_point());
     if !need_v && !need_h {
+        let _place = crate::winui::Place::enter(id, view.min);
         return body(ui, view.min);
     }
     let trail_bar = if need_v { THICK } else { 0.0 };
@@ -344,7 +345,10 @@ pub fn pane<R>(
             .viewport(|v| v.this_pass.widgets.get_layer(layer).count())
     };
     let first = count();
-    let out = body(&mut inner, at);
+    let out = {
+        let _place = crate::winui::Place::enter(id, at);
+        body(&mut inner, at)
+    };
     let drawn = first..count();
 
     // The control the keyboard just focused (Tab), into view.

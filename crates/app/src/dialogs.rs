@@ -1679,15 +1679,10 @@ pub struct Complete {
     /// The file was dragged out of the box to a place MDM couldn't learn (upstream issue 869):
     /// Open and Open folder say so.
     pub moved_away: bool,
-    /// Saved as a folder (a torrent of several files, a gallery): its Open menu lists files.
-    folder: bool,
-    /// What Open opens: the main file (a file alone is its own); None: a folder without one.
-    main: Option<PathBuf>,
+    /// What Open and its menu offer.
+    opens: Opens,
     /// What Open folder does.
     folder_act: FolderAct,
-    /// A folder's 6 largest files (path, size), largest first, and how many more it has.
-    largest: Vec<(PathBuf, u64)>,
-    more: usize,
     /// Why Open found nothing (the main file was moved or deleted): said under the card, Open
     /// greyed and Open folder the default (plan 13a, board 14).
     gone: Option<String>,
@@ -1832,7 +1827,7 @@ pub fn done_targets(path: &Path, files: Option<&[(PathBuf, u64)]>) -> (Option<Pa
 
 /// Why a download's file can't open in Download complete: it isn't where it was saved (plan 13a,
 /// board 14).
-fn gone_text(path: &Path) -> String {
+pub(crate) fn gone_text(path: &Path) -> String {
     let name = crate::i18n::isolate(&path.file_name().unwrap_or_default().to_string_lossy());
     let folder = crate::i18n::isolate(&display_path(path.parent().unwrap_or(path)));
     crate::i18n::fmt(
@@ -1856,6 +1851,145 @@ fn menu_name(f: &Path, dir: &Path, listed: &[(PathBuf, u64)]) -> String {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned(),
+    }
+}
+
+/// What a finished download's Open and its menu offer, from its files: what Open opens, the
+/// largest ones, how many more (the Done window, and the dock: plan 14c).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Opens {
+    /// Saved as a folder (a torrent of several files, a gallery): the menu lists files.
+    pub folder: bool,
+    /// What Open opens: the main file (a file alone is its own); None: a folder without one.
+    pub main: Option<PathBuf>,
+    /// A folder's 6 largest files (path, size), largest first, and how many more it has.
+    pub largest: Vec<(PathBuf, u64)>,
+    pub more: usize,
+}
+
+impl Opens {
+    /// Of the download saved at `path` (`files`: a folder download's; None: `path` is the file).
+    pub fn of(path: &Path, files: Option<Vec<(PathBuf, u64)>>) -> Opens {
+        let (main, _) = done_targets(path, files.as_deref());
+        let folder = files.is_some();
+        let mut largest = files.unwrap_or_default();
+        largest.sort_by_key(|f| std::cmp::Reverse(f.1));
+        let more = largest.len().saturating_sub(6);
+        largest.truncate(6);
+        Opens {
+            folder,
+            main,
+            largest,
+            more,
+        }
+    }
+
+    /// How many files the download is.
+    pub fn count(&self) -> usize {
+        if self.folder {
+            self.largest.len() + self.more
+        } else {
+            1
+        }
+    }
+
+    /// Open with...'s file: the main one, else the largest.
+    pub fn with_target(&self) -> Option<&PathBuf> {
+        self.main
+            .as_ref()
+            .or_else(|| self.largest.first().map(|f| &f.0))
+    }
+
+    /// Its files moved with the download from `from` to `to`.
+    pub fn moved(&mut self, from: &Path, to: &Path) {
+        self.largest
+            .iter_mut()
+            .for_each(|(f, _)| follow(f, from, to));
+        if let Some(m) = &mut self.main {
+            follow(m, from, to);
+        }
+    }
+
+    /// The Open menu of the download at `dir`: a folder's largest files (the main one ticked,
+    /// enabled while `can_pick`) and "N more in the folder", then Open with... (`can_open`: what
+    /// it opens is there). `file`, `with`, `info`: each line's command.
+    pub fn menu<C>(
+        &self,
+        p: &egui::Painter,
+        dir: &Path,
+        (can_pick, can_open): (bool, bool),
+        file: impl Fn(usize) -> C,
+        (with, info): (C, C),
+    ) -> Vec<crate::chrome::MenuEntry<C>> {
+        use crate::chrome::MenuEntry;
+        let mut entries = Vec::new();
+        // A file alone has only Open with....
+        if self.folder {
+            for (n, (f, _)) in self.largest.iter().enumerate() {
+                let name = menu_name(f, dir, &self.largest);
+                // Cut in the middle (board 5), so its start and its kind show: the menu stays
+                // about 228 wide.
+                let shown = winui::ellipsize_middle(p, &winui::tahoma(), &name, DONE_MENU_NAME_W);
+                // ponytail: `label` keeps each distinct name for the app's life (`MenuEntry`
+                // takes `&'static str`): six names a download, deduplicated.
+                entries.push(MenuEntry::Item(
+                    crate::chrome::label(&shown.replace('&', "&&")),
+                    file(n),
+                    can_pick,
+                    self.main.as_ref() == Some(f),
+                ));
+            }
+            if self.more > 0 {
+                let line = crate::i18n::fmt(
+                    // i18n: Download complete's Open file menu: the files not listed; {count} = how many
+                    crate::i18n::t("{count} more in the folder"),
+                    &[("count", &crate::i18n::integer(self.more as u64))],
+                );
+                entries.push(MenuEntry::Item(
+                    crate::chrome::label(&line.replace('&', "&&")),
+                    info,
+                    false,
+                    false,
+                ));
+            }
+            if !entries.is_empty() {
+                entries.push(MenuEntry::Sep);
+            }
+        }
+        entries.push(MenuEntry::Item(
+            "Open &with...",
+            with,
+            can_open && self.with_target().is_some(),
+            false,
+        ));
+        entries
+    }
+
+    /// The menu's file `n`'s size, at its line's end.
+    pub fn menu_size(&self, n: usize) -> Option<&'static str> {
+        self.largest
+            .get(n)
+            .map(|f| crate::chrome::label(&dialog_size(f.1)))
+    }
+}
+
+/// Starts dragging download `id`'s file at `path` out of the window titled `title` (IDM 5.05,
+/// through OLE): dropped into Explorer, a mail or a chat. The drop target decides, as for a file
+/// dragged in Explorer: moved on the same drive (or with Shift), copied to another (or with
+/// Ctrl), and the download follows a move (upstream issue 869). The file is looked for beside the
+/// window, with the drag (#743); where a move took it comes back to the app ([`dragged_out`]),
+/// however late.
+pub(crate) fn drag_out(ctx: &egui::Context, title: &str, id: u64, path: &Path) {
+    let (from, wake) = (path.to_owned(), ctx.clone());
+    let followed = move |out| {
+        DRAGGED_OUT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((id, from, out));
+        wake.request_repaint();
+    };
+    if let Err(e) = crate::win32::drag_file_out(title, path, followed) {
+        tracing::warn!("drag out: {e}");
     }
 }
 
@@ -2004,11 +2138,8 @@ impl Complete {
             seen: false,
             opening: None,
             moved_away,
-            folder: false,
-            main: None,
+            opens: Opens::default(),
             folder_act: FolderAct::Select(path),
-            largest: Vec::new(),
-            more: 0,
             gone: None,
             picked_gone: None,
             looking: Some(slot),
@@ -2023,13 +2154,8 @@ impl Complete {
     /// Its files known (`files`: a folder download's; None: `path` is the file): what Open and
     /// Open folder act on, and the menu's largest files.
     fn set_files(&mut self, files: Option<Vec<(PathBuf, u64)>>) {
-        let (main, act) = done_targets(&self.path, files.as_deref());
-        self.folder = files.is_some();
-        let mut largest = files.unwrap_or_default();
-        largest.sort_by_key(|f| std::cmp::Reverse(f.1));
-        self.more = largest.len().saturating_sub(6);
-        largest.truncate(6);
-        (self.main, self.folder_act, self.largest) = (main, act, largest);
+        self.folder_act = done_targets(&self.path, files.as_deref()).1;
+        self.opens = Opens::of(&self.path, files);
     }
 
     /// The look started by [`Complete::new`] taken in once it came: true then.
@@ -2067,12 +2193,7 @@ impl Complete {
     /// Its file (or folder) was dragged out and moved to `to`: the box follows it.
     pub fn moved_to(&mut self, to: PathBuf) {
         let from = std::mem::replace(&mut self.path, to.clone());
-        self.largest
-            .iter_mut()
-            .for_each(|(f, _)| follow(f, &from, &to));
-        if let Some(m) = &mut self.main {
-            follow(m, &from, &to);
-        }
+        self.opens.moved(&from, &to);
         match &mut self.folder_act {
             FolderAct::Select(f) | FolderAct::Open(f) => follow(f, &from, &to),
         }
@@ -2114,19 +2235,15 @@ impl Complete {
             .chain(&self.notices)
             .cloned()
             .collect();
-        let main = self.main.clone();
+        let main = self.opens.main.clone();
         // A folder's Main file row (a file alone is its own main file: no row).
-        let main_name = main.as_ref().filter(|_| self.folder).map(|m| {
+        let main_name = main.as_ref().filter(|_| self.opens.folder).map(|m| {
             m.file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned()
         });
-        let files = if self.folder {
-            self.largest.len() + self.more
-        } else {
-            1
-        };
+        let files = self.opens.count();
         // The reason and the notices wrap in up to two lines each; the window grows for them.
         let top = view::done_facts_top(files);
         let (check_y, footer_y, body) = view::done_layout(
@@ -2146,15 +2263,13 @@ impl Complete {
             &[("name", &crate::i18n::isolate(&name))],
         );
         // Where it is: a folder download's own folder, a file's folder.
-        let saved = display_path(if self.folder {
+        let saved = display_path(if self.opens.folder {
             &self.path
         } else {
             self.path.parent().unwrap_or(&self.path)
         });
         // Open with...: the main file, else the largest.
-        let with_target = main
-            .clone()
-            .or_else(|| self.largest.first().map(|f| f.0.clone()));
+        let with_target = self.opens.with_target().cloned();
         let menu_key = egui::Id::unique(("complete-menu", self.id));
         let out = notice(
             ctx,
@@ -2194,7 +2309,7 @@ impl Complete {
                 let link_enter = ui.ctx().memory(|m| m.has_focus(link_id))
                     && winui::take_key(ui, egui::Key::Enter);
                 let p = ui.painter().clone();
-                let parts = done_footer(main.is_some(), can_open, !self.largest.is_empty());
+                let parts = done_footer(main.is_some(), can_open, !self.opens.largest.is_empty());
                 let widths: Vec<(f32, bool)> = parts
                     .iter()
                     .map(|b| {
@@ -2288,62 +2403,18 @@ impl Complete {
                     }
                 }
                 if let Some(at) = ui.ctx().data(|d| d.get_temp::<Pos2>(menu_key)) {
-                    use crate::chrome::{MenuEntry, PopupResult};
-                    let mut entries: Vec<MenuEntry<DonePick>> = Vec::new();
-                    // A file alone has only Open with... under its arrow.
-                    if self.folder {
-                        // A file is picked once the last one opened (or didn't).
-                        let can_pick = self.opening.is_none();
-                        for (n, (f, _)) in self.largest.iter().enumerate() {
-                            let name = menu_name(f, &self.path, &self.largest);
-                            // Cut in the middle (board 5), so its start and its kind show:
-                            // the menu stays about 228 wide.
-                            let shown = winui::ellipsize_middle(
-                                &p,
-                                &winui::tahoma(),
-                                &name,
-                                DONE_MENU_NAME_W,
-                            );
-                            // ponytail: `label` keeps each distinct name for the app's life
-                            // (`MenuEntry` takes `&'static str`): six names a box, deduplicated.
-                            entries.push(MenuEntry::Item(
-                                crate::chrome::label(&shown.replace('&', "&&")),
-                                DonePick::File(n),
-                                can_pick,
-                                main.as_ref() == Some(f),
-                            ));
-                        }
-                        if self.more > 0 {
-                            let line = crate::i18n::fmt(
-                                // i18n: Download complete's Open file menu: the files not listed; {count} = how many
-                                crate::i18n::t("{count} more in the folder"),
-                                &[("count", &crate::i18n::integer(self.more as u64))],
-                            );
-                            entries.push(MenuEntry::Item(
-                                crate::chrome::label(&line.replace('&', "&&")),
-                                DonePick::Info,
-                                false,
-                                false,
-                            ));
-                        }
-                        if !entries.is_empty() {
-                            entries.push(MenuEntry::Sep);
-                        }
-                    }
-                    entries.push(MenuEntry::Item(
-                        "Open &with...",
-                        DonePick::With,
-                        can_open && with_target.is_some(),
-                        false,
-                    ));
-                    // Each file's size at the line's end.
-                    let sizes: Vec<&'static str> = self
-                        .largest
-                        .iter()
-                        .map(|f| crate::chrome::label(&dialog_size(f.1)))
-                        .collect();
+                    use crate::chrome::PopupResult;
+                    // A file is picked once the last one opened (or didn't).
+                    let can_pick = self.opening.is_none();
+                    let entries = self.opens.menu(
+                        &p,
+                        &self.path,
+                        (can_pick, can_open),
+                        DonePick::File,
+                        (DonePick::With, DonePick::Info),
+                    );
                     let hint = |c: &DonePick| match c {
-                        DonePick::File(n) => sizes.get(*n).copied(),
+                        DonePick::File(n) => self.opens.menu_size(*n),
                         DonePick::With | DonePick::Info => None,
                     };
                     // Its right edge under the split button's, 4 below it (board 5): `at` is
@@ -2355,7 +2426,7 @@ impl Complete {
                         match crate::chrome::popup(ui.ctx(), kind, &menu_id, at, &entries, &hint) {
                             PopupResult::Open | PopupResult::Neighbor(_) => false,
                             PopupResult::Chosen(DonePick::File(n)) => {
-                                picked = self.largest.get(n).map(|f| f.0.clone());
+                                picked = self.opens.largest.get(n).map(|f| f.0.clone());
                                 true
                             }
                             PopupResult::Chosen(DonePick::With) => {
@@ -2383,32 +2454,17 @@ impl Complete {
                 }
                 open |= picked.is_some();
 
-                // The name row (board 13): drag it to drop the file into Explorer, a mail or a
-                // chat (IDM 5.05), through OLE. The drop target decides, as for a file dragged in
-                // Explorer: moved on the same drive (or with Shift), copied to another (or with
-                // Ctrl), and the download follows a move (upstream issue 869). With the keys,
-                // Ctrl+C copies the file as Explorer's Copy does.
+                // The name row (board 13): the file is dragged out of it ([`drag_out`]). With the
+                // keys, Ctrl+C copies the file as Explorer's Copy does.
                 let row = view::name_row(
                     ui,
                     o,
-                    &name,
-                    self.folder,
+                    view::NAME_W,
+                    (&name, self.opens.folder, true),
                     egui::Id::unique(("drag-out", self.id)),
                 );
-                // The file is looked for beside the window, with the drag (#743); where a move
-                // took it comes back to the app (`dragged_out`), however late.
                 if row.drag_started() {
-                    let (id, from, wake) = (self.id, self.path.clone(), ui.ctx().clone());
-                    let followed = move |out| {
-                        DRAGGED_OUT
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push((id, from, out));
-                        wake.request_repaint();
-                    };
-                    if let Err(e) = crate::win32::drag_file_out(&title, &self.path, followed) {
-                        tracing::warn!("drag out: {e}");
-                    }
+                    drag_out(ui.ctx(), &title, self.id, &self.path);
                 }
                 // Windows reports Ctrl+C (and Ctrl+Insert) as Copy. Beside the window: the
                 // clipboard may wait for its owner.
@@ -4528,9 +4584,9 @@ mod tests {
         });
         looked(&mut c);
         assert_eq!(c.gone, None);
-        assert!(c.folder && !c.folder_gone);
-        assert_eq!(c.main, Some(album.join("film.mp4")));
-        assert_eq!(c.largest.len(), 2);
+        assert!(c.opens.folder && !c.folder_gone);
+        assert_eq!(c.opens.main, Some(album.join("film.mp4")));
+        assert_eq!(c.opens.largest.len(), 2);
 
         let lost = dir.path().join("no").join("such").join("f.zip");
         let mut c = Complete::new(3, lost, 1, Vec::new(), false, || None);
@@ -4554,23 +4610,23 @@ mod tests {
         c.gone = Some("gone".into());
         c.moved_to(to.clone());
         assert_eq!(c.path, to);
-        assert_eq!(c.main, Some(to.join("film.mp4")));
+        assert_eq!(c.opens.main, Some(to.join("film.mp4")));
         assert_eq!(c.folder_act, FolderAct::Select(to.join("film.mp4")));
-        assert!(c.largest.iter().all(|(f, _)| f.starts_with(&to)));
+        assert!(c.opens.largest.iter().all(|(f, _)| f.starts_with(&to)));
         assert!(!c.moved_away && c.gone.is_none());
 
         let file = from.join("a.zip");
         let mut c = Complete::new(2, file, 1, Vec::new(), false, || None);
         c.looking = None;
         c.moved_to(to.join("b.zip"));
-        assert_eq!(c.main, Some(to.join("b.zip")));
+        assert_eq!(c.opens.main, Some(to.join("b.zip")));
         assert_eq!(c.folder_act, FolderAct::Select(to.join("b.zip")));
 
         let listed = files(&[("film.mp4", 734 * MB), ("a.srt", 1)]);
         let mut c = Complete::new(3, from, 0, Vec::new(), false, move || Some(listed));
         c.moved_to(to.clone());
         looked(&mut c);
-        assert_eq!(c.main, Some(to.join("film.mp4")));
+        assert_eq!(c.opens.main, Some(to.join("film.mp4")));
         assert_eq!(c.gone, None, "what the look saw at the old place is stale");
     }
 
@@ -4595,7 +4651,7 @@ mod tests {
         assert!(!c.take_look());
         assert!(c.looking.is_none(), "nothing will come");
         assert_eq!(
-            c.main,
+            c.opens.main,
             Some(PathBuf::from(r"C:\Demo\a.zip")),
             "the stand-in"
         );

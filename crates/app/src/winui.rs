@@ -199,6 +199,46 @@ fn widget_id(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique((ui.ctx().viewport_id(), key))
 }
 
+thread_local! {
+    /// The panes being laid out ([`Place`]), innermost last: the id and the origin of each.
+    static PLACES: std::cell::RefCell<Vec<(egui::Id, Pos2)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// While this lives, a control keyed by its place is keyed by its place in pane `id`, from the
+/// pane's `origin`, not by where it is on screen: scrolled or moved, it keeps its focus and what
+/// is typed in it.
+#[must_use]
+pub struct Place(());
+
+impl Place {
+    pub fn enter(id: egui::Id, origin: Pos2) -> Self {
+        PLACES.with(|s| s.borrow_mut().push((id, origin)));
+        Self(())
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        PLACES.with(|s| s.borrow_mut().pop());
+    }
+}
+
+/// The pane being laid out ([`Place`]): a key's part for what a pane keeps to itself.
+pub fn pane_id() -> Option<egui::Id> {
+    PLACES.with(|s| s.borrow().last().map(|(id, _)| *id))
+}
+
+/// The place a control at `at` is keyed by: in the innermost pane ([`Place`]), else on screen.
+fn place(at: Pos2) -> (Option<egui::Id>, i32, i32) {
+    match PLACES.with(|s| s.borrow().last().copied()) {
+        Some((id, o)) => {
+            let d = (at - o).round();
+            (Some(id), d.x as i32, d.y as i32)
+        }
+        None => (None, at.x as i32, at.y as i32),
+    }
+}
+
 /// Pixel rect from spec numbers (x, y, w, h) relative to `origin`, where it is on screen.
 pub fn r(origin: Pos2, x: f32, y: f32, w: f32, h: f32) -> Rect {
     rect(Rect::from_min_size(origin + vec2(x, y), vec2(w, h)))
@@ -2232,8 +2272,7 @@ fn edit_text_with(
     // `id`: a box others find by its id (the paste bar's field) keeps the one it is given.
     let opening = crate::dialogs::opening_key(ui.ctx());
     let opened = ui.data(|d| d.get_temp::<u64>(opening)).unwrap_or(0);
-    let edit_id =
-        id.unwrap_or_else(|| widget_id(ui, ("edit-box", rc.min.x as i32, rc.min.y as i32, opened)));
+    let edit_id = id.unwrap_or_else(|| widget_id(ui, ("edit-box", place(rc.min), opened)));
     if enabled {
         let frame = ui.interact(rc, edit_id.with("frame"), pointer_only());
         if frame.hovered() {
@@ -2811,7 +2850,7 @@ pub fn combo(ui: &mut Ui, rc: Rect, value: &str, id: &str) -> Response {
 pub fn combo_edit(ui: &mut Ui, rc: Rect, value: &mut String) -> Response {
     // The frame goes under the box, so it is drawn first, with the box's focus as last frame
     // left it (a change repaints at once).
-    let key = widget_id(ui, ("combo-edit-focus", rc.min.x as i32, rc.min.y as i32));
+    let key = widget_id(ui, ("combo-edit-focus", place(rc.min)));
     let was = ui.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
     combo_frame(ui.painter(), rc, was);
     let child = if rtl() {
@@ -3102,7 +3141,7 @@ enum PressFocus {
     /// A dialog's button: a press gives it the keys, as every control in Windows
     /// ([`focus_on_press`]).
     Take,
-    /// A main-window button (the paste bar's Download, the details pane's): a press leaves the
+    /// A main-window button (the paste bar's Download): a press leaves the
     /// keys where they were, and a pointer click gives up a focus Tab gave it, so the next
     /// Enter or Space is the list's, not a second press of the button. A screen reader's Focus,
     /// or egui's Tab order from another focused widget, still focuses it, and Enter, Space, its
@@ -3111,7 +3150,7 @@ enum PressFocus {
 }
 
 /// A push button with a 16-point Graphite icon (its `need`, as `gx-download`) before its
-/// (translated) `label`, the pair centred: the paste bar's Download, the details pane's buttons.
+/// (translated) `label`, the pair centred: the paste bar's Download.
 /// [`button`]'s face, Enter, access letter, hover text and accessibility; the icon in the
 /// label's colour (white on the accent). A main-window button: a pointer click leaves no
 /// widget focused ([`PressFocus::Leave`]), so the list's keys, Delete, Ctrl+V and the Tab
@@ -3159,47 +3198,6 @@ pub fn button_fit_width(p: &Painter, label: &str, min: f32, max: f32) -> f32 {
 /// it may come up to.
 pub fn checkbox_caption_end(p: &Painter, x: f32, caption: &str) -> f32 {
     x + 16.0 + text_width(p, crate::i18n::t(caption))
-}
-
-/// `s` in one line where it is no wider than `room` px in `font`, else in two, broken where the
-/// wider of the two is narrowest: at a space, after a slash or a hyphen, or between two
-/// characters of Chinese or Japanese (a title given a second line where a control beside it
-/// needs the room). Still one line where it has no such place.
-pub fn fit_lines(p: &Painter, font: FontId, s: &str, room: f32) -> Vec<String> {
-    let width = |t: &str| text_width_font(p, font.clone(), t);
-    if width(s) <= room {
-        return vec![s.to_owned()];
-    }
-    let g: Vec<(usize, &str)> = s.grapheme_indices(true).collect();
-    let mut best: Option<(f32, String, String)> = None;
-    for k in 1..g.len() {
-        let (at, here) = g[k];
-        let before = g[k - 1].1;
-        let first = |gr: &str| gr.chars().next().unwrap_or(' ');
-        let (a, b) = if before == " " {
-            (&s[..g[k - 1].0], &s[at..])
-        } else if here != " "
-            && (before == "/"
-                || before == "-"
-                || ((cjk(first(before)) || cjk(first(here))) && !here.chars().all(no_line_start)))
-        {
-            (&s[..at], &s[at..])
-        } else {
-            continue;
-        };
-        let (a, b) = (a.trim_end(), b.trim_start());
-        if a.is_empty() || b.is_empty() {
-            continue;
-        }
-        let w = width(a).max(width(b));
-        if best.as_ref().is_none_or(|(bw, ..)| w < *bw) {
-            best = Some((w, a.to_owned(), b.to_owned()));
-        }
-    }
-    match best {
-        Some((_, a, b)) => vec![a, b],
-        None => vec![s.to_owned()],
-    }
 }
 
 /// How wide a [`combo_light`] must be for each of its translated `items` to show whole before
@@ -4441,7 +4439,7 @@ pub fn status_banner(
     if !said.is_empty() {
         let resp = ui.interact(
             rc,
-            widget_id(ui, ("status-banner", rc.min.x as i32, rc.min.y as i32)),
+            widget_id(ui, ("status-banner", place(rc.min))),
             Sense::hover(),
         );
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, &said));
@@ -4572,11 +4570,7 @@ fn button_face(
         Sense::hover()
     };
     // Keyed by its place, not its label: Pause becoming Resume keeps the focus.
-    let resp = ui.interact(
-        rc,
-        widget_id(ui, ("button", rc.min.x as i32, rc.min.y as i32)),
-        sense,
-    );
+    let resp = ui.interact(rc, widget_id(ui, ("button", place(rc.min))), sense);
     pass_focus_on(ui, &resp, enabled);
     expose(
         &resp,
@@ -5032,11 +5026,7 @@ pub fn checkbox_light_until(
     } else {
         Sense::hover()
     };
-    let resp = ui.interact(
-        hit,
-        widget_id(ui, ("check-light", glyph.x as i32, glyph.y as i32)),
-        sense,
-    );
+    let resp = ui.interact(hit, widget_id(ui, ("check-light", place(glyph))), sense);
     pass_focus_on(ui, &resp, enabled);
     let resp = enter_is_not_a_click(ui, resp);
     focus_on_press(&resp);
@@ -5281,11 +5271,7 @@ pub fn radio_light_until(
     } else {
         Sense::hover()
     };
-    let resp = ui.interact(
-        hit,
-        widget_id(ui, ("radio-light", glyph.x as i32, glyph.y as i32)),
-        sense,
-    );
+    let resp = ui.interact(hit, widget_id(ui, ("radio-light", place(glyph))), sense);
     pass_focus_on(ui, &resp, enabled);
     let resp = enter_is_not_a_click(ui, resp);
     focus_on_press(&resp);
@@ -5854,8 +5840,7 @@ pub fn tabs_light(
         // and the focus must stay on it.
         // One Tab stop, the chosen tab (Windows' tab control); the arrows choose.
         let sense = if sel { Sense::click() } else { pointer_only() };
-        let id_of =
-            |ui: &Ui, k: usize| widget_id(ui, ("tab-light", rc.min.x as i32, rc.min.y as i32, k));
+        let id_of = |ui: &Ui, k: usize| widget_id(ui, ("tab-light", place(rc.min), k));
         let resp = ui.interact(hit, id_of(ui, i), sense);
         focus_on_press(&resp);
         expose(
@@ -5994,6 +5979,12 @@ pub fn accent() -> Color32 {
     crate::theme::colors().accent
 }
 
+/// What [`combo_light`] `id` in the main window keeps its open list under.
+#[cfg(test)]
+pub fn combo_light_key(id: &str) -> egui::Id {
+    egui::Id::unique((egui::ViewportId::ROOT, ("combo-light", id)))
+}
+
 /// The focus id of [`combo_light`] `id`'s button: a dialog that opens on it gives it the keys.
 pub fn combo_light_focus(ui: &Ui, id: &str) -> egui::Id {
     widget_id(ui, ("combo-light", id)).with("button")
@@ -6020,8 +6011,15 @@ pub fn combo_light(
     let resp = opener_click(ui, resp);
     focus_on_press(&resp);
     keep_keys(ui, &resp, false, true, false);
-    let mut open = ui.data(|d| d.get_temp::<bool>(key).unwrap_or(false)) && enabled;
     let popup_id = format!("combo-light-{}", key.short_debug_format());
+    // Open, and the pass that drew it so. Not drawn since (its row went, another download or
+    // page is shown): its list went with it, and isn't open when it is drawn again.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let was = ui.data(|d| d.get_temp::<u64>(key));
+    let mut open = enabled && was.is_some_and(|drawn| drawn + 1 >= pass);
+    if was.is_some() && !open {
+        crate::chrome::forget(ui.ctx(), &popup_id);
+    }
     let mut chosen = None;
     let last = items.len().saturating_sub(1);
     // egui clicks a focused control on Enter too: on a closed one Enter is the dialog's default
@@ -6137,7 +6135,13 @@ pub fn combo_light(
         // The keys went to the list: the dialog's default button doesn't take Enter too.
         take_key(ui, egui::Key::Enter);
     }
-    ui.data_mut(|d| d.insert_temp(key, open));
+    ui.data_mut(|d| {
+        if open {
+            d.insert_temp(key, pass);
+        } else {
+            d.remove::<u64>(key);
+        }
+    });
     chosen
 }
 
@@ -7195,31 +7199,6 @@ mod tests {
             // Cut: as wide as the label and the usual room.
             let cut = (text + 2.0).floor();
             assert_eq!(button_fit_width(p, label, cut, 300.0), (text + 16.0).ceil());
-        });
-    }
-
-    #[test]
-    fn a_title_takes_a_second_line_only_where_one_is_too_long() {
-        with_painter(|p| {
-            let font = tahoma_bold();
-            let s = "Proxy socks configuration page";
-            let whole = text_width_font(p, font.clone(), s);
-            // Room for it: one line, as it is.
-            assert_eq!(fit_lines(p, font.clone(), s, whole), vec![s]);
-            // Short of room: two lines, broken where the wider is narrowest.
-            let two = fit_lines(p, font.clone(), s, whole - 1.0);
-            assert_eq!(two, vec!["Proxy socks", "configuration page"]);
-            // After a slash or a hyphen, the mark kept on the first line.
-            let two = fit_lines(p, font.clone(), "Proxyserver/SOCKS-konfiguration", 10.0);
-            assert_eq!(two.concat(), "Proxyserver/SOCKS-konfiguration");
-            assert!(two[0].ends_with('/') || two[0].ends_with('-'), "{two:?}");
-            // A word with no place to break stays whole.
-            assert_eq!(
-                fit_lines(p, font.clone(), "Konfiguration", 10.0),
-                vec!["Konfiguration"]
-            );
-            // Chinese breaks between its characters.
-            assert_eq!(fit_lines(p, font, "代理服务器配置", 10.0).len(), 2);
         });
     }
 

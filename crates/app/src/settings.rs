@@ -110,12 +110,6 @@ pub struct Settings {
     /// The Add window's "Ask where to save each one", as last left (on by default, for
     /// existing lists too: Download File Info for every link).
     pub add_ask_where: bool,
-    /// View → Details pane, and the toolbar's Details (plan 06): the selected download beside
-    /// the list. Off by default.
-    pub show_details: bool,
-    /// The details pane's width in points (plan 06: 276 by default, the mockup's), dragged with
-    /// its splitter.
-    pub details_width: u32,
     /// View → Dark Mode support (IDM 6.37): follow Windows' dark app mode; off = always light.
     pub dark_mode_support: bool,
     /// View → Always dark (#60): dark whatever the system says (a desktop that reports no
@@ -193,7 +187,7 @@ pub struct Settings {
     /// Downloads.
     pub show_start_dialog: bool,
     /// Downloads → Customize "Download progress" dialog → Edit... (upstream 1041): a download's
-    /// progress window opens when it starts. Off, it runs in the list (double-click opens it).
+    /// progress window opens when it starts while the main window is hidden in the tray.
     pub show_progress: bool,
     pub only_add_to_queue: bool,
     /// Start downloading while Download File Info is open (app.rs `start_early`). Off by default
@@ -278,7 +272,7 @@ pub struct Settings {
     /// Torrents keep sharing after they finish (D-018: off; a finished torrent stops, like any
     /// download).
     pub torrent_keep_sharing: bool,
-    /// Finished torrents the user stopped sharing one by one (the row menu's Torrent → Stop
+    /// Finished torrents the user stopped sharing one by one (the row menu's Stop
     /// sharing, plan 13b), by info hash: `TorrentHost::set_sharing` never shares them again until
     /// Start sharing takes them off.
     pub torrent_unshared: Vec<String>,
@@ -411,8 +405,6 @@ impl Default for Settings {
             show_finished: true,
             show_paste_bar: true,
             add_ask_where: true,
-            show_details: false,
-            details_width: 276,
             dark_mode_support: true,
             always_dark: false,
             theme: "graphite".into(),
@@ -1278,16 +1270,16 @@ mod tests {
         assert_eq!(back.torrent_unshared, off.torrent_unshared);
     }
 
-    /// Plan 06: a settings file from before the paste bar and the details pane loads with the
-    /// paste bar on, the pane off and the pane 276 points wide (D1).
+    /// Plan 06: a settings file from before the paste bar loads with it on (D1); the details
+    /// pane's settings, which went with it (plan 14c), are ignored.
     #[test]
-    fn an_old_settings_file_gets_the_paste_bar_and_details_defaults() {
-        let s: super::Settings =
-            serde_json::from_str(r#"{"max_connections": 3, "show_categories": false}"#).unwrap();
+    fn an_old_settings_file_gets_the_paste_bar() {
+        let s: super::Settings = serde_json::from_str(
+            r#"{"max_connections": 3, "show_categories": false, "show_details": true, "details_width": 300}"#,
+        )
+        .unwrap();
         assert_eq!(s.max_connections, 3);
         assert!(s.show_paste_bar);
-        assert!(!s.show_details);
-        assert_eq!(s.details_width, 276);
     }
 
     #[test]
@@ -1489,14 +1481,13 @@ mod tests {
         }
     }
 
-    /// The settings' keys as the list file writes them, but the paste bar's and the details
-    /// pane's: what a file from before plan 06 can hold.
+    /// The settings' keys as the list file writes them, but the paste bar's: what a file from before plan 06 can hold.
     fn keys_before_plan_06() -> Vec<String> {
         let all = serde_json::to_value(Settings::default()).unwrap();
         all.as_object()
             .unwrap()
             .keys()
-            .filter(|k| !["show_paste_bar", "show_details", "details_width"].contains(&k.as_str()))
+            .filter(|k| *k != "show_paste_bar")
             .cloned()
             .collect()
     }
@@ -1507,35 +1498,27 @@ mod tests {
         // Feature: paste-bar-details-pane, Property 13: Settings round trip
         /// **Validates: Requirements 3.2, 3.3**
         ///
-        /// Any paste bar and details pane state, and any width, read back as saved: through
-        /// serde_json as `store::encode` writes the list (pretty) and `store::parse_bytes` reads
+        /// The paste bar's state reads back as saved: through serde_json as `store::encode` writes the list (pretty) and `store::parse_bytes` reads
         /// it (from bytes).
         #[test]
         fn the_view_settings_read_back_as_saved(
             paste in proptest::prelude::any::<bool>(),
-            details in proptest::prelude::any::<bool>(),
-            width in proptest::prelude::any::<u32>(),
         ) {
             let s = Settings {
                 show_paste_bar: paste,
-                show_details: details,
-                details_width: width,
                 ..Settings::default()
             };
             let json = serde_json::to_vec_pretty(&s).unwrap();
             let back: Settings = serde_json::from_slice(&json).unwrap();
-            proptest::prop_assert_eq!(
-                (back.show_paste_bar, back.show_details, back.details_width),
-                (paste, details, width)
-            );
+            proptest::prop_assert_eq!(back.show_paste_bar, paste);
         }
 
         // Feature: paste-bar-details-pane, Property 13: Settings round trip
         /// **Validates: Requirements 3.2, 3.3**
         ///
         /// A settings object with any of the other keys (with changed values) and a key MDM no
-        /// longer knows, but none of the three: they load as the defaults (on, off, 276) and the
-        /// other values are read.
+        /// longer knows, but not the paste bar's: it loads as its default (on) and the other
+        /// values are read.
         #[test]
         fn a_file_without_the_view_settings_loads_their_defaults(
             keys in proptest::sample::subsequence(
@@ -1565,10 +1548,7 @@ mod tests {
             }
             let json = serde_json::to_vec_pretty(&file).unwrap();
             let back: Settings = serde_json::from_slice(&json).unwrap();
-            proptest::prop_assert_eq!(
-                (back.show_paste_bar, back.show_details, back.details_width),
-                (true, false, 276)
-            );
+            proptest::prop_assert!(back.show_paste_bar);
             let has = |k: &str| keys.iter().any(|x| x == k);
             if has("max_connections") {
                 proptest::prop_assert_eq!(back.max_connections, max_connections);

@@ -711,7 +711,8 @@ fn quality_menu(
         Ok(cmd) => cmd,
         Err(state) => return Reply::lookup(mdm_ipc::api::VideoLookupAnswer::of(state)),
     };
-    // The choice brings its download's progress window up: the app may bring it to the front.
+    // The choice may bring its download's progress window up (while Grabbit is hidden in the
+    // tray): the app may bring it to the front.
     // A look-up and the questions about it open nothing.
     if ask == MenuAsk::Pick
         && let Some(pid) = mdm_ipc::app_pid()
