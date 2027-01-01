@@ -1,12 +1,10 @@
-//! The download list (plan 14a's model): five columns (Name, Transfer rate, Time left, Size,
-//! Added), their heads a Sort toolbar (a click sorts, again reverses), the rows' state word and
-//! note in the Name cell, and each row's hover commands. The column chooser, the drag, resize
-//! and filters of IDM's header went with plan 14a; the views and the Type menu (`views.rs`)
-//! choose the rows. Plan 14b gives the rows, their glyph and the heads their look.
+//! The download list (plan 14's model and look): a ring glyph for each row's state (`glyph.rs`),
+//! five columns (Name with the row's note, Transfer rate, Time left, Size, Added), their heads a
+//! Sort toolbar (a click sorts, again reverses), and each row's hover commands at its end. The
+//! views and the Type menu (`views.rs`) choose the rows; All's groups are set apart by a rule.
 
 use egui::{Color32, Pos2, Rect, Ui, pos2};
 
-use crate::chrome::{IconKey, ShellIcons};
 use crate::scrollbar;
 use crate::selection::Pick;
 use crate::theme::themed;
@@ -32,10 +30,7 @@ pub fn row_height(density: crate::views::Density) -> f32 {
 themed! {
     BG => list;
     HEADER_BG => header;
-    /// Light: the one grid colour, 1 px lines (light-main.md).
-    GRID_H => list_grid;
-    /// Selected row (list focused): Windows' accent, with white text and a dotted focus outline
-    /// in its inverse.
+    /// Selected row (list focused), ringed in the accent.
     SELECTED => selection;
     TEXT => text;
 }
@@ -47,12 +42,31 @@ pub const RATE: usize = 1;
 pub const LEFT: usize = 2;
 pub const SIZE: usize = 3;
 pub const ADDED: usize = 4;
-/// The columns' widths but Name's, which takes the rest (at least [`NAME_MIN`]).
-const WIDTHS: [f32; COLS] = [0.0, 120.0, 100.0, 100.0, 110.0];
-const NAME_MIN: f32 = 200.0;
-/// The hover commands' height and the room between them.
-const COMMAND_H: f32 = 24.0;
-const COMMAND_GAP: f32 = 4.0;
+/// The columns' least widths but Name's, which takes the rest ([`value_widths`]), and the room
+/// between two of them.
+const WIDTHS: [f32; COLS] = [0.0, 92.0, 70.0, 74.0, 64.0];
+const COL_GAP: f32 = 14.0;
+/// A row's inset from the list's sides, and its contents' from its own.
+const ROW_IN: f32 = 8.0;
+const ROW_PAD_L: f32 = 12.0;
+const ROW_PAD_R: f32 = 8.0;
+/// The hover commands' column and the room before it; each command's side and the gap between.
+const COMMANDS_W: f32 = 96.0;
+const COMMANDS_GAP: f32 = 10.0;
+const COMMAND: f32 = 28.0;
+const COMMAND_GAP: f32 = 2.0;
+/// A name's size, its note's and the values', and the room between name and note.
+const NAME_SIZE: f32 = 13.0;
+const NOTE_SIZE: f32 = 12.5;
+const NOTE_GAP: f32 = 10.0;
+/// A sorted head's arrow with the gap before it.
+const ARROW_W: f32 = 15.0;
+/// The room over the first row and, with nothing floating there, under the last.
+const TOP_ROOM: f32 = 6.0;
+pub const END_ROOM: f32 = 6.0;
+/// Between two groups of All: 14 over the rule, the rule, 6 under it.
+const RULE_ABOVE: f32 = 14.0;
+const RULE_BELOW: f32 = 6.0;
 
 /// What a download is doing, as the details pane's segments colour it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,22 +118,32 @@ impl StatusKind {
     }
 }
 
+/// A row's hover command: its icon and its label, translated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub icon: &'static str,
+    pub label: String,
+}
+
 /// One row as drawn.
 pub struct Row {
-    /// The file-type icon (14b replaces it with the state's ring glyph).
-    pub icon: IconKey,
+    /// Its state's ring.
+    pub glyph: crate::glyph::Glyph,
     /// The cells, by slot: the name, then the four values (empty where nothing shows).
     pub cells: [String; COLS],
-    /// The state as a plain word ("Downloading", "Error"), until 14b draws its glyph.
-    pub state: String,
     /// The row's note ("Torrent, 12 peers", "Error: <reason>"), shown on hover, selection or
-    /// focus; an error's always, in the error colour.
+    /// focus.
     pub note: String,
+    /// The note shows always: an error's reason, an archive being extracted.
+    pub note_stays: bool,
+    /// The note is in the error colour.
     pub error: bool,
     /// The speed limit holding the download back (upstream issue 1191): the rate cell's tip.
     pub rate_tip: Option<String>,
-    /// Its hover commands' labels, translated (More follows them).
-    pub commands: Vec<String>,
+    /// Its hover commands (More follows them).
+    pub commands: Vec<Command>,
+    /// The first row of All's next group: a rule goes before it.
+    pub rule_before: bool,
     /// What a screen reader says for the row ("a.zip, 38% downloading, 2.9 MB/s, ...").
     pub spoken: String,
 }
@@ -136,9 +160,9 @@ pub struct ListResponse {
     pub enter: Option<usize>,
     /// Alt+Enter: the focused row's Properties.
     pub properties: Option<usize>,
-    /// Right-click, Shift+F10, the Menu key or a row's More: the row (None = blank space) and
-    /// where its menu opens.
-    pub context: Option<(Option<usize>, Pos2)>,
+    /// Right-click, Shift+F10, the Menu key or a row's More: the row and where it is on screen
+    /// (its menu opens at it), or None for blank space and the point pressed.
+    pub context: Option<(Option<usize>, Rect)>,
     /// A row's hover command: (row, its index in [`Row::commands`]).
     pub command: Option<(usize, usize)>,
     /// A column head was clicked (or pressed from the keyboard on the Sort toolbar).
@@ -148,8 +172,17 @@ pub struct ListResponse {
 }
 
 pub struct ListState {
-    /// Vertical scroll in px (shown snapped to whole rows, as a Win32 list view scrolls).
+    /// Vertical scroll in points.
     pub scroll: f32,
+    /// Each row's top in the scrolled content, and the content's height: laid out by [`show`].
+    tops: Vec<f32>,
+    total: f32,
+    /// The room kept under the last row: more while the selection bar floats there.
+    pub room: f32,
+    /// The rows' area (English) as last drawn.
+    body: Rect,
+    /// What floats over the list (on screen): a press there isn't the list's.
+    pub covered: Vec<Rect>,
     /// The list has the keys: the selection in its colour (grey while it hasn't).
     focused: bool,
     /// Bring this row into view on the next frame (Find).
@@ -157,6 +190,8 @@ pub struct ListState {
     /// A selection box being dragged: where it started (x in content, y in rows' space) and
     /// whether Ctrl adds it to the selection.
     marquee: Option<(Pos2, bool)>,
+    /// The selection bar was up, no selection box being dragged: its coming up is seen.
+    pub bar_up: bool,
     /// Type-ahead: the letters typed so far and when the last one came (seconds).
     typed: String,
     typed_at: f64,
@@ -180,10 +215,16 @@ impl Default for ListState {
     fn default() -> Self {
         ListState {
             scroll: 0.0,
+            tops: Vec::new(),
+            total: 0.0,
+            room: END_ROOM,
+            body: Rect::NOTHING,
+            covered: Vec::new(),
             // The list has the keys from the start (as Explorer's does), not after a click.
             focused: true,
             scroll_to: None,
             marquee: None,
+            bar_up: false,
             typed: String::new(),
             typed_at: 0.0,
             menu_open: false,
@@ -208,6 +249,58 @@ impl ListState {
         self.focused = on;
     }
 
+    /// Each row's place: [`TOP_ROOM`], the rows, a rule's room before each new group, the room
+    /// under the last one.
+    fn lay_out(&mut self, rows: &[Row]) {
+        self.tops.clear();
+        let mut y = TOP_ROOM;
+        for row in rows {
+            if row.rule_before {
+                y += RULE_ABOVE + RULE_BELOW;
+            }
+            self.tops.push(y);
+            y += self.row_h;
+        }
+        self.total = if rows.is_empty() { 0.0 } else { y + self.room };
+    }
+
+    /// The first row whose bottom is below `y` in the content (one past the last: none is).
+    fn first_at(&self, y: f32) -> usize {
+        self.tops.partition_point(|t| t + self.row_h <= y)
+    }
+
+    #[cfg(test)]
+    pub fn body_bottom(&self) -> f32 {
+        self.body.bottom()
+    }
+
+    /// Scrolled into the room under the last row, further than [`END_ROOM`] alone would let it.
+    pub fn past_end(&self) -> bool {
+        let end = self.total - self.room + END_ROOM;
+        self.scroll > (end - self.body.height()).max(0.0) + 0.5
+    }
+
+    /// A selection box is being dragged.
+    pub fn boxing(&self) -> bool {
+        self.marquee.is_some()
+    }
+
+    /// Row `idx` (English) as last drawn; None while it is scrolled out of sight.
+    pub fn row_rect(&self, idx: usize) -> Option<Rect> {
+        let top = self.body.top() + self.tops.get(idx)? - self.scroll.round();
+        let rc = Rect::from_min_max(
+            pos2(self.body.left() + ROW_IN, top),
+            pos2(self.body.right() - ROW_IN, top + self.row_h),
+        );
+        (rc.bottom() > self.body.top() && rc.top() < self.body.bottom()).then_some(rc)
+    }
+
+    /// Where row `idx`'s first hover command is, of `n` and More (English): its Stop's place.
+    pub fn first_command(&self, idx: usize, n: usize) -> Option<Rect> {
+        let rc = self.row_rect(idx)?;
+        Some(command_rect(rc, rc.right() - ROW_PAD_R, n + 1, 0))
+    }
+
     /// The shown columns' slots, in order.
     fn columns(&self) -> Vec<usize> {
         (0..COLS).filter(|c| self.shown[*c]).collect()
@@ -226,7 +319,7 @@ fn keyboard(
     st: &mut ListState,
     rows: &[Row],
     focus: Option<usize>,
-    client_h: f32,
+    body_h: f32,
     out: &mut ListResponse,
 ) -> bool {
     let n = rows.len();
@@ -241,9 +334,9 @@ fn keyboard(
         out.pick = Some(Pick::All);
         return false;
     }
-    let page = ((client_h - row_h) / row_h).floor().max(1.0) as isize;
-    // The first row in view (the list scrolls by whole rows).
-    let top = (st.scroll / row_h).round() as isize;
+    let page = ((body_h - st.room) / row_h).floor().max(1.0) as isize;
+    // The first row wholly in view.
+    let top = st.tops.partition_point(|t| *t < st.scroll) as isize;
     let last = n as isize - 1;
     let cur = focus.map(|s| s as isize);
     let (to, mods) = ui.input(|i| {
@@ -375,9 +468,47 @@ fn sort_keys(ui: &Ui, st: &mut ListState, out: &mut ListResponse) {
     }
 }
 
+/// A selected, hovered or plain row's inks: each kept readable on the selection.
+fn on_ground(ink: Color32, ground: Color32, ratio: f32) -> Color32 {
+    crate::derive::readable(ink, ground, ratio)
+}
+
+/// The same text but for which digits it has: "Nov 19, 2025" and "Nov 20, 2024".
+fn same_shape(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .all(|(a, b)| a == b || (a.is_ascii_digit() && b.is_ascii_digit()))
+}
+
+/// The value columns' widths: as the design has them, wider where a shown value or the head
+/// (with its arrow) is, so neither is cut ("Nov 19, 2025"). One text of each shape is measured
+/// (the digits are equally wide, the months' names aren't), and the width goes up in steps, so a rate that changes doesn't move the columns.
+fn value_widths(p: &egui::Painter, rows: &[Row], shown: &[usize]) -> [f32; COLS] {
+    let mut out = WIDTHS;
+    for c in shown.iter().copied().filter(|c| *c != NAME) {
+        let mut shapes: Vec<&str> = Vec::new();
+        for text in rows.iter().map(|r| r.cells[c].as_str()) {
+            if !shapes.iter().any(|s| same_shape(s, text)) {
+                shapes.push(text);
+            }
+        }
+        let value = shapes
+            .iter()
+            .map(|s| winui::text_width_font(p, numbers_font(), s))
+            .fold(0.0, f32::max);
+        let title = crate::i18n::tc("column", SortCol::ALL[c].title());
+        let head = winui::text_width_font(p, head_font(true), title) + ARROW_W;
+        let need = value.max(head).ceil();
+        if need > out[c] {
+            out[c] = out[c] + ((need - out[c]) / 8.0).ceil() * 8.0;
+        }
+    }
+    out
+}
+
 /// Paint the list inside `outer`. `selected`: each row's selection; `focus`: the focused row
-/// (the dotted outline, where keys move from).
-#[allow(clippy::too_many_arguments)]
+/// (ringed while the keyboard is in use, where keys move from).
 pub fn show(
     ui: &mut Ui,
     outer: Rect,
@@ -385,7 +516,6 @@ pub fn show(
     rows: &[Row],
     selected: &[bool],
     focus: Option<usize>,
-    icons: &mut ShellIcons,
     // The state's tip for row `i` (asked for the row under the pointer only).
     status_tip: &dyn Fn(usize) -> String,
 ) -> ListResponse {
@@ -395,16 +525,19 @@ pub fn show(
     // where it is on screen (`screen`, `fill`, `text_font`), and the pointer is read in English.
     let screen = winui::rect;
     let english = |q: Pos2| pos2(winui::mx(q.x), q.y);
-    // Focus follows the last press: inside the list focuses it, anywhere else unfocuses it.
+    // Focus follows the last press: inside the list focuses it, anywhere else unfocuses it (the
+    // selection bar and a popover float over it: a press there isn't the list's).
+    let covered = |st: &ListState, p: Pos2| st.covered.iter().any(|rc| rc.contains(p));
     if ui.input(|i| i.pointer.any_pressed()) {
         st.focused = ui
             .ctx()
             .pointer_interact_pos()
-            .is_some_and(|p| screen(outer).contains(p));
+            .is_some_and(|p| screen(outer).contains(p) && !covered(st, p));
         if st.focused {
             st.sort_keys = false;
         }
     }
+    let c = crate::theme::colors();
     let p = ui.painter_at(screen(outer));
     let (cl, ct, cr, cb) = (
         outer.left(),
@@ -413,28 +546,37 @@ pub fn show(
         outer.bottom() - 1.0,
     );
     fill(&p, cl, ct, cr, cb, BG());
-    let font = winui::segoe();
-    let client_h = cb - ct + 1.0;
-    let rows_h = rows.len() as f32 * row_h;
-    let menu_key = keyboard(ui, st, rows, focus, client_h, &mut out);
+    st.lay_out(rows);
+    let body_h = (cb - ct + 1.0 - header_h()).max(0.0);
+    let menu_key = keyboard(ui, st, rows, focus, body_h, &mut out);
     sort_keys(ui, st, &mut out);
-    let need_v = rows_h > client_h - header_h();
+    let need_v = st.total > body_h;
     // Inclusive right edge of the header and rows.
     let rr = cr - if need_v { scrollbar::THICK } else { 0.0 };
     let rb = cb;
 
-    // Column spans in display order: (slot, x, right) with the separator on the last pixel.
-    // Name takes what the others leave.
-    let others: f32 = st.columns().iter().map(|c| WIDTHS[*c]).sum();
-    let name_w = (rr - cl + 1.0 - others).max(NAME_MIN).floor();
+    // Column spans: (slot, x, right edge). The glyph, then Name, which takes what the others
+    // leave, then the values, then the hover commands' own column.
+    let shown = st.columns();
+    let widths = value_widths(&p, rows, &shown);
+    let inner_l = cl + ROW_IN + ROW_PAD_L;
+    let inner_r = rr + 1.0 - ROW_IN - ROW_PAD_R;
+    let commands_w = if rr - cl < crate::views::TIGHT_W {
+        COMMAND
+    } else {
+        COMMANDS_W
+    };
+    let commands_l = inner_r - commands_w;
     let cols: Vec<(usize, f32, f32)> = {
         let mut v = Vec::new();
-        let mut x = cl;
-        for c in st.columns() {
-            let w = if c == NAME { name_w } else { WIDTHS[c] };
-            v.push((c, x, x + w - 1.0));
-            x += w;
+        let mut x = commands_l - COMMANDS_GAP;
+        for c in shown.iter().rev().filter(|c| **c != NAME) {
+            v.push((*c, x - widths[*c], x));
+            x -= widths[*c] + COL_GAP;
         }
+        let name_l = inner_l + crate::glyph::SIDE + COL_GAP;
+        v.push((NAME, name_l, x.max(name_l)));
+        v.reverse();
         v
     };
 
@@ -454,23 +596,22 @@ pub fn show(
         None,
     );
     let pointer = ui.ctx().pointer_interact_pos().map(english);
-    if hresp.clicked()
-        && let Some(pp) = pointer
-        && let Some((col, ..)) = cols.iter().find(|(_, x0, x1)| pp.x >= *x0 && pp.x <= *x1)
-    {
-        out.sort = Some(SortCol::ALL[*col]);
-        st.sort_focus = *col;
-    }
     {
         let p = p.with_clip_rect(screen(header));
-        fill(&p, cl, ct, rr, ct + header_h() - 1.0, HEADER_BG());
-        heads(ui, &p, st, &hresp, &cols, (cl, ct, rr));
+        let (ht, hb) = (ct, ct + header_h() - 1.0);
+        fill(&p, cl, ht, rr, hb, HEADER_BG());
+        fill(&p, cl, hb, rr, hb, c.menubar_line);
+        if let Some(col) = heads(ui, &p, st, &hresp, &cols, header) {
+            out.sort = Some(SortCol::ALL[col]);
+            st.sort_focus = col;
+        }
     }
 
     // ---- body ------------------------------------------------------------------------------
     let body_top = ct + header_h();
     let body = Rect::from_min_max(pos2(cl, body_top), pos2(rr + 1.0, rb + 1.0));
     out.body = Some(body);
+    st.body = body;
     let resp = ui.interact(
         screen(body),
         egui::Id::unique("download-list"),
@@ -478,48 +619,66 @@ pub fn show(
     );
     winui::expose(
         &resp,
-        egui::Role::ListBox,
+        egui::Role::Grid,
         crate::i18n::t("Downloads"),
         true,
         None,
     );
-    if let Some(f) = focus {
-        let row = egui::Id::unique(("download-row", f));
-        ui.ctx()
-            .accesskit_node_builder(resp.id, |n| n.set_active_descendant(row.accesskit_id()));
-    }
-    let bp = p.with_clip_rect(screen(body));
-    // Fully visible rows; the list scrolls by whole rows until the last one is fully shown.
-    let page_rows = (body.height() / row_h).floor().max(1.0);
-    let max_scroll = (rows.len() as f32 - page_rows).max(0.0) * row_h;
-    let scroll_before = st.scroll;
-    if resp.hovered() {
-        st.scroll += winui::wheel_rows(ui, row_h, page_rows) * row_h;
-    }
     let row_id = |idx: usize| egui::Id::unique(("download-row", idx));
+    if let Some(f) = focus {
+        ui.ctx().accesskit_node_builder(resp.id, |n| {
+            n.set_active_descendant(row_id(f).accesskit_id())
+        });
+    }
     let a11y = ui
         .ctx()
-        .accesskit_node_builder(resp.id, |n| n.set_size_of_set(rows.len()))
+        .accesskit_node_builder(resp.id, |n| {
+            n.set_row_count(rows.len());
+            n.set_multiselectable();
+        })
         .is_some();
-    let page = (body.height() / row_h).floor().max(1.0) as usize;
-    let reach = winui::reachable_rows(rows.len(), (st.scroll / row_h).round() as usize, page);
-    if a11y && let Some(idx) = winui::row_asked_for(ui, reach.clone(), row_id) {
-        st.scroll_to = Some(idx);
+    let bp = p.with_clip_rect(screen(body));
+    // The rows in a page, and how far the list scrolls: to the last one and the room under it.
+    let page = (body_h / row_h).floor().max(1.0) as usize;
+    let max_scroll = (st.total - body_h).max(0.0);
+    let scroll_before = st.scroll;
+    if resp.hovered() {
+        st.scroll += winui::wheel_rows(ui, row_h, page as f32) * row_h;
     }
-    if let Some(row) = st.scroll_to.take() {
-        let top = row as f32 * row_h;
-        if top < st.scroll {
-            st.scroll = top;
-        } else if top + row_h > st.scroll + page_rows * row_h {
-            st.scroll = top + row_h - page_rows * row_h;
+    let reach = winui::reachable_rows(rows.len(), st.first_at(st.scroll), page);
+    if a11y && let Some(idx) = winui::row_asked_for(ui, reach, row_id) {
+        st.scroll_to = Some(idx);
+        // Invoked or selected (not only brought into view): the row alone, as a click.
+        if ui.input(|i| i.has_accesskit_action_request(row_id(idx), egui::accesskit::Action::Click))
+        {
+            out.pick = Some(Pick::Only(idx));
+        }
+    }
+    if let Some(top) = st
+        .scroll_to
+        .take()
+        .and_then(|row| st.tops.get(row).copied())
+    {
+        // The last row's room belongs to what floats over it: a row goes above that.
+        let view = (body_h - st.room).max(row_h);
+        if top - TOP_ROOM < st.scroll {
+            st.scroll = top - TOP_ROOM;
+        } else if top + row_h > st.scroll + view {
+            st.scroll = top + row_h - view;
         }
     }
     st.scroll = st.scroll.clamp(0.0, max_scroll);
     out.scrolled = (st.scroll - scroll_before).abs() > 0.5;
-    let shown_scroll = (st.scroll / row_h).round() * row_h;
-    let first = (shown_scroll / row_h).floor() as usize;
-    let visible = (body.height() / row_h).ceil() as usize + 1;
-    let last_right = cols.last().map_or(cl, |s| s.2);
+    // Drawn on whole points: the text stays sharp.
+    let offset = st.scroll.round();
+    let first = st.first_at(offset);
+    let end = st.tops.partition_point(|t| *t < offset + body_h).max(first);
+    let row_rect = |idx: usize| {
+        Rect::from_min_max(
+            pos2(cl + ROW_IN, body_top + st.tops[idx] - offset),
+            pos2(rr + 1.0 - ROW_IN, body_top + st.tops[idx] - offset + row_h),
+        )
+    };
     let mut tip_under_pointer = None;
     let keys_in_use = winui::keyboard_in_use(ui.ctx());
     let ppp = ui.ctx().pixels_per_point();
@@ -529,27 +688,34 @@ pub fn show(
             .accessibility_parent(resp.id),
     );
     rows_ui.set_clip_rect(Rect::NOTHING);
+    let bounds_of = |rc: Rect| egui::accesskit::Rect {
+        x0: (rc.left() * ppp) as f64,
+        y0: (rc.top() * ppp) as f64,
+        x1: (rc.right() * ppp) as f64,
+        y1: (rc.bottom() * ppp) as f64,
+    };
+    let rows_hidden = rows_ui.new_child(egui::UiBuilder::new().accessibility_parent(resp.id));
     let expose_row = |idx: usize, row: &Row, picked: bool| {
-        let top = body_top + (idx as f32 - first as f32) * row_h;
-        let bounds = screen(Rect::from_min_size(
-            pos2(cl, top),
-            egui::vec2(rr - cl, row_h),
-        ));
-        rows_ui.interact(bounds, row_id(idx), egui::Sense::hover());
+        let bounds = screen(row_rect(idx));
+        rows_hidden.interact(bounds, row_id(idx), egui::Sense::hover());
         ui.ctx().accesskit_node_builder(row_id(idx), |n| {
-            n.set_role(egui::Role::ListBoxOption);
+            n.set_role(egui::Role::Row);
             n.set_label(row.spoken.clone());
             n.set_selected(picked);
             // AccessKit counts from 0 (UI Automation and AT-SPI say idx + 1).
+            n.set_row_index(idx);
             n.set_position_in_set(idx);
             n.set_size_of_set(rows.len());
+            n.set_has_popup(egui::accesskit::HasPopup::Menu);
+            // The glyph's ring: how far it is.
+            if let Some(percent) = row.glyph.percent() {
+                n.set_numeric_value(percent);
+                n.set_min_numeric_value(0.0);
+                n.set_max_numeric_value(100.0);
+            }
             n.add_action(egui::accesskit::Action::ScrollIntoView);
-            n.set_bounds(egui::accesskit::Rect {
-                x0: (bounds.left() * ppp) as f64,
-                y0: (bounds.top() * ppp) as f64,
-                x1: (bounds.right() * ppp) as f64,
-                y1: (bounds.bottom() * ppp) as f64,
-            });
+            n.add_action(egui::accesskit::Action::Click);
+            n.set_bounds(bounds_of(bounds));
         });
     };
     let reach = if a11y {
@@ -565,220 +731,230 @@ pub fn show(
         }
     };
     expose_out_of_view(reach.start..reach.end.min(first));
-    let hover_row = resp.hover_pos().map(english).and_then(|h| {
-        (body.contains(h) && h.x <= last_right)
-            .then(|| ((h.y - body_top + shown_scroll) / row_h).floor() as usize)
-            .filter(|i| *i < rows.len())
-    });
+    let row_at = |pos: Pos2| -> Option<usize> {
+        let idx = st.first_at(pos.y - body_top + offset);
+        (body.contains(pos) && idx < rows.len() && row_rect(idx).contains(pos)).then_some(idx)
+    };
+    // What floats over the list only takes clicks: egui still gives the list the hover and a drag.
+    let hover = resp.hover_pos().filter(|q| !covered(st, *q)).map(english);
+    let hover_row = hover.and_then(row_at);
     // The hover commands drawn this frame: (row, command or None for More, English rect).
     let mut buttons: Vec<(usize, Option<usize>, Rect)> = Vec::new();
-    let inset = ((row_h - 17.0) / 2.0).max(0.0).floor();
-    for k in 0..visible {
-        let idx = first + k;
-        let top = body_top + k as f32 * row_h;
-        if let Some(row) = rows.get(idx) {
-            let picked = selected.get(idx).copied().unwrap_or(false);
-            expose_row(idx, row, picked);
-            let sel = picked && st.focused;
-            let has_focus = focus == Some(idx) && st.focused && keys_in_use;
-            let (right, bottom) = (last_right - 1.0, top + row_h - 2.0);
-            if sel {
-                fill(&bp, cl, top, right, bottom, SELECTED());
-            } else if picked {
-                // Unfocused: still shown, in the inactive selection grey, as Explorer shows it.
-                fill(&bp, cl, top, right, bottom, winui::SELECTED_INACTIVE());
-            }
-            if has_focus {
-                let dot = if sel {
-                    crate::theme::colors().selection_focus
-                } else {
-                    TEXT()
-                };
-                dotted(&bp, cl, top, right, bottom, dot);
-            }
-            let inner = top + inset;
-            let lit =
-                hover_row == Some(idx) || picked || focus == Some(idx) || st.menu_row == Some(idx);
-            let ink = if sel { winui::SELECTION_TEXT() } else { TEXT() };
-            let muted = if sel {
-                winui::SELECTION_TEXT()
-            } else {
-                crate::theme::colors().text_secondary
-            };
-            for (c, x0, x1) in &cols {
-                let cell = Rect::from_min_max(pos2(*x0, top), pos2(*x1 - 1.0, top + row_h));
-                let clip = bp.with_clip_rect(screen(cell.intersect(body)));
-                let hovered = resp
-                    .hover_pos()
-                    .map(english)
-                    .is_some_and(|h| cell.contains(h));
-                if *c == NAME {
-                    let mut end = x1 - 10.0;
-                    // The hover commands at the cell's end: on hover, selection, focus, or
-                    // while its menu is open; More last.
-                    if lit {
-                        let labels: Vec<(Option<usize>, &str)> = row
-                            .commands
-                            .iter()
-                            .enumerate()
-                            .map(|(k, l)| (Some(k), l.as_str()))
-                            // i18n: a row's last hover command: its menu of every command
-                            .chain([(None, crate::i18n::t("More"))])
-                            .collect();
-                        let y = (top + (row_h - COMMAND_H) / 2.0).round();
-                        for (k, label) in labels.into_iter().rev() {
-                            let w = winui::text_width_font(&bp, font.clone(), label).ceil() + 16.0;
-                            let rc =
-                                Rect::from_min_size(pos2(end - w, y), egui::vec2(w, COMMAND_H));
-                            if rc.left() < x0 + 140.0 {
-                                break;
-                            }
-                            let over = resp
-                                .hover_pos()
-                                .map(english)
-                                .is_some_and(|h| rc.contains(h));
-                            let c = crate::theme::colors();
-                            clip.rect_filled(
-                                screen(rc),
-                                crate::theme::metrics().part_radius,
-                                if over { c.button_hot } else { c.button },
-                            );
-                            clip.rect_stroke(
-                                screen(rc),
-                                crate::theme::metrics().part_radius,
-                                egui::Stroke::new(1.0, c.button_border),
-                                egui::StrokeKind::Inside,
-                            );
-                            text_font(
-                                &clip,
-                                font.clone(),
-                                rc.left() + 8.0,
-                                y + 16.0,
-                                label,
-                                c.text,
-                            );
-                            if over {
-                                tip_under_pointer = Some(label.to_owned());
-                            }
-                            buttons.push((idx, k, rc));
-                            end = rc.left() - COMMAND_GAP;
-                        }
-                    }
-                    icons.paint_in(ui, &bp, row.icon.clone(), pos2(x0 + 10.0, inner));
-                    let tx = x0 + 10.0 + 16.0 + 8.0;
-                    let room = (end - tx).max(0.0);
-                    let name = cell_text(NAME, &row.cells[NAME]);
-                    // The name takes at most 62% of the cell; the state and note the rest.
-                    let shown = winui::ellipsize(&bp, &font, &name, room.min((x1 - x0) * 0.62));
-                    let drawn = text_font(&clip, font.clone(), tx, inner + 12.0, &shown, ink);
-                    let after = winui::rect(drawn).right();
-                    let note = if lit || row.error {
-                        format!("{}  {}", row.state, row.note)
-                    } else {
-                        row.state.clone()
-                    };
-                    let note_x = after + 12.0;
-                    let note_shown =
-                        winui::ellipsize(&bp, &font, note.trim_end(), (end - note_x).max(0.0));
-                    let note_ink = if row.error && !sel {
-                        winui::ERROR()
-                    } else {
-                        muted
-                    };
-                    text_font(
-                        &clip,
-                        font.clone(),
-                        note_x,
-                        inner + 12.0,
-                        &note_shown,
-                        note_ink,
-                    );
-                    if hovered && tip_under_pointer.is_none() {
-                        let tip = status_tip(idx);
-                        if shown != name || note_shown != note.trim_end() {
-                            tip_under_pointer =
-                                Some(format!("{}\n{}", row.cells[NAME], note.trim_end()));
-                        } else if !tip.is_empty() {
-                            tip_under_pointer = Some(tip);
-                        }
-                    }
-                    continue;
-                }
-                let value = cell_text(*c, &row.cells[*c]);
-                let s = winui::ellipsize(&bp, &numbers_font(), &value, (x1 - x0 - 19.0).max(0.0));
-                if hovered {
-                    if *c == RATE && !row.cells[*c].is_empty() {
-                        tip_under_pointer = row.rate_tip.clone().or(tip_under_pointer.take());
-                    } else if s != value {
-                        tip_under_pointer = Some(row.cells[*c].clone());
-                    }
-                }
-                // The numbers in tabular figures, to the column's end.
-                let w = winui::text_width_font(&bp, numbers_font(), &s).ceil();
-                let tx = (x1 - 10.0 - w).max(x0 + 10.0);
-                text_font(&clip, numbers_font(), tx, inner + 12.0, &s, ink);
-            }
+    for (idx, row) in rows.iter().enumerate().take(end).skip(first) {
+        let rc = row_rect(idx);
+        let picked = selected.get(idx).copied().unwrap_or(false);
+        expose_row(idx, row, picked);
+        // All's next group: a rule above its first row.
+        if row.rule_before {
+            let y = rc.top() - RULE_BELOW - 1.0;
+            fill(
+                &bp,
+                rc.left() + 10.0,
+                y,
+                rc.right() - 11.0,
+                y,
+                c.menubar_line,
+            );
         }
-        let gy = top + row_h - 1.0;
-        if idx < rows.len() {
-            fill(&bp, cl, gy, rr, gy, GRID_H());
+        let sel = picked && st.focused;
+        let hovered = hover_row == Some(idx);
+        let menu = st.menu_row == Some(idx);
+        let lit = hovered || picked || focus == Some(idx) || menu;
+        let radius = crate::theme::metrics().button_radius;
+        let ground = if sel {
+            SELECTED()
+        } else if picked {
+            // Unfocused: still shown, in the inactive selection grey, as Explorer shows it.
+            winui::SELECTED_INACTIVE()
+        } else if hovered || menu {
+            winui::SELECTED_INACTIVE()
+        } else {
+            BG()
+        };
+        if ground != BG() {
+            bp.rect_filled(screen(rc), radius, ground);
+        }
+        if sel {
+            bp.rect_stroke(
+                screen(rc),
+                radius,
+                egui::Stroke::new(1.0, c.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if focus == Some(idx) && st.focused && keys_in_use {
+            winui::focus_ring_round(&bp, screen(rc), radius);
+        }
+        let ink = |want: Color32| on_ground(want, ground, 4.5);
+        let text_ink = if sel { winui::SELECTION_TEXT() } else { TEXT() };
+        let secondary = ink(c.text_secondary);
+        let muted = ink(winui::MUTED());
+        let mid = rc.center().y;
+        let baseline = (mid + 4.5).round();
+        crate::glyph::paint(
+            ui,
+            &bp,
+            screen(crate::glyph::place(inner_l, mid)),
+            row.glyph,
+            crate::glyph::Inks {
+                track: c.list_grid,
+                accent: on_ground(c.accent, ground, 3.0),
+                error: on_ground(winui::ERROR(), ground, 3.0),
+                quiet: on_ground(winui::MUTED(), ground, 3.0),
+                mark: secondary,
+                ground,
+            },
+        );
+        for (col, x0, x1) in &cols {
+            let cell = Rect::from_min_max(pos2(*x0, rc.top()), pos2(*x1, rc.bottom()));
+            let clip = bp.with_clip_rect(screen(cell.intersect(body)));
+            let over = hover.filter(|h| cell.contains(*h));
+            if *col == NAME {
+                let done = row.glyph == crate::glyph::Glyph::Done;
+                let (font, name_ink) = if done {
+                    (egui::FontId::proportional(NAME_SIZE), secondary)
+                } else {
+                    (medium(NAME_SIZE), text_ink)
+                };
+                let name = cell_text(NAME, &row.cells[NAME]);
+                // The name takes at most 62% of the cell; its note the rest.
+                let cut = winui::ellipsize(&bp, &font, &name, (x1 - x0) * 0.62);
+                text_font(&clip, font.clone(), *x0, baseline, &cut, name_ink);
+                let name_r = x0 + winui::text_width_font(&bp, font, &cut).ceil();
+                let note_x = name_r + NOTE_GAP;
+                let note = if lit || row.note_stays {
+                    row.note.as_str()
+                } else {
+                    ""
+                };
+                let note_font = egui::FontId::proportional(NOTE_SIZE);
+                let note_cut = winui::ellipsize(&bp, &note_font, note, (x1 - note_x).max(0.0));
+                let note_ink = if row.error {
+                    ink(winui::ERROR())
+                } else {
+                    muted
+                };
+                text_font(&clip, note_font, note_x, baseline, &note_cut, note_ink);
+                if let Some(h) = over {
+                    // What was cut, whole, under the pointer; an error's reason always; else
+                    // what the download did last.
+                    tip_under_pointer = if h.x <= name_r && cut != name {
+                        Some(row.cells[NAME].clone())
+                    } else if h.x >= note_x && !note.is_empty() && (row.error || note_cut != note) {
+                        Some(note.to_owned())
+                    } else {
+                        Some(status_tip(idx)).filter(|t| !t.is_empty())
+                    };
+                }
+                continue;
+            }
+            let value = cell_text(*col, &row.cells[*col]);
+            let cut = winui::ellipsize(&bp, &numbers_font(), &value, x1 - x0);
+            if over.is_some() {
+                if *col == RATE && !row.cells[*col].is_empty() {
+                    tip_under_pointer = row.rate_tip.clone().or(tip_under_pointer.take());
+                } else if cut != value {
+                    tip_under_pointer = Some(row.cells[*col].clone());
+                }
+            }
+            // The numbers in tabular figures, to the column's end: what moves before what rests.
+            let w = winui::text_width_font(&bp, numbers_font(), &cut).ceil();
+            let value_ink = if matches!(*col, RATE | LEFT) {
+                secondary
+            } else {
+                muted
+            };
+            text_font(&clip, numbers_font(), x1 - w, baseline, &cut, value_ink);
+        }
+        if !lit {
+            continue;
+        }
+        // The row's commands at its end, More last; in a tight list More alone.
+        let mut row_ui = rows_ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(screen(rc))
+                .accessibility_parent(row_id(idx)),
+        );
+        row_ui.set_clip_rect(Rect::NOTHING);
+        // i18n: a row's last hover command: its menu of every command
+        let more = crate::i18n::t("More");
+        let commands = row
+            .commands
+            .iter()
+            .enumerate()
+            .map(|(k, c)| (Some(k), c.icon, c.label.as_str()))
+            .filter(|_| commands_w > COMMAND)
+            .chain([(None, "gx-dots", more)]);
+        let n = commands.clone().count();
+        for (place, (k, need, label)) in commands.enumerate() {
+            let brc = command_rect(rc, inner_r, n, place);
+            let down = resp.is_pointer_button_down_on()
+                && resp
+                    .interact_pointer_pos()
+                    .is_some_and(|q| brc.contains(english(q)));
+            let over = hover.is_some_and(|h| brc.contains(h));
+            let open = k.is_none() && menu;
+            let state = match (open || (over && down), over) {
+                (true, _) => winui::State::Pressed,
+                (_, true) => winui::State::Hot,
+                _ => winui::State::Normal,
+            };
+            if let Some(f) = winui::subtle_fill(state, c) {
+                bp.rect_filled(screen(brc), crate::theme::metrics().button_radius, f);
+            }
+            let glyph = Rect::from_center_size(brc.center(), egui::vec2(16.0, 16.0));
+            crate::themeicons::paint_in(ui, &bp, need, screen(glyph), secondary, true);
+            if over {
+                tip_under_pointer = Some(label.to_owned());
+            }
+            buttons.push((idx, k, brc));
+            // For screen readers, which reach it as the row's child: "Stop a.zip".
+            let id = egui::Id::unique(("row-command", idx, place));
+            row_ui.interact(screen(brc), id, egui::Sense::hover());
+            let name = command_name(label, &row.cells[NAME]);
+            ui.ctx().accesskit_node_builder(id, |n| {
+                n.set_role(egui::Role::Button);
+                n.set_label(name);
+                n.add_action(egui::accesskit::Action::Click);
+                n.set_bounds(bounds_of(screen(brc)));
+                if k.is_none() {
+                    n.set_has_popup(egui::accesskit::HasPopup::Menu);
+                    n.set_expanded(menu);
+                }
+            });
+            if ui.input(|i| i.has_accesskit_action_request(id, egui::accesskit::Action::Click)) {
+                match k {
+                    Some(k) => out.command = Some((idx, k)),
+                    None => out.context = Some((Some(idx), screen(rc))),
+                }
+            }
         }
     }
-    expose_out_of_view(reach.start.max(first + visible)..reach.end);
+    expose_out_of_view(reach.start.max(end)..reach.end);
     if let Some(full) = tip_under_pointer {
         resp.clone().on_hover_text_at_pointer(full);
     }
 
-    // ---- scroll bar ------------------------------------------------------------------------
-    if need_v {
-        let track = screen(Rect::from_min_max(
-            pos2(rr + 1.0, ct),
-            pos2(cr + 1.0, rb + 1.0),
-        ));
-        let mut pos_rows = shown_scroll / row_h;
-        if scrollbar::bar(
-            ui,
-            egui::Id::unique("list-vbar"),
-            track,
-            true,
-            rows.len() as f32,
-            page_rows,
-            1.0,
-            &mut pos_rows,
-        ) {
-            st.scroll = pos_rows.round() * row_h;
-            out.scrolled = true;
-            ui.ctx().request_repaint();
-        }
-    }
-
     // ---- row hit testing -------------------------------------------------------------------
-    let row_at = |pos: Pos2| -> Option<usize> {
-        if !body.contains(pos) || pos.x > last_right {
-            return None;
-        }
-        let idx = ((pos.y - body_top + shown_scroll) / row_h).floor() as usize;
-        (idx < rows.len()).then_some(idx)
-    };
     let mods = ui.input(|i| i.modifiers);
     if let Some(on_screen) = resp.interact_pointer_pos()
         && let pos = english(on_screen)
         && body.contains(pos)
     {
         let button = buttons.iter().find(|(_, _, rc)| rc.contains(pos));
+        let keep = |row: usize| match selected.get(row).copied().unwrap_or(false) {
+            true => Pick::Focus(row),
+            false => Pick::Only(row),
+        };
         if resp.clicked()
-            && let Some((row, k, rc)) = button
+            && let Some((row, k, _)) = button
         {
-            // A hover command acts on its own row only; More opens its menu at it.
+            // A hover command acts on its own row only; More opens the row's menu.
             match k {
                 Some(k) => out.command = Some((*row, *k)),
                 None => {
-                    out.pick = Some(match selected.get(*row).copied().unwrap_or(false) {
-                        true => Pick::Focus(*row),
-                        false => Pick::Only(*row),
-                    });
-                    let at = pos2(winui::mx(rc.right()), rc.bottom());
-                    out.context = Some((Some(*row), at));
+                    out.pick = Some(keep(*row));
+                    out.context = Some((Some(*row), screen(row_rect(*row))));
                 }
             }
         } else if resp.clicked() {
@@ -797,39 +973,72 @@ pub fn show(
         }
         if resp.secondary_clicked() {
             // A right-click inside the selection keeps it (the menu acts on all of it); outside,
-            // the row alone is selected; on blank space the selection is cleared.
+            // the row alone is selected; on blank space the selection is cleared. A row's menu
+            // opens at its row, blank space's at the pointer.
             let row = row_at(pos);
-            out.pick = Some(match row {
-                Some(i) if selected.get(i).copied().unwrap_or(false) => Pick::Focus(i),
-                Some(i) => Pick::Only(i),
-                None => Pick::Clear,
+            out.pick = Some(row.map_or(Pick::Clear, keep));
+            let at = row.map_or(Rect::from_min_max(on_screen, on_screen), |i| {
+                screen(row_rect(i))
             });
-            out.context = Some((row, on_screen));
+            out.context = Some((row, at));
         }
     }
-    // Shift+F10 / the Menu key: the focused row's menu, under it.
+    // Shift+F10 / the Menu key: the focused row's menu, at it.
     if menu_key {
-        let at = focus.map_or(body.left_top() + egui::vec2(20.0, 4.0), |f| {
-            pos2(
-                cl + 20.0,
-                (body_top + (f as f32 + 1.0) * row_h - shown_scroll)
-                    .clamp(body.top(), body.bottom()),
-            )
-        });
-        out.context = Some((focus, pos2(winui::mx(at.x), at.y)));
+        let blank = screen(Rect::from_min_size(
+            body.left_top() + egui::vec2(20.0, 4.0),
+            egui::Vec2::ZERO,
+        ));
+        let at = focus.map_or(blank, |f| screen(row_rect(f).intersect(body)));
+        // Scrolled out of sight (the wheel): the menu where the list is.
+        let at = if at.is_negative() { blank } else { at };
+        out.context = Some((focus, at));
     }
 
-    // A selection box, dragged from blank space (below the rows), as in Explorer: the rows it
-    // touches are selected, Ctrl adds them; dragging past the top or bottom scrolls.
-    if resp.drag_started()
-        && let Some(origin) = ui.input(|i| i.pointer.press_origin()).map(english)
-        && body.contains(origin)
-        && row_at(origin).is_none()
-    {
-        st.marquee = Some((
-            pos2(origin.x, origin.y - body_top + shown_scroll),
-            mods.command,
+    // ---- scroll bar ------------------------------------------------------------------------
+    if need_v {
+        let track = screen(Rect::from_min_max(
+            pos2(rr + 1.0, body_top),
+            pos2(cr + 1.0, rb + 1.0),
         ));
+        fill(&p, rr + 1.0, ct, cr, body_top - 1.0, HEADER_BG());
+        fill(
+            &p,
+            rr + 1.0,
+            body_top - 1.0,
+            cr,
+            body_top - 1.0,
+            c.menubar_line,
+        );
+        let mut pos = offset;
+        if scrollbar::bar(
+            ui,
+            egui::Id::unique("list-vbar"),
+            track,
+            true,
+            st.total,
+            body_h,
+            row_h,
+            &mut pos,
+        ) {
+            st.scroll = pos;
+            out.scrolled = true;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    // A selection box, dragged from blank space (between the groups, below the rows), as in
+    // Explorer: the rows it touches are selected, Ctrl adds them; dragging past the top or
+    // bottom scrolls.
+    if resp.drag_started()
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        && !covered(st, origin)
+        && let origin = english(origin)
+        && body.contains(origin)
+        && (st.first_at(origin.y - body_top + offset) >= rows.len()
+            || !row_rect(st.first_at(origin.y - body_top + offset)).contains(origin))
+    {
+        st.marquee = Some((pos2(origin.x, origin.y - body_top + offset), mods.command));
     }
     if let Some((start, add)) = st.marquee {
         if let Some(pp) = pointer {
@@ -845,13 +1054,10 @@ pub fn show(
             let now = pos2(pp.x, pp.y - body_top + st.scroll);
             let (y0, y1) = (start.y.min(now.y), start.y.max(now.y));
             let (x0, x1) = (start.x.min(now.x), start.x.max(now.x));
-            let touches_columns = x0 <= last_right && x1 >= cl;
+            let touches_columns = x0 <= rr - ROW_IN && x1 >= cl + ROW_IN;
             let picked: Vec<usize> = if touches_columns {
-                let first = (y0.max(0.0) / row_h).floor() as usize;
-                let last = (y1.max(0.0) / row_h).floor() as usize;
-                (first..=last.min(rows.len().saturating_sub(1)))
-                    .filter(|i| *i < rows.len())
-                    .collect()
+                let end = st.tops.partition_point(|t| *t <= y1);
+                (st.first_at(y0)..end).collect()
             } else {
                 Vec::new()
             };
@@ -860,13 +1066,12 @@ pub fn show(
                 pos2(x0, y0 + body_top - st.scroll),
                 pos2(x1, y1 + body_top - st.scroll),
             );
-            let bp = p.with_clip_rect(winui::rect(body));
             let shown = winui::rect(shown);
-            bp.rect_filled(shown, 0.0, crate::theme::colors().marquee);
+            bp.rect_filled(shown, 0.0, c.marquee);
             bp.rect_stroke(
                 shown,
                 0.0,
-                egui::Stroke::new(1.0, crate::theme::colors().marquee_border),
+                egui::Stroke::new(1.0, c.marquee_border),
                 egui::StrokeKind::Inside,
             );
         }
@@ -876,6 +1081,27 @@ pub fn show(
         }
     }
     out
+}
+
+/// Hover command `place` of `n` in row `rc` (English), the last one ending at `right`.
+fn command_rect(rc: Rect, right: f32, n: usize, place: usize) -> Rect {
+    let x = right - (n - place) as f32 * (COMMAND + COMMAND_GAP) + COMMAND_GAP;
+    Rect::from_min_size(
+        pos2(x, (rc.center().y - COMMAND / 2.0).round()),
+        egui::vec2(COMMAND, COMMAND),
+    )
+}
+
+/// A hover command's name for screen readers, which says whose it is: "Stop a.zip".
+fn command_name(label: &str, name: &str) -> String {
+    crate::i18n::fmt(
+        // i18n: a row's command to screen readers; {command} is "Stop", "Open folder", {name} the download
+        crate::i18n::t("{command} {name}"),
+        &[
+            ("command", label.trim_end_matches("...")),
+            ("name", &crate::i18n::isolate(name)),
+        ],
+    )
 }
 
 /// A cell's text as drawn in column `col`: a name keeps its own direction (a first-strong
@@ -888,101 +1114,97 @@ fn cell_text(col: usize, s: &str) -> String {
     }
 }
 
-/// A focus outline: every other pixel of the rectangle's edge (inclusive pixel bounds).
-fn dotted(p: &egui::Painter, l: f32, t: f32, r: f32, b: f32, color: Color32) {
-    let mut x = l;
-    while x <= r {
-        fill(p, x, t, x, t, color);
-        fill(p, x, b, x, b, color);
-        x += 2.0;
-    }
-    let mut y = t;
-    while y <= b {
-        fill(p, l, y, l, y, color);
-        fill(p, r, y, r, y, color);
-        y += 2.0;
-    }
-}
-
-fn numbers_font() -> egui::FontId {
+/// The value columns' font: tabular figures.
+pub fn numbers_font() -> egui::FontId {
     egui::FontId::new(
-        crate::theme::metrics().font_ui,
+        NOTE_SIZE,
         egui::FontFamily::Name(crate::theme::NUMBERS.into()),
     )
 }
 
-/// The heads: each title in the muted ink, 10 in from the column's start (its end for a value
-/// column), the sort chevron after it; the Sort toolbar's focused head ringed while it has the
-/// keys. Each head is a button for screen readers, "Sort by <column>", pressed when sorted.
+/// The medium weight (a name, a head sorted by, a selected tab) at `size`.
+pub fn medium(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("geist-medium".into()))
+}
+
+fn head_font(sorted: bool) -> egui::FontId {
+    let size = crate::theme::metrics().font_ui;
+    if sorted {
+        medium(size)
+    } else {
+        egui::FontId::proportional(size)
+    }
+}
+
+/// A chevron 11 points wide, its middle at English `c`: down, or up.
+pub fn chevron(p: &egui::Painter, c: Pos2, up: bool, ink: Color32) {
+    let d = if up { -1.0 } else { 1.0 };
+    p.line(
+        vec![
+            pos2(winui::mx(c.x - 3.0), c.y - 1.5 * d),
+            pos2(winui::mx(c.x), c.y + 1.5 * d),
+            pos2(winui::mx(c.x + 3.0), c.y - 1.5 * d),
+        ],
+        egui::Stroke::new(1.3, ink),
+    );
+}
+
+/// The heads on the rows' own columns: the sorted one in the text's ink with its arrow (up for
+/// ascending), the others muted; a click anywhere in a head's column sorts by it. The Sort
+/// toolbar's focused head is ringed while it has the keys. Each is a button for screen readers,
+/// "Sort by <column>", pressed when sorted. The slot of the one clicked.
 fn heads(
     ui: &mut Ui,
     p: &egui::Painter,
     st: &ListState,
     hresp: &egui::Response,
     cols: &[(usize, f32, f32)],
-    (cl, ct, rr): (f32, f32, f32),
-) {
+    header: Rect,
+) -> Option<usize> {
     let english = |q: Pos2| pos2(winui::mx(q.x), q.y);
-    let hh = header_h();
-    let c = crate::theme::colors();
-    fill(p, cl, ct + hh - 1.0, rr, ct + hh - 1.0, c.header_line);
-    let font = egui::FontId::new(
-        crate::theme::metrics().font_ui,
-        egui::FontFamily::Name("geist-medium".into()),
-    );
-    let baseline = ct + (hh / 2.0).floor() + 3.0;
+    let mid = (header.center().y - 0.5).round();
     let mut heads_ui = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(winui::rect(Rect::from_min_max(
-                pos2(cl, ct),
-                pos2(rr, ct + hh),
-            )))
+            .max_rect(winui::rect(header))
             .accessibility_parent(hresp.id),
     );
     heads_ui.set_clip_rect(Rect::NOTHING);
+    let mut clicked = None;
+    let over = hresp.hover_pos().map(english);
+    let click = hresp
+        .clicked()
+        .then(|| hresp.interact_pointer_pos())
+        .flatten()
+        .map(english);
     for (col, x0, x1) in cols {
-        let hovered = hresp
-            .hover_pos()
-            .map(english)
-            .is_some_and(|h| h.x >= *x0 && h.x <= *x1);
-        let state = match (hovered, hresp.is_pointer_button_down_on()) {
-            (false, _) => winui::State::Normal,
-            (true, false) => winui::State::Hot,
-            (true, true) => winui::State::Pressed,
-        };
-        if let Some(t) = winui::subtle_fill(state, c) {
-            fill(p, *x0, ct, x1 - 1.0, ct + hh - 2.0, t);
-        }
         let sortcol = SortCol::ALL[*col];
         let sorted = (st.sort.col == sortcol).then_some(st.sort.ascending);
-        let title = crate::i18n::tc("column", sortcol.title());
-        let marks = sorted.map_or(0.0, |_| 16.0);
-        let label = winui::ellipsize(p, &font, title, (x1 - x0 - 20.0 - marks).max(0.0));
-        let w = winui::text_width_font(p, font.clone(), &label).ceil();
-        let tx = if *col == NAME {
-            x0 + 10.0
+        // The click's and the ring's place: the column, a little beyond it at each side.
+        let rc = Rect::from_min_max(
+            pos2(x0 - COL_GAP / 2.0, mid - 12.0),
+            pos2(x1 + COL_GAP / 2.0, mid + 12.0),
+        );
+        let hot = over.is_some_and(|h| h.x >= rc.left() && h.x < rc.right());
+        let ink = if sorted.is_some() || hot {
+            TEXT()
         } else {
-            (x1 - 10.0 - w - marks).max(x0 + 10.0)
+            winui::MUTED()
         };
-        let clip = p.with_clip_rect(winui::rect(Rect::from_x_y_ranges(*x0..=*x1, ct..=ct + hh)));
-        text_font(&clip, font.clone(), tx, baseline, &label, winui::MUTED());
-        let mid = ct + (hh / 2.0).floor();
+        let font = head_font(sorted.is_some());
+        let arrow = sorted.map_or(0.0, |_| ARROW_W);
+        let title = crate::i18n::tc("column", sortcol.title());
+        let label = winui::ellipsize(p, &font, title, (x1 - x0 - arrow).max(0.0));
+        let w = winui::text_width_font(p, font.clone(), &label).ceil();
+        let x = if *col == NAME { *x0 } else { x1 - w - arrow };
+        text_font(p, font, x, mid + 4.0, &label, ink);
         if let Some(asc) = sorted {
-            // Down for descending, up for ascending.
-            let cx = tx + w + 4.0 + 6.0;
-            let d = if asc { -1.0 } else { 1.0 };
-            clip.line(
-                vec![
-                    pos2(winui::mx(cx - 3.5), mid - 1.75 * d),
-                    pos2(winui::mx(cx), mid + 1.75 * d),
-                    pos2(winui::mx(cx + 3.5), mid - 1.75 * d),
-                ],
-                egui::Stroke::new(1.5, winui::MUTED()),
-            );
+            chevron(p, pos2(x + w + ARROW_W - 5.5, mid), asc, ink);
         }
-        let rc = Rect::from_min_max(pos2(*x0, ct), pos2(*x1, ct + hh - 1.0));
         if st.sort_keys && st.sort_focus == *col && winui::keyboard_in_use(ui.ctx()) {
-            winui::focus_ring_round(p, winui::rect(rc.shrink(2.0)), 3.0);
+            winui::focus_ring_round(p, winui::rect(rc), crate::theme::metrics().part_radius);
+        }
+        if click.is_some_and(|q| q.x >= rc.left() && q.x < rc.right()) {
+            clicked = Some(*col);
         }
         let id = egui::Id::unique(("sort-head", *col));
         heads_ui.interact(winui::rect(rc), id, egui::Sense::hover());
@@ -990,13 +1212,18 @@ fn heads(
         ui.ctx().accesskit_node_builder(id, |n| {
             n.set_role(egui::Role::Button);
             n.set_label(name);
+            n.add_action(egui::accesskit::Action::Click);
             n.set_toggled(if sorted.is_some() {
                 egui::accesskit::Toggled::True
             } else {
                 egui::accesskit::Toggled::False
             });
         });
+        if ui.input(|i| i.has_accesskit_action_request(id, egui::accesskit::Action::Click)) {
+            clicked = Some(*col);
+        }
     }
+    clicked
 }
 
 /// A sort head's name: "Sort by Size", the sorted one with ", ascending" or ", descending".
@@ -1045,13 +1272,17 @@ mod tests {
         let mut cells: [String; COLS] = Default::default();
         cells[NAME] = name.into();
         Row {
-            icon: IconKey::Ext(String::new()),
+            glyph: crate::glyph::Glyph::Stopped(Some(0.63)),
             cells,
-            state: "Stopped".into(),
             note: String::new(),
+            note_stays: false,
+            rule_before: false,
             error: false,
             rate_tip: None,
-            commands: vec!["Resume".into()],
+            commands: vec![Command {
+                icon: "tb-resume",
+                label: "Resume".into(),
+            }],
             spoken: spoken.into(),
         }
     }
@@ -1085,16 +1316,7 @@ mod tests {
                 },
                 |ui| {
                     let outer = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(900.0, 400.0));
-                    last = show(
-                        ui,
-                        outer,
-                        st,
-                        rows,
-                        selected,
-                        Some(1),
-                        &mut ShellIcons,
-                        &|_| String::new(),
-                    );
+                    last = show(ui, outer, st, rows, selected, Some(1), &|_| String::new());
                 },
             );
             out.textures_delta.clear();
@@ -1119,7 +1341,7 @@ mod tests {
         let (_, nodes) = run(&mut st, &rows, &[false, true], Vec::new());
         let mut options: Vec<(String, bool)> = nodes
             .iter()
-            .filter(|(_, n)| n.role() == egui::accesskit::Role::ListBoxOption)
+            .filter(|(_, n)| n.role() == egui::accesskit::Role::Row)
             .map(|(_, n)| {
                 (
                     n.label().unwrap_or_default().to_owned(),
@@ -1151,6 +1373,124 @@ mod tests {
                 .any(|(_, n)| n.role() == egui::accesskit::Role::Toolbar
                     && n.label() == Some("Sort"))
         );
+    }
+
+    /// Where something floats over the list, a row under the pointer isn't lit.
+    #[test]
+    fn a_row_under_what_floats_over_it_is_not_lit() {
+        let rows = vec![row("a", "a"), row("b", "b"), row("c", "c")];
+        for covered in [false, true] {
+            let mut st = ListState::default();
+            run(&mut st, &rows, &[false; 3], Vec::new());
+            let at = st.row_rect(0).expect("drawn");
+            if covered {
+                st.covered.push(at);
+            }
+            let over = vec![egui::Event::PointerMoved(at.center())];
+            let (_, nodes) = run(&mut st, &rows, &[false; 3], over);
+            let lit = nodes.iter().any(|(_, n)| n.label() == Some("Resume a"));
+            assert_eq!(lit, !covered);
+        }
+    }
+
+    /// A column is as wide as its widest date, whichever row has it: the months' names aren't
+    /// equally wide.
+    #[test]
+    fn no_date_is_cut() {
+        let _fonts = crate::theme::font_tests();
+        let ctx = egui::Context::default();
+        let dates = ["May 5, 2025", "Nov 19, 2025", "Jul 12, 2025"];
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for by in 0..3 {
+                let rows: Vec<Row> = (0..3)
+                    .map(|k| {
+                        let mut r = row("a", "a");
+                        r.cells[ADDED] = dates[(k + by) % 3].into();
+                        r
+                    })
+                    .collect();
+                let w = value_widths(ui.painter(), &rows, &[NAME, ADDED])[ADDED];
+                for d in dates {
+                    let need = winui::text_width_font(ui.painter(), numbers_font(), d);
+                    assert!(w >= need, "{d}: {need} in {w}");
+                }
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    /// The rows are a grid's: each with its ring's value, and the lit one's commands its
+    /// children, named with the download ("Resume b.iso") and asked for by a screen reader.
+    #[test]
+    fn the_grid_gives_each_row_its_value_and_its_commands() {
+        use egui::accesskit::{Action, Role};
+        let rows = vec![row("a.zip", "a"), row("b.iso", "b")];
+        let mut st = ListState::default();
+        let (_, nodes) = run(&mut st, &rows, &[false, false], Vec::new());
+        assert!(
+            nodes
+                .iter()
+                .any(|(_, n)| n.role() == Role::Grid && n.label() == Some("Downloads"))
+        );
+        let values: Vec<_> = nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::Row)
+            .map(|(_, n)| n.numeric_value())
+            .collect();
+        assert_eq!(values, [Some(63.0), Some(63.0)]);
+        let named = |want: &str| {
+            let plain = |s: &str| s.replace(['\u{2068}', '\u{2069}'], "");
+            nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Button && plain(n.label().unwrap_or("")) == want)
+                .map(|(id, _)| *id)
+        };
+        // The focused row (1) is lit; the other shows nothing.
+        let (resume, more) = (named("Resume b.iso"), named("More b.iso"));
+        assert!(named("Resume a.zip").is_none());
+        let lit = nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Row && n.label() == Some("b"))
+            .expect("the lit row");
+        // Under the row: in the part of it that holds them.
+        let held: Vec<_> = nodes
+            .iter()
+            .filter(|(id, _)| lit.1.children().contains(id))
+            .flat_map(|(_, n)| n.children().to_vec())
+            .collect();
+        assert_eq!(held, [resume.expect("named"), more.expect("named")]);
+        let ask = |target| {
+            egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                action: Action::Click,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                target_node: target,
+                data: None,
+            })
+        };
+        let (r, _) = run(&mut st, &rows, &[false; 2], vec![ask(resume.unwrap())]);
+        assert_eq!(r.command, Some((1, 0)));
+        let (r, _) = run(&mut st, &rows, &[false; 2], vec![ask(more.unwrap())]);
+        let at = r.context.expect("its menu");
+        assert_eq!((at.0, Some(at.1)), (Some(1), st.row_rect(1)));
+    }
+
+    /// All's groups: a rule's room before each new one, none before the first; a place in that
+    /// room is no row's.
+    #[test]
+    fn a_new_group_makes_room_for_its_rule() {
+        let mut rows = vec![row("a", "a"), row("b", "b"), row("c", "c")];
+        rows[2].rule_before = true;
+        let mut st = ListState::default();
+        st.lay_out(&rows);
+        let h = st.row_h;
+        let gap = RULE_ABOVE + RULE_BELOW;
+        assert_eq!(st.tops, [TOP_ROOM, TOP_ROOM + h, TOP_ROOM + 2.0 * h + gap]);
+        assert_eq!(st.total, TOP_ROOM + 3.0 * h + gap + END_ROOM);
+        assert_eq!(st.first_at(TOP_ROOM + h - 0.5), 0);
+        assert_eq!(st.first_at(TOP_ROOM + h), 1);
+        assert_eq!(st.first_at(TOP_ROOM + 2.0 * h + 1.0), 2);
+        st.lay_out(&[]);
+        assert_eq!((st.total, st.first_at(50.0)), (0.0, 0));
     }
 
     /// The Sort toolbar from the keyboard: arrows move between the shown heads, Enter sorts by
