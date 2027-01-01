@@ -6,11 +6,10 @@
 #
 # Nothing is clicked or typed: tools/lab/docs-shots.ps1 opens each window off the screens with
 # the app's own /show command, in a copy of its own (its own data folder, lab server and
-# downloads); tools/lab/progress-shots.ps1 takes the torrent window's tabs (with -Torrents).
+# downloads).
 #
 #   cargo build --release -p grabbit-app -p grabbit-labserver -p grabbit-cli
-#   cargo build --release -p grabbit-torrent --example swarm        # for -Torrents
-#   powershell -ExecutionPolicy Bypass -File design\graphite\source\baseline.ps1 -Torrents
+#   powershell -ExecutionPolicy Bypass -File design\graphite\source\baseline.ps1
 #
 # A phase's after-shots come from the same script in its theme, for the states its plan names:
 #
@@ -26,8 +25,6 @@ param(
   # The run's folder: its path shows in a few windows, so short and neutral. It must not exist
   # (the shot scripts delete it at the start and the end).
   [string]$Work = "D:\Demo",
-  # Also the torrent window's five tabs (needs the swarm example and grabbit-cli built).
-  [switch]$Torrents,
   # Also Help → Check for updates, which asks GitHub.
   [switch]$Updates,
   # Only light or only dark ("light", "dark"); both when empty.
@@ -64,7 +61,7 @@ if (Test-Path $Work) { throw "$Work exists: give -Work a folder that doesn't (th
 # Every mock state (grabbit-design.html: its 60 windows, the states of the five that have them),
 # in the page's order: file name, then how today's app shows it. A docs-shots.ps1 -Show value
 # ("addurl", "@main", "@menu:menu:1", "@download:<path>"), or "empty" (the main window of a
-# first start), "crash" (the crash report), "tprog:<tab>" (progress-shots.ps1), "updates"; or
+# first start), "crash" (the crash report), "updates"; or
 # "-" and why there is nothing to shoot today.
 $states = @(
   @("main-details", "dock:running+@main", "The main window with a download's details under the list (/show dock:running)"),
@@ -82,19 +79,19 @@ $states = @(
   @("fileinfo", "@download:gen/250M/project-files-2026.zip", ""),
   @("later", "later", ""),
   @("dup", "@download:gen/4M/project-report-2026.pdf", "The address of a download already in the list"),
-  @("progress-status", "progress:status", ""),
-  @("progress-limit", "progress:limit", ""),
-  @("progress-done", "progress:done", ""),
-  @("progress-menu", "@menu:progress:menu", "The tab row's right-click menu, over its window"),
+  @("progress-status", "dock:running:connections+@main", "The details dock: the progress window went (plan 14d)"),
+  @("progress-limit", "dock:running:info+@main", "Its Limit, on the dock's Info"),
+  @("progress-done", "-", "Its completion options went with the window; When done is on the dock's Info"),
+  @("progress-menu", "-", "The dock's tabs have no menu"),
   @("limiter", "speedlimit", ""),
-  @("complete", "@complete:gen/2M/release-notes-2026.pdf", ""),
+  @("complete", "dock:done+@main", "The dock of a finished download: the Done window went (plan 14d)"),
   @("props", "properties", ""),
   @("torrent", "@torrent", "tools/lab/Open Movie Night.torrent"),
-  @("tprog-general", "tprog:general", ""),
-  @("tprog-files", "tprog:files", ""),
-  @("tprog-peers", "tprog:peers", ""),
-  @("tprog-trackers", "tprog:trackers", ""),
-  @("tprog-pieces", "tprog:pieces", ""),
+  @("tprog-general", "dock:torrent:info+@main", ""),
+  @("tprog-files", "dock:torrent:files+@main", ""),
+  @("tprog-peers", "dock:torrent:peers+@main", ""),
+  @("tprog-trackers", "dock:torrent:trackers+@main", ""),
+  @("tprog-pieces", "-", "No such tab since plan 13b: the strip is the piece map"),
   @("tbusy", "-", "A magnet link being looked up; no /show"),
   @("trackers", "-", "/show add-trackers needs a torrent as the list's first download"),
   @("already", "existing-files", ""),
@@ -147,7 +144,7 @@ $states = @(
   @("delcat", "category-delete:music", ""),
   @("delete", "delete", ""),
   @("redl", "redownload", "The first download's, when it can be downloaded again"),
-  @("error", "progress:error", "A sample reason; the download is left as it is"),
+  @("error", "dock:error+@main", "A made-up download that failed"),
   @("tray", "-", "The notification area's menu; no /show"),
   @("drop", "drop-target", "Shown this run only; the setting is left off"),
   @("ext", "extension", ""),
@@ -176,36 +173,17 @@ if ($Shots.Count) {
   $states = $keep
 }
 
-# docs-shots.ps1's -Show list: the plain triggers first, then the addresses handed over, then
-# Download complete last of all (it adds a row at the list's end, and the progress window
-# shows the list's last download).
+# docs-shots.ps1's -Show list: the plain triggers first, then the addresses handed over.
 $show = @()
 $late = @()
-$last = @()
-$prog = @()
 foreach ($s in $states) {
   $name, $what = $s[0], $s[1]
-  if ($what -in "-", "empty", "crash" -or $what -like "tprog:*" -or $what -like "sub:*") { continue }
+  if ($what -in "-", "empty", "crash" -or $what -like "sub:*") { continue }
   if ($what -eq "updates" -and -not $Updates) { continue }
   if ($what -like "@download:*") { $late += "$name=$what"; continue }
-  if ($what -like "@complete:*") { $last += "$name=$what"; continue }
-  # progress:menu is shot as a menu (@menu:, every window composed), still a progress window.
-  if ($what -like "progress:*" -or $what -like "@menu:progress:*") { $prog += , "$name=$what"; continue }
   $show += "$name=$what"
 }
-# The progress window's tabs apart, other windows between them: a /show progress right after
-# the last one's window was closed can find it still closing and open nothing.
-# At least one window apart (a short -Shots list), and none before the first ($show[0..-1] would
-# be the first and the last again).
-$step = [math]::Max(1, [math]::Floor($show.Count / ($prog.Count + 1)))
-for ($i = $prog.Count - 1; $i -ge 0; $i--) {
-  $at = [math]::Min($show.Count, ($i + 1) * $step)
-  # @() around the if: assigned alone, a one-entry head would come out a string, and + would
-  # then join strings instead of lists.
-  $head = @(if ($at -gt 0) { $show[0..($at - 1)] })
-  $show = $head + @($prog[$i]) + @(if ($at -lt $show.Count) { $show[$at..($show.Count - 1)] })
-}
-$show += $late + $last
+$show += $late
 
 # DPI-aware, so the window rectangles the shot scripts read are the real pixels: without it, on
 # a display above 100 % every picture comes out black. The scripts run in this process to
@@ -261,7 +239,7 @@ function With-App([bool]$dark, [scriptblock]$body) {
           Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -like "*/updated*" })[0]
         if ($n) { $app = Get-Process -Id $n.ProcessId }
       }
-      $main = @(Titles $app.Id | Where-Object { $_ -like "Mister Download Manager*" })[0]
+      $main = @(Titles $app.Id | Where-Object { $_ -like "Grabbit *" })[0]
     }
     if (-not $main) { throw "no main window" }
     Start-Sleep 3
@@ -352,22 +330,6 @@ foreach ($m in $modes) {
     }
   }
 
-  if ($Torrents) {
-    "== ${m}: the torrent window's tabs (progress-shots.ps1)"
-    # progress-shots.ps1 takes -Bin relative to the repository.
-    Push-Location $root
-    try { $rel = Resolve-Path -Relative $Bin } finally { Pop-Location }
-    $p = @{
-      Bin = $rel; OutDir = $dir; Only = @("torrent"); Work = $Work; Dark = $dark
-      TorrentTabs = @("general", "files", "peers", "trackers", "pieces")
-    }
-    try { & (Join-Path $lab "progress-shots.ps1") @p } catch { Write-Warning "progress-shots.ps1 failed ($m): $_" }
-    foreach ($tab in "general", "files", "peers", "trackers", "pieces") {
-      $f = Join-Path $dir "progress-torrent-$tab.png"
-      if (Test-Path $f) { Move-Item -Force $f (Join-Path $dir "tprog-$tab.png") }
-    }
-    Remove-Item (Join-Path $dir "progress-torrent.png") -ErrorAction SilentlyContinue
-  }
 }
 
 # Into the baseline folder: <state>.png light, <state>-dark.png dark, only for the modes this

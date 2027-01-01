@@ -1,7 +1,7 @@
 # Website screenshots: runs a separate Mister Download Manager instance (its own data folder via
 # GRABBIT_DATA_DIR, so the real download list is untouched), fills it from labserver with realistic
 # file names (some complete, one still downloading), and captures the main window in dark and
-# light mode plus the progress dialog. The user's own instance is stopped for the run (same
+# light mode, and with a download's details open. The user's own instance is stopped for the run (same
 # window title) and restarted afterwards.
 param([string]$OutDir = "website\assets\screens", [int]$Port = 8097)
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -10,23 +10,6 @@ $work = Join-Path $root ".study\showcase"
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$work\data", "$work\dl" | Out-Null
 $exe = Join-Path $root "target\release\grabbit.exe"
-Add-Type @"
-using System; using System.Text; using System.Runtime.InteropServices;
-public static class SC {
-  public delegate bool P(IntPtr h, IntPtr l);
-  [DllImport("user32.dll")] public static extern bool EnumWindows(P f, IntPtr l);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-}
-"@
-function Close-Titled([string]$like) {
-  [SC]::EnumWindows({ param($h, $l)
-    $sb = New-Object System.Text.StringBuilder 256; [SC]::GetWindowText($h, $sb, 256) | Out-Null
-    if ([SC]::IsWindowVisible($h) -and $sb.ToString() -like $like) { [SC]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
-    return $true }, [IntPtr]::Zero) | Out-Null
-}
-
 $hadUserInstance = [bool](Get-Process grabbit -ErrorAction SilentlyContinue)
 Get-Process grabbit -ErrorAction SilentlyContinue | Stop-Process
 Get-Process labserver -ErrorAction SilentlyContinue | Stop-Process
@@ -47,25 +30,24 @@ try {
     & $exe /d "http://127.0.0.1:$Port/gen/$($f[1])/$($f[0])$($f[2])" /p "$work\dl" /n
     Start-Sleep -Milliseconds 400
   }
-  # Let the small ones finish; close their Done windows ("Done: <name>").
-  for ($i = 0; $i -lt 30; $i++) { Start-Sleep 1; Close-Titled "Done: *" }
-  Close-Titled "*ubuntu-26.04*"   # its progress window, for a clean main-window shot
+  # Let the small ones finish (no window opens for them).
+  Start-Sleep 30
   # Dark whatever Windows' own mode (the status bar's light/dark button, set to one side).
   & $exe /show mode:dark
   Start-Sleep 2
   & "$PSScriptRoot\cap-own.ps1" -Out "$root\$OutDir\main-dark.png"
-  # The progress dialog of the ISO: double-click its row (last row).
-  & "$PSScriptRoot\probe-own.ps1" -X 300 -Y 259 -Double -NoEscape
+  # A download's details under the list (made-up downloads), then the list as it was.
+  & $exe /show dock:running
   Start-Sleep 2
-  & "$PSScriptRoot\capwin.ps1" -Pid $app.Id -Title "*ubuntu-26.04*" -Out "$root\$OutDir\progress-dark.png"
-  Close-Titled "*ubuntu-26.04*"
+  & "$PSScriptRoot\cap-own.ps1" -Out "$root\$OutDir\progress-dark.png"
+  & $exe /show downloads
   # Light mode: the status bar's light/dark button, through the app's own command line.
   & $exe /show mode:light
   Start-Sleep 3
   & "$PSScriptRoot\cap-own.ps1" -Out "$root\$OutDir\main-light.png"
-  & "$PSScriptRoot\probe-own.ps1" -X 300 -Y 259 -Double -NoEscape
+  & $exe /show dock:running
   Start-Sleep 2
-  & "$PSScriptRoot\capwin.ps1" -Pid $app.Id -Title "*ubuntu-26.04*" -Out "$root\$OutDir\progress-light.png"
+  & "$PSScriptRoot\cap-own.ps1" -Out "$root\$OutDir\progress-light.png"
 } finally {
   Get-Process grabbit -ErrorAction SilentlyContinue | Stop-Process
   Stop-Process $srv.Id -ErrorAction SilentlyContinue

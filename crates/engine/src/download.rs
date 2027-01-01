@@ -2877,7 +2877,7 @@ async fn verify_part(
     let _slot = SLOTS.acquire().await.map_err(|_| Error::Cancelled)?;
     let part = naming::part_path(dest);
     let algo = hash.algo;
-    // Counted as it reads (#736): the progress window and the list show how far it is.
+    // Counted as it reads (#736): the details and the list show how far it is.
     let checked = shared.checked.clone();
     checked.store(0, Ordering::Relaxed);
     let ok =

@@ -1,6 +1,6 @@
 //! The details dock's painter (plan 14c), a child module of progress_view.rs: the download
-//! chosen in the list, at the bottom of its pane. It draws one [`Progress`] with the progress
-//! window's painters at their own widths: the header (the name, its command, Close details), the
+//! chosen in the list, at the bottom of its pane. It draws one [`Progress`] with that module's
+//! painters at their own widths: the header (the name, its command, Close details), the
 //! reading, the strip, the reason and the speed graph at the left, and at the right the tabs
 //! (Info, Connections, a torrent's Files, Peers and Trackers). The app holds the `Progress` and
 //! runs what the dock asks for (app.rs).
@@ -14,11 +14,15 @@ pub const HEADER_H: f32 = 44.0;
 const BODY_W: f32 = RIGHT_X + LEFT_W + EDGE;
 /// The most of the list pane's height the dock takes.
 const SHARE: f32 = 0.62;
-/// The body's left part starts this much above the compact block's origin: its name is the
+/// The body's left part starts this much above the left block's origin: its name is the
 /// header's.
 const LIFT: f32 = 36.0;
 /// Where the left part's rows end, under two lines of a message, and where the graph starts.
 const MESSAGE_END: f32 = DETAIL_BASE - LIFT + 2.0 + MESSAGE_LINE + 4.0 + 8.0;
+// Without a reading (board 9) the reason and the advice, two lines each, end above it too.
+const _: () = assert!(
+    DETAIL_BASE - LIFT - NO_READING_LIFT + 2.0 + 3.0 * MESSAGE_LINE + 4.0 + 8.0 <= MESSAGE_END
+);
 const GRAPH_Y: f32 = MESSAGE_END + GAP;
 const GRAPH_END: f32 = GRAPH_Y + HEAD + GAP + GRAPH_H;
 /// The tables' rows shown at once.
@@ -202,7 +206,7 @@ pub enum Focus {
 
 /// What the dock asks for this frame, and where its parts are.
 pub struct Output {
-    /// As a progress window asks (limits, a torrent's commands, the row buttons).
+    /// What its controls ask for (limits, a torrent's commands, the row buttons).
     pub action: Action,
     /// The header's command pressed.
     pub command: Option<RowCmd>,
@@ -322,21 +326,18 @@ pub(crate) fn show(pr: &mut Progress, ui: &mut Ui, rc: Rect, input: &Input) -> O
         None,
     );
 
-    // The window's own Stop question isn't asked here: the dock's Stop asks as the list's do.
-    let asked = std::mem::take(&mut pr.confirm_stop);
     let snap = item.snap.as_ref();
     let ctx = ui.ctx().clone();
     let (bar, drawn) = pr.drawn(&ctx, item, snap);
     let d = item
         .torrent
         .is_some()
-        .then(|| pr.torrent_data(item, true))
+        .then(|| pr.torrent_data(item))
         .flatten();
     let shown = shown(pr, item, snap, d.as_ref());
-    pr.confirm_stop = asked && item.status == Status::Downloading;
     let ppp = ctx.pixels_per_point();
     if item.live.is_some()
-        && let Some(every) = super::super::glide_frame(drawn.rate, item.size, ppp, true)
+        && let Some(every) = super::super::glide_frame(drawn.rate, item.size, ppp)
     {
         ctx.request_repaint_after(every);
     }
@@ -379,7 +380,7 @@ fn header_row(
     p: &egui::Painter,
     rc: Rect,
     input: &Input,
-    shown: &Shown,
+    shown: &StateView,
     out: &mut Output,
 ) {
     let item = input.item;
@@ -413,12 +414,12 @@ fn header_row(
     if finished && !gone {
         let folder = input.opens.is_some_and(|o| o.folder);
         let id = egui::Id::unique(("dock-name", item.id));
-        let resp = name_row(ui, o, room, (name, folder, false), id);
+        let resp = name_row(ui, o, room, (name, folder), id);
         out.drag = resp.drag_started();
         first = Some(resp);
     } else {
         // A finished one's word is its reading.
-        let word = shown.view.word.as_ref().filter(|_| !finished);
+        let word = shown.word.as_ref().filter(|_| !finished);
         paint_name(ui, p, o, room, name, word);
     }
     // An error's site, where there is room for it.
@@ -554,7 +555,7 @@ fn body(
     ui: &mut Ui,
     rc: Rect,
     input: &Input,
-    shown: &Shown,
+    shown: &StateView,
     drawn: (f64, &[(u64, f64)]),
     d: Option<&Details>,
     out: &mut Output,
@@ -588,7 +589,7 @@ fn left_part(
     p: &egui::Painter,
     o: Pos2,
     input: &Input,
-    shown: &Shown,
+    shown: &StateView,
     drawn: (f64, &[(u64, f64)]),
     d: Option<&Details>,
     graph_on: bool,
@@ -603,7 +604,7 @@ fn left_part(
         }
     } else {
         let no_size = pr.sample_look == Some(Look::UnknownSize);
-        let strip = shown.view.strip.clone().unwrap_or_else(|| {
+        let strip = shown.strip.clone().unwrap_or_else(|| {
             strip_of(
                 item,
                 item.snap.as_ref(),
@@ -613,7 +614,7 @@ fn left_part(
                 no_size,
             )
         });
-        paint_state(ui, p, at, &shown.view, &strip);
+        paint_state(ui, p, at, shown, &strip);
     }
     if matches!(input.state, State::Complete | State::Sharing) {
         done_lines(ui, p, at, DETAIL_BASE + GAP, input.lines);
@@ -689,6 +690,20 @@ mod tests {
         State::Sharing,
         State::Complete,
     ];
+
+    /// The primary is filled for what gets the download going or opens it, never for what stops
+    /// it; what can't be pressed is greyed; any other command is plain.
+    #[test]
+    fn only_a_primary_that_does_not_stop_is_filled() {
+        for stops in [RowCmd::Stop, RowCmd::StopSharing] {
+            assert_eq!(look(stops, true, true), ButtonKind::Normal);
+        }
+        for goes in [RowCmd::Resume, RowCmd::Open, RowCmd::OpenFolder] {
+            assert_eq!(look(goes, true, true), ButtonKind::Accent);
+            assert_eq!(look(goes, false, true), ButtonKind::Normal);
+            assert_eq!(look(goes, true, false), ButtonKind::Disabled);
+        }
+    }
 
     /// Info always, Connections for a running file only, a torrent's three in every state.
     #[test]

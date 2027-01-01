@@ -302,7 +302,7 @@ def build(shots: list[dict]) -> None:
 # ---- docs: the README's and the docs pages' own pictures ----------------------------------------
 
 IMAGES = ROOT / "docs" / "images"
-# docs-shots.ps1's and progress-shots.ps1's pictures that docs/images keeps (as <name>.webp),
+# docs-shots.ps1's pictures that docs/images keeps (as <name>.webp),
 # from a Docs screenshots run's docs/ folder; main-dark from its site-dark/ folder.
 DOCS_SHOTS = ["add-torrent", "add-url", "crash-report", "grabber",
               "main-light", "options-connection", "options-remote", "progress", "progress-torrent",

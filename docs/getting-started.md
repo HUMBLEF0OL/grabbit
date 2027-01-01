@@ -104,9 +104,7 @@ Closing the main window doesn't quit Grabbit. It hides in the notification area,
 
 Minimize hides the main window there too, while **Minimize to the notification area** is on in **Options → General**. It is on by default; where the tray has no icon, Minimize sends the window to the taskbar instead.
 
-A download that starts while the main window is hidden there has a small progress window of its own. It can go to the notification area as well, with its Minimize or with its **Hide to the notification area** button: a short dash with an arrow down to the corner.
-
-That button is in the window's title bar, left of Minimize, and in the title bar's menu (Alt+Space).
+A download that starts while the main window is hidden there goes on by itself; the list shows it when you open Grabbit.
 
 To see that download again, choose it in the tray menu's **Downloads in progress**: the main window opens with the download's details.
 

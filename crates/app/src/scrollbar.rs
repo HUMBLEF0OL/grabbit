@@ -21,7 +21,7 @@ use crate::theme::themed;
 
 // The active theme's colours (crate::palette, #45).
 themed! {
-    /// Light values from the light progress dialog's table (light-dialogs.md): track #f0f0f0,
+    /// Light values from the light dialogs' table (light-dialogs.md): track #f0f0f0,
     /// thumb #858585; corner not captured [?].
     TRACK => scroll_track;
     pub CORNER => scroll_corner;
@@ -266,7 +266,7 @@ pub fn bar(
     *pos != before
 }
 
-/// A thin vertical bar over `track` (any width; the download window's tables, 6 points): no
+/// A thin vertical bar over `track` (any width; the details dock's tables, 6 points): no
 /// arrows, a rounded thumb as wide as the track, in the bar's inks (hot, pressed). Dragging the
 /// thumb moves it; a press on the track pages, again while held. `total`, `page` and `pos` as
 /// [`bar`]'s; true when `pos` changed.

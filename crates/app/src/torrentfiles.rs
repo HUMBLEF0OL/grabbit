@@ -19,7 +19,7 @@ pub struct TorrentFiles {
 
 /// Rows the list shows at once.
 const SHOWN: usize = 15;
-/// The progress window's table sits at y 273; this window's starts near the top.
+/// `files_table`'s place was laid out at y 273; this window's starts near the top.
 const TABLE_DY: f32 = 36.0 - 273.0;
 
 impl TorrentFiles {

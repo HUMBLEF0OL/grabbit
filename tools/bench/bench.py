@@ -121,7 +121,7 @@ class Tidy(threading.Thread):
         ax, ay, aw, ah = self.area
         while not self.stop:
             for hwnd, _, title in windows_of(self.pids):
-                # IDM's "Download complete", Grabbit's "Done: <name>" (plan 13d).
+                # IDM's "Download complete", Grabbit's "Done: <name>" (up to 1.1: plan 14d).
                 if title.startswith(("Download complete", "Done: ")):
                     user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                     continue

@@ -3004,7 +3004,7 @@ mod tests {
             .collect()
     }
 
-    /// The bar as the progress window draws it: held short of the end while yt-dlp works
+    /// The bar as the app's details draw it: held short of the end while yt-dlp works
     /// (`Item::fraction` takes [`MAX_WHILE_RUNNING`]; the total itself is the real size).
     fn fractions(v: &[(u64, Option<u64>)]) -> Vec<f64> {
         v.iter()

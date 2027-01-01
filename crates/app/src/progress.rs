@@ -1,14 +1,15 @@
-//! The per-download progress window (plan 13): the download's state and data here; its layout,
-//! the compact view and Details, in `progress_view.rs` (plan 13's "Upstream merge cost": upstream
-//! fixes to the data side still apply here as they are). Coordinates are client points.
+//! One download's state and data as the details dock shows them ([`Progress`]; until plan 14d
+//! also a progress window's); its layout in `progress_view.rs` and `dock.rs` (plan 13's "Upstream
+//! merge cost": upstream fixes to the data side still apply here as they are). Coordinates are
+//! client points.
 
-use egui::{Color32, Pos2, Ui, ViewportBuilder, ViewportId, vec2};
+use egui::{Color32, Pos2, Ui};
 use mdm_engine::Snapshot;
 use mdm_engine::download::ConnStatus;
 
 use crate::model::{Item, Status};
 
-// The layout, a child module so it reads this window's state as its own (crates/app/src/
+// The layout, a child module so it reads this state as its own (crates/app/src/
 // progress_view.rs).
 #[path = "progress_view.rs"]
 pub(crate) mod view;
@@ -17,21 +18,10 @@ pub(crate) use view::{dock, when_done_index, when_done_of};
 // interface mirrors it), `text` starts at an English pen.
 use crate::winui::{self, fill_l as fill, r, text};
 
-use crate::winui::caption::CaptionButton;
-
-/// The drawn title bar's height (#63): the frame is ours (win32::progress_frame).
-const TITLE_H: f32 = crate::winui::caption::CAPTION_H;
-
-/// The frame applied to a progress window (Windows): its client size, pixels per point × 1000
-/// and its system menu's "Hide to the notification area" (translated, when there is one).
-type Framed = ([f32; 2], u32, Option<String>);
-
-/// The window's frames while its bar glides ([`Glide`]): as often as the bar moves a pixel, 25 a
-/// second at most, only while its download runs and its figures move ([`glide_frame`]).
-const GLIDE_FRAME: std::time::Duration = std::time::Duration::from_millis(40);
-/// The same while the main window is shown: each frame draws it again too, about three times a
-/// progress window's work (measured: 25 a second then took 5 % of a core more, 12.5 half that).
-const GLIDE_FRAME_MAIN: std::time::Duration = std::time::Duration::from_millis(80);
+/// The dock's frames while its bar glides ([`Glide`]): as often as the bar moves a pixel, 12.5 a
+/// second at most (each draws the whole main window; measured: 25 a second took twice as much of
+/// a core), only while its download runs and its figures move ([`glide_frame`]).
+const GLIDE_FRAME: std::time::Duration = std::time::Duration::from_millis(80);
 /// The app's own frames while a download runs (app.rs): a bar slower than a pixel in this long
 /// needs no frames of its own.
 const APP_FRAME: f64 = 0.25;
@@ -46,11 +36,6 @@ const GLIDE_MAX: f64 = 0.5;
 /// Figures that moved this recently (seconds) keep the frames coming, so the next one is drawn
 /// as it comes, not at the app's next quarter second.
 const GLIDE_HOLD: f64 = 1.0;
-/// How long a finished download's window shows it whole before it gives way to Download
-/// complete (app.rs): its bar, a glide behind the figures, would otherwise close short of the
-/// end.
-pub const SHOWN_WHOLE: std::time::Duration = std::time::Duration::from_millis(300);
-
 /// The bar's fill and the segment map between the download's figures, which come about four
 /// times a second: each part moves from where it was drawn to its new figure over about the
 /// time between figures, so the bar glides where it jumped (the text keeps the figures as they
@@ -82,16 +67,16 @@ struct Drawn {
     rate: f64,
 }
 
-/// When the progress window wants its next frame while its bar moves at `rate` bytes a second
-/// of `total`, on a screen of `ppp` pixels a point: when the bar has moved a pixel, 25 frames a
-/// second at most (12.5 while the main window is shown, `main`); none when it moves less than a
-/// pixel between the app's own frames (a slow download, an unknown size, a bar standing still).
-fn glide_frame(rate: f64, total: Option<u64>, ppp: f32, main: bool) -> Option<std::time::Duration> {
+/// When the dock wants its next frame while its bar moves at `rate` bytes a second of `total`, on
+/// a screen of `ppp` pixels a point: when the bar has moved a pixel, 12.5 frames a second at most;
+/// none when it moves less than a pixel between the app's own frames (a slow download, an unknown
+/// size, a bar standing still).
+fn glide_frame(rate: f64, total: Option<u64>, ppp: f32) -> Option<std::time::Duration> {
     let total = total.filter(|t| *t > 0)? as f64;
     let pixels = rate / total * BAR_WIDTH * f64::from(ppp);
     let every = 1.0 / pixels;
-    let cap = if main { GLIDE_FRAME_MAIN } else { GLIDE_FRAME };
-    (pixels > 0.0 && every < APP_FRAME).then(|| std::time::Duration::from_secs_f64(every).max(cap))
+    (pixels > 0.0 && every < APP_FRAME)
+        .then(|| std::time::Duration::from_secs_f64(every).max(GLIDE_FRAME))
 }
 
 impl Glide {
@@ -105,8 +90,8 @@ impl Glide {
     }
 
     /// The figures read at `now` (`done` bytes; the segments' starts and bytes done): what to
-    /// draw. `finished`: the download is done, its figures drawn as they are at once (the
-    /// window shows it whole before it gives way to Download complete, not a glide behind).
+    /// draw. `finished`: the download is done, its figures drawn as they are at once, not a
+    /// glide behind.
     fn step(&mut self, now: f64, done: u64, segments: &[(u64, u64)], finished: bool) -> Drawn {
         if !self.seen || finished {
             self.seen = true;
@@ -163,138 +148,30 @@ impl Glide {
     }
 }
 
-/// The window's title: IDM truncates the percentage in it (44.51 % → "44%"); without a size to
-/// take a share of, only the name. The name keeps its own direction (an Arabic one doesn't pull
-/// the percentage after it).
-fn window_title(frac: Option<f64>, name: &str) -> String {
-    let name = crate::i18n::isolate(name);
-    match frac {
-        Some(f) => format!("{}% {name}", (f * 100.0).floor() as u32),
-        None => name,
-    }
-}
-
-/// The title bar's buttons, from the window's end: Close, Maximize (greyed: a fixed size, as
-/// IDM's), Minimize, and with a tray our "hide to the notification area".
-fn caption_buttons(tray: bool) -> Vec<(CaptionButton, bool)> {
-    let mut b = vec![
-        (CaptionButton::Close, true),
-        (CaptionButton::Maximize, false),
-        (CaptionButton::Minimize, true),
-    ];
-    if tray {
-        b.push((CaptionButton::ToTray, true));
-    }
-    b
-}
-
-/// The title bar, `width` points wide at `o`; the button pressed. Where
-/// its buttons and icon are goes to the window's hit test (win32::set_caption_hits), in client
-/// pixels, each frame (`hwnd`: the window, once its frame is applied).
-fn draw_caption(
-    ui: &mut Ui,
-    o: Pos2,
-    width: f32,
-    title: &str,
-    buttons: &[(CaptionButton, bool)],
-    hwnd: Option<isize>,
-) -> Option<CaptionButton> {
-    // The one drawn title bar of every window (dialogs.rs), with its hit test.
-    crate::dialogs::drawn_title(ui, o, width, title, buttons, hwnd)
-}
-
 /// A greyed label (the limits' captions while off).
 fn disabled() -> Color32 {
     crate::theme::colors().progress_label_disabled
 }
 
 impl Progress {
-    /// `/show progress:<name>` (the docs' screenshots and the fit audit): "status" the compact
-    /// view as the download is, "details" the expanded one, "files", "peers", "trackers" a
-    /// torrent's tab in it; any other name a state, each a look only (plan 09a, 13b): drawn for
-    /// the screenshot, the download itself left as it is. "error" a failed download (a sample
-    /// reason), "mergefail" a failed join's reason; for a video (upstream issues 769, 736)
-    /// "merging" its picture and sound being joined (45 %), "helper" Details' "Downloaded by"
-    /// row saying why yt-dlp downloads it itself (an RTMP stream; shown for a video only, so
-    /// ask it of a video's window); "recording" and "saving" a live stream being
-    /// recorded (its button "Stop and save") and being saved; and [`view::Look`]'s ("stopped",
-    /// "unknown-size", "waiting", "finishing", "checking", "sharing", "webpage", "service",
-    /// "cant-resume"). Unknown names leave it as it is.
-    pub fn show_tab(&mut self, name: &str) {
-        let look = view::Look::named(name);
-        // One sample state at a time: each one asked for replaces the one before.
-        if look.is_some()
-            || matches!(
-                name,
-                "error" | "mergefail" | "merging" | "helper" | "recording" | "saving" | "status"
-            )
-        {
-            self.clear_samples();
-        }
-        if let Some(look) = look {
-            // The site's page: the reason a failed download gives for it.
-            if look == view::Look::WebPage {
-                self.sample_error = Some(crate::errors::describe(&mdm_engine::Error::GotWebPage));
-            }
-            self.sample_look = Some(look);
-            return;
-        }
+    /// A state's look for a made-up download (`/show dock:<state>`, listscene.rs), where the
+    /// item's own isn't enough: "merging" a video's picture and sound being joined (45 %),
+    /// "helper" the "Downloaded by" row saying why yt-dlp downloads it itself, and
+    /// [`view::Look`]'s ("unknown-size", "finishing", "checking", "sharing", "service"…).
+    /// Unknown names change nothing.
+    pub fn show_look(&mut self, name: &str) {
         match name {
-            "recording" | "saving" => {
-                self.sample_live = Some(if name == "recording" {
-                    mdm_tools::video::LiveState::Recording
-                } else {
-                    mdm_tools::video::LiveState::Saving
-                });
-                self.sample_helper = Some(mdm_tools::streams::Helper::Live);
-            }
-            "error" => {
-                self.sample_error = Some(crate::errors::describe(&mdm_engine::Error::Status(
-                    reqwest::StatusCode::NOT_FOUND,
-                )));
-            }
-            "mergefail" => {
-                self.sample_error = Some(crate::model::merge_failure(
-                    "Postprocessing: Conversion failed!",
-                    &[
-                        std::path::PathBuf::from("open-movie-trailer.f137.mp4"),
-                        std::path::PathBuf::from("open-movie-trailer.f140.m4a"),
-                    ],
-                ));
-            }
             "merging" => self.sample_merging = Some(0.45),
             "helper" => {
                 self.sample_helper = Some(mdm_tools::streams::Helper::Protocol("rtmp".into()));
-                // Its row is in Details.
-                self.details = true;
             }
-            // The download as it is, compact.
-            "status" => self.details = false,
-            "details" => self.details = true,
-            "files" | "peers" | "trackers" => {
-                self.ttab = match name {
-                    "files" => TTab::Files,
-                    "peers" => TTab::Peers,
-                    _ => TTab::Trackers,
-                };
-                self.details = true;
-            }
-            _ => {}
+            _ => self.sample_look = view::Look::named(name).or(self.sample_look),
         }
-    }
-
-    /// Every screenshot's state off: the download drawn as it is.
-    fn clear_samples(&mut self) {
-        self.sample_error = None;
-        self.sample_merging = None;
-        self.sample_helper = None;
-        self.sample_live = None;
-        self.sample_look = None;
     }
 }
 
-/// A torrent's tabs in Details' right column (M15, D-014; plan 13b drops Pieces and General:
-/// the strip is the piece map).
+/// A torrent's tabs in the dock's right part (M15, D-014; plan 13b drops Pieces and General: the
+/// strip is the piece map).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TTab {
     Files,
@@ -302,7 +179,7 @@ enum TTab {
     Trackers,
 }
 
-/// A torrent's own commands in Details (plan 13b): the app runs the
+/// A torrent's own commands in the dock (plan 13b): the app runs the
 /// `Cmd::Torrent*` ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TorrentCmd {
@@ -316,11 +193,8 @@ pub enum TorrentCmd {
 
 pub struct Progress {
     pub id: u64,
-    /// Details shown: the window widened to the right (plan 13b), else the compact view.
-    details: bool,
-    ttab: TTab,
     limiter: bool,
-    /// KB/s typed in Details' Limit row.
+    /// KB/s typed in the Limit row.
     limit_kb: String,
     /// The Limit row has been initialised from the download's current limit.
     limit_init: bool,
@@ -332,9 +206,9 @@ pub struct Progress {
     up_kb: String,
     /// An upload limit change to report (`Action::UploadLimit`).
     pending_upload: Option<Option<u64>>,
-    /// A limit being typed: the window its box is in, the box, and what it asks for. Reported once the box has lost the
-    /// keys without being drawn again (another tab, another download in the dock).
-    draft: Option<(egui::ViewportId, egui::Id, Draft)>,
+    /// A limit being typed: its box, and what it asks for. Reported once the box has lost the keys
+    /// without being drawn again (another tab, another download in the dock).
+    draft: Option<(egui::Id, Draft)>,
     /// The pass that last drew that box.
     draft_pass: u64,
     /// Files ticked or unticked in a torrent's Files tab, to report (`Action::Choose`).
@@ -344,9 +218,6 @@ pub struct Progress {
     pub when: (usize, bool),
     /// When done chosen here, to report (`Action::WhenDone`).
     pending_when: Option<Action>,
-    /// Stop was pressed on a download whose server can't resume: the window asks first (Keep
-    /// downloading, Stop anyway).
-    confirm_stop: bool,
     /// It goes on sharing once it finishes (When done says "Then keeps sharing"): Torrent
     /// settings' "Keep sharing torrents after they finish", and its sharing wasn't stopped.
     pub keep_sharing: bool,
@@ -354,43 +225,25 @@ pub struct Progress {
     pub service: Option<String>,
     /// The queue it waits in, by name (set by the app each frame): "Waiting in Main queue".
     pub queue: Option<String>,
-    /// The main queue's name (set by the app each frame): `/show progress:waiting` names it for a
-    /// download in no queue.
-    pub main_queue: Option<String>,
     /// The torrent session (the app's), for a finished torrent still shared without a `Run`:
     /// its tabs read the session directly.
     pub host: Option<crate::torrents::Host>,
-    /// Hidden in the notification area (#63): not shown, and not again: the dock shows its
-    /// download, with the tab, choices and graph kept here.
-    pub hidden: bool,
-    /// A tray shows MDM's icon, so the window can be hidden there (set by the app each frame).
-    pub tray: bool,
-    /// Options → General → "Minimize to the notification area": Minimize hides it there too.
-    pub minimize_to_tray: bool,
-    /// The main window is shown (set by the app each frame): the glide's frames draw it too.
-    pub main_shown: bool,
     /// The speed limit holding the download back (set by the app each frame, upstream issue
     /// 1191): the detail line names it after the speed, the speed graph draws it dashed.
     pub limit: Option<crate::model::Limit>,
     /// The bar and the segment map between figures.
     glide: Glide,
-    /// The last minute of its speed for Details' graph (plan 13c): kept while the window is
-    /// open, gone with it, never saved.
+    /// The last minute of its speed for the graph (plan 13c): kept while the dock is on it, gone
+    /// with it, never saved.
     speed: view::Sampler,
-    /// `/show progress:error`: the window drawn as failed with this reason, the download left
-    /// as it is (a screenshot's state).
-    sample_error: Option<String>,
-    /// `/show progress:merging`: the status word and the strip as while a video's streams are
-    /// joined, this far (a screenshot's state).
+    /// `/show dock:merging`: the strip and the words as while a video's streams are joined, this
+    /// far (a made-up download's).
     sample_merging: Option<f64>,
-    /// `/show progress:helper`: Details' "Downloaded by" row as for a video yt-dlp downloads
-    /// itself, for this reason (a screenshot's state; a video's row only).
+    /// `/show dock:helper`: the "Downloaded by" row as for a video yt-dlp downloads itself, for
+    /// this reason (a made-up download's).
     sample_helper: Option<mdm_tools::streams::Helper>,
-    /// `/show progress:stopped` and the other states of plan 13b (a screenshot's state).
+    /// `/show dock:checking` and the other states its item can't say (a made-up download's).
     sample_look: Option<view::Look>,
-    /// `/show progress:recording` / `progress:saving`: the status word and the Stop and save
-    /// button as for a live stream being recorded, or saved (a screenshot's state).
-    sample_live: Option<mdm_tools::video::LiveState>,
     /// A made-up download's figures (`/show dock:<state>`), which a real one's job says.
     sample_figures: Option<Figures>,
 }
@@ -411,11 +264,6 @@ enum Draft {
 
 pub enum Action {
     None,
-    Pause,
-    Resume,
-    /// Stop the download and close the dialog.
-    Cancel,
-    /// Set this download's speed limit (bytes/s, None = off).
     /// This download's limit (None: unlimited); `true`: remember it for the file.
     Limit(Option<u64>, bool),
     /// A torrent's own upload limit (bytes/s, None: off), kept with it (`TorrentSpec`).
@@ -427,17 +275,11 @@ pub enum Action {
         all: bool,
         size: u64,
     },
-    /// Close the dialog, keep downloading.
-    Close,
-    /// Hide the dialog in the notification area, keep downloading (#63).
-    Hide,
-    /// Refresh download address... on an expired link (plan 12's E2): the row menu's command.
-    RefreshAddress,
     /// The From row's copy button: the download's address (a torrent's: `Torrent(CopyMagnet)`).
     CopyAddress,
     /// Saved to's folder button: the download in its folder.
     OpenFolder,
-    /// A torrent's command from Details (plan 13b).
+    /// A torrent's command from the dock (plan 13b).
     Torrent(TorrentCmd),
     /// When done chosen for this download: an index into [`view::WHEN_DONE`], and "Force apps to
     /// close" (the app keeps it, plan 14c).
@@ -451,8 +293,6 @@ impl Progress {
     pub fn new(id: u64) -> Self {
         Progress {
             id,
-            details: false,
-            ttab: TTab::Files,
             limiter: false,
             limit_kb: "10".into(),
             limit_init: false,
@@ -466,24 +306,16 @@ impl Progress {
             pending_choose: None,
             when: (view::when_done_index(true), false),
             pending_when: None,
-            confirm_stop: false,
             keep_sharing: false,
             service: None,
             queue: None,
-            main_queue: None,
             host: None,
-            hidden: false,
-            tray: false,
-            minimize_to_tray: false,
-            main_shown: true,
             limit: None,
             glide: Glide::default(),
             speed: view::Sampler::default(),
-            sample_error: None,
             sample_merging: None,
             sample_helper: None,
             sample_look: None,
-            sample_live: None,
             sample_figures: None,
         }
     }
@@ -499,167 +331,6 @@ impl Progress {
         self.sample_figures
             .as_ref()
             .map_or_else(|| item.rate(), |f| f.rate)
-    }
-
-    /// Download `id`'s progress window, to egui.
-    pub fn window(id: u64) -> ViewportId {
-        ViewportId::from_hash_of(("progress", id))
-    }
-
-    pub fn show(&mut self, ctx: &egui::Context, item: &Item, snap: Option<&Snapshot>) -> Action {
-        crate::crash::window("progress");
-        let frac = item.fraction();
-        let title = window_title(frac, &item.file_name);
-        let (bar, drawn) = self.drawn(ctx, item, snap);
-        // The torrent's details, and the state as drawn: its line takes room in Details.
-        let d = if item.torrent.is_some() {
-            self.torrent_data(item, self.details)
-        } else {
-            None
-        };
-        let state = view::shown(self, item, snap, d.as_ref());
-        let body = view::size(
-            self.details,
-            view::Kind::of(item),
-            view::under_lines(&state.view),
-        );
-        // Windows: the title bar is ours (#63), drawn in the client above IDM's layout, so the
-        // hide button sits in it, left of Minimize, as in IDM. Elsewhere the system draws it.
-        let client = [body[0], body[1] + TITLE_H];
-        // As large as the screen allows at the interface size (#262): the rest scrolls.
-        let shown = crate::dialogs::shown_size(ctx, client);
-        let vid = Self::window(self.id);
-        let buttons = caption_buttons(self.tray);
-        let key = egui::Id::unique(("progress-pos", self.id));
-        let title_now = title.clone();
-        // Hidden until dialogs::keep_theme has given it its theme.
-        let mut builder = crate::quiet(ViewportBuilder::default())
-            .with_visible(false)
-            // The taskbar shows it: without isolates (upstream issue 919).
-            .with_title(crate::i18n::os_text(&title))
-            .with_inner_size(shown)
-            // IDM's progress window has 2 px borders and a fixed size. The sizing frame is asked
-            // for and win32::progress_frame trims its borders, disables resizing and gives the
-            // caption to the client, which draws it.
-            .with_resizable(true)
-            .with_icon(crate::app_icon())
-            .with_maximize_button(false);
-        if let Some(p) = crate::dialogs::place(ctx, key, client) {
-            builder = builder.with_position(p);
-        }
-        // Minimize hides it in the notification area when asked (and a tray can bring it back).
-        let minimize_hides = self.tray && self.minimize_to_tray;
-        // The window, once its frame is applied (Windows: its caption parts go to its hit test).
-        let hwnd = ctx.data(|d| d.get_temp::<isize>(key.with("hwnd")));
-        let action = ctx.show_viewport_immediate(vid, builder, |ui, _| {
-            // Painted in the pass that closes it too (see dialogs::close_requested).
-            let close = crate::dialogs::close_requested(ui);
-            if !close && minimize_hides && ui.ctx().input(|i| i.viewport().minimized == Some(true))
-            {
-                return Action::Hide;
-            }
-            let action = egui::CentralPanel::no_frame()
-                .frame(egui::Frame::new().fill(winui::BG()))
-                .show(ui, |ui| {
-                    let o = ui.max_rect().min;
-                    // The window's width, laid out from the right in a right-to-left
-                    // interface (the title bar; the layout under it has its own).
-                    let _surface = winui::Surface::enter(o.x, o.x + shown[0]);
-                    let caption = draw_caption(ui, o, shown[0], &title_now, &buttons, hwnd);
-                    // The layout under the title bar, scrolled when the window is smaller.
-                    let below = egui::Rect::from_min_max(o + vec2(0.0, TITLE_H), ui.max_rect().max);
-                    let mut rest = ui.new_child(egui::UiBuilder::new().max_rect(below));
-                    let action = crate::dialogs::scroll(&mut rest, key, body, |ui, o| {
-                        let _surface = winui::Surface::enter(o.x, o.x + body[0]);
-                        let drawn = (bar, drawn.segments.as_slice());
-                        self.body(ui, o, item, snap, drawn, &state, d.as_ref())
-                    });
-                    self.judge_draft(ui.ctx());
-                    // The system menu's "Hide to the notification area" (Alt+Space).
-                    if let Some(h) = hwnd
-                        && crate::win32::take_hide_asked(h)
-                    {
-                        return Action::Hide;
-                    }
-                    match caption {
-                        Some(CaptionButton::Close) => Action::Close,
-                        Some(CaptionButton::ToTray) => Action::Hide,
-                        Some(CaptionButton::Minimize) if minimize_hides => Action::Hide,
-                        Some(CaptionButton::Minimize) => {
-                            crate::dialogs::minimize(ui.ctx(), hwnd);
-                            action
-                        }
-                        _ => action,
-                    }
-                })
-                .inner;
-            if close {
-                return Action::Close;
-            }
-            on_escape(action, winui::escape_pressed(ui))
-        });
-        // Elsewhere the window manager is asked for its size at a new interface size (#262).
-        crate::dialogs::follow_scale(ctx, vid, key, shown);
-        // The glide's frames: while the download runs, its figures move and the window can be
-        // seen (minimized, or hidden in the tray where it isn't drawn at all, it waits).
-        let minimized = ctx.input_for(vid, |i| i.viewport().minimized) == Some(true);
-        let ppp = ctx.input_for(vid, |i| i.pixels_per_point);
-        if item.live.is_some()
-            && !minimized
-            && let Some(every) = glide_frame(drawn.rate, item.size, ppp, self.main_shown)
-        {
-            ctx.request_repaint_after(every);
-        }
-        // Apply the frame while the window is still hidden, and again whenever the client size
-        // (details), the scale (another display, the interface size) or the system menu's item
-        // changes.
-        {
-            let scale = ctx.input_for(vid, |i| i.pixels_per_point);
-            let hide = buttons
-                .iter()
-                .any(|(b, _)| *b == CaptionButton::ToTray)
-                .then(|| crate::i18n::t("Hide to the notification area").to_owned());
-            let want: Framed = (shown, (scale * 1000.0).round() as u32, hide);
-            let framed = ctx.data(|d| d.get_temp::<Framed>(key.with("framed")));
-            if framed.as_ref() != Some(&want)
-                && let Some(h) =
-                    crate::win32::thin_frame(&title_now, shown, scale, want.2.as_deref())
-            {
-                // Widened (Details, plan 13b): it grows to the right, and moves left when that
-                // would take it past its screen's work area.
-                if framed.is_some_and(|f| f.0[0] < shown[0]) {
-                    view::keep_on_screen(&title_now);
-                }
-                ctx.data_mut(|d| {
-                    d.insert_temp(key.with("framed"), want);
-                    d.insert_temp(key.with("hwnd"), h);
-                });
-            }
-        }
-        let closing = matches!(action, Action::Close | Action::Cancel | Action::Hide);
-        crate::dialogs::keep_theme(
-            ctx,
-            vid,
-            key,
-            &title_now,
-            crate::theme::dark_surface(),
-            !closing,
-        );
-        let action = self.or_pending(action);
-        if matches!(action, Action::Close | Action::Cancel) {
-            crate::dialogs::forget_place(ctx, key);
-        }
-        // Gone (hidden keeps its place): the next window gets its thin frame again.
-        if closing {
-            if let Some(h) = hwnd {
-                crate::win32::forget_caption(h);
-            }
-            ctx.data_mut(|d| {
-                d.remove::<Framed>(key.with("framed"));
-                d.remove::<isize>(key.with("hwnd"));
-            });
-        }
-        action
     }
 
     /// The bar's fill and the segments for this frame.
@@ -693,7 +364,7 @@ impl Progress {
     }
 
     /// The speed graph's reading at `now` (seconds), one a second (0 while it doesn't download):
-    /// taken by the app's clock, so also while neither its window nor the dock is in sight.
+    /// taken by the app's clock, so also while the dock is out of sight.
     pub fn sample_speed(&mut self, now: f64, item: &Item) {
         let rate = if item.status == Status::Downloading {
             self.rate_of(item)
@@ -703,12 +374,10 @@ impl Progress {
         self.speed.feed(now, rate);
     }
 
-    /// In the window `ui` draws, once its controls are drawn: a limit typed in it whose box has
-    /// lost the keys without being drawn is one to report (drawn, it reports itself). One typed
-    /// in another window is that window's to judge (egui keeps each window's focus apart).
+    /// Once the dock's controls are drawn: a limit typed in it whose box has lost the keys without
+    /// being drawn is one to report (drawn, it reports itself).
     fn judge_draft(&mut self, ctx: &egui::Context) {
-        if let Some((window, id, _)) = self.draft
-            && window == ctx.viewport_id()
+        if let Some((id, _)) = self.draft
             && self.draft_pass != ctx.cumulative_pass_nr()
             && !ctx.memory(|m| m.has_focus(id))
         {
@@ -719,20 +388,18 @@ impl Progress {
     /// The limit being typed is one to report.
     fn take_draft(&mut self) {
         match self.draft.take() {
-            Some((.., Draft::Down(rate, remember))) => {
+            Some((_, Draft::Down(rate, remember))) => {
                 self.pending_limit = Some((Some(rate), remember));
             }
-            Some((.., Draft::Up(rate))) => self.pending_upload = Some(Some(rate)),
+            Some((_, Draft::Up(rate))) => self.pending_upload = Some(Some(rate)),
             None => {}
         }
     }
 
-    /// Every change not reported yet, a limit still being typed in `window` too: the dock (the
-    /// main window) leaves this download, or its own window goes.
-    pub fn left_over(&mut self, window: ViewportId) -> Vec<Action> {
-        if self.draft.is_some_and(|(at, ..)| at == window) {
-            self.take_draft();
-        }
+    /// Every change not reported yet, a limit still being typed too: the dock leaves this
+    /// download.
+    pub fn left_over(&mut self) -> Vec<Action> {
+        self.take_draft();
         std::iter::from_fn(|| match self.or_pending(Action::None) {
             Action::None => None,
             a => Some(a),
@@ -758,27 +425,10 @@ impl Progress {
             .unwrap_or(Action::None)
     }
 
-    /// `drawn`: the bar's fill and the segments as they glide ([`Glide`]); `state`: as
-    /// [`view::shown`] has it (the figures as they are); `d`: a torrent's details.
-    #[allow(clippy::too_many_arguments)]
-    fn body(
-        &mut self,
-        ui: &mut Ui,
-        o: Pos2,
-        item: &Item,
-        snap: Option<&Snapshot>,
-        drawn: (f64, &[(u64, f64)]),
-        state: &view::Shown,
-        d: Option<&crate::torrents::Details>,
-    ) -> Action {
-        // The layout (progress_view.rs); this window's state and data stay here.
-        view::body(self, ui, o, item, snap, drawn, state, d)
-    }
-
     /// The torrent's details as the session has them (its files, peers, trackers, pieces,
-    /// numbers; only its pieces and numbers unless `full`: Details, the dock): from its `Run`, or for a
-    /// finished torrent still shared without one, from the session all the same.
-    fn torrent_data(&self, item: &Item, full: bool) -> Option<crate::torrents::Details> {
+    /// numbers): from its `Run`, or for a finished torrent still shared without one, from the
+    /// session all the same.
+    fn torrent_data(&self, item: &Item) -> Option<crate::torrents::Details> {
         if let Some(figures) = &self.sample_figures {
             return figures.torrent.clone();
         }
@@ -786,7 +436,7 @@ impl Progress {
             Some(crate::model::Live {
                 dl: crate::model::Job::Torrent(run),
                 ..
-            }) => Some(run.details(full)),
+            }) => Some(run.details()),
             // Finished and still shared (no Run): the session has it all the same, so the
             // tabs stay.
             _ => self
@@ -794,13 +444,13 @@ impl Progress {
                 .as_ref()
                 .and_then(|h| h.get())
                 .zip(item.torrent.as_ref())
-                .and_then(|(t, spec)| crate::torrents::details_of(&t, &spec.hash, full)),
+                .and_then(|(t, spec)| crate::torrents::details_of(&t, &spec.hash)),
         }
     }
 }
 
 impl Progress {
-    /// Details' Limit row from the download's limits as they are, once: its own (a remembered
+    /// The Limit row from the download's limits as they are, once: its own (a remembered
     /// one ticks Remember for this file), and a torrent's upload limit.
     fn init_limits(&mut self, item: &Item) {
         if !self.limit_init {
@@ -823,65 +473,33 @@ impl Progress {
     }
 }
 
-/// Escape (`escape`) hides the window as the × does, and the download goes on: Close, never
-/// Cancel or Pause. Nothing in the row answers it (plan 07: the row's look changed, not its
-/// keys); a button pressed in the same frame wins.
-fn on_escape(action: Action, escape: bool) -> Action {
-    if matches!(action, Action::None) && escape {
-        Action::Close
-    } else {
-        action
-    }
-}
-
-/// A screenshot's states for the status word (`/show progress:<state>`, looks only): failed for
-/// this reason, a video's streams joined this far, a live stream being recorded or saved; plan
-/// 13b's states as their status word says them (`word`).
+/// A made-up download's state for the status word (`/show dock:<state>`, looks only): a video's
+/// streams joined this far; another state as its status word says it (`word`).
 #[derive(Clone, Copy, Default)]
 struct Samples<'a> {
-    failed_with: Option<&'a str>,
     merging: Option<f64>,
-    live: Option<mdm_tools::video::LiveState>,
     word: Option<&'a str>,
 }
 
 /// The download's status word ("Receiving data...", "Stopped", "Error: {error}"): beside its
-/// name and in its line (progress_view.rs). `samples`: a screenshot's state said instead of the
+/// name and in its line (progress_view.rs). `samples`: a made-up download's state said instead of the
 /// download's own.
 fn status_word(item: &Item, snap: Option<&Snapshot>, samples: Samples) -> String {
-    let failed_with = samples.failed_with;
-    let state = if failed_with.is_some() {
-        Status::Error
-    } else {
-        item.status
-    };
-    // A live stream being recorded or saved (or a screenshot's of one).
-    let live = if failed_with.is_some() {
-        None
-    } else {
-        samples.live.or_else(|| item.live_state())
-    };
-    match state {
-        // A screenshot's state (plan 13b), as its status word says it.
+    match item.status {
+        // A made-up download's state, as its status word says it.
         _ if let Some(word) = samples.word => word.to_owned(),
         // A live stream being recorded or saved shows no progress of its own: said first.
-        _ if let Some(live) = live_status(live) => live.to_owned(),
+        _ if let Some(live) = live_status(item.live_state()) => live.to_owned(),
         // A torrent reading and checking its files says so, not "Receiving data" (#39).
-        _ if let Some(checking) = item.torrent_checking().filter(|_| failed_with.is_none()) => {
-            checking
-        }
+        _ if let Some(checking) = item.torrent_checking() => checking,
         // After the last byte: the file checked, a video's streams joined (upstream issue 736),
         // as the list says, not "Connecting...".
-        _ if let Some(f) = samples.merging.filter(|_| failed_with.is_none()) => {
-            crate::i18n::fmt(
-                // i18n: a video's status while its picture and sound are joined into one file (ffmpeg); {percent} how far, e.g. "45%"
-                crate::i18n::t("Merging... ({percent})"),
-                &[("percent", &crate::i18n::percent(f, 0))],
-            )
-        }
-        _ if let Some(finishing) = item.finishing(false).filter(|_| failed_with.is_none()) => {
-            finishing
-        }
+        _ if let Some(f) = samples.merging => crate::i18n::fmt(
+            // i18n: a video's status while its picture and sound are joined into one file (ffmpeg); {percent} how far, e.g. "45%"
+            crate::i18n::t("Merging... ({percent})"),
+            &[("percent", &crate::i18n::percent(f, 0))],
+        ),
+        _ if let Some(finishing) = item.finishing(false) => finishing,
         // A torrent its debrid service is downloading (#44).
         Status::Downloading if item.at_service().is_some() => item.at_service().unwrap_or_default(),
         Status::Downloading => {
@@ -925,9 +543,7 @@ fn status_word(item: &Item, snap: Option<&Snapshot>, samples: Samples) -> String
             &[(
                 "error",
                 // i18n: the reason a download failed is not known
-                failed_with
-                    .or(item.error.as_deref())
-                    .unwrap_or(crate::i18n::t("unknown")),
+                item.error.as_deref().unwrap_or(crate::i18n::t("unknown")),
             )],
         ),
     }
@@ -978,7 +594,7 @@ pub(crate) fn files_table(
 /// The Files window's table width: x 17..530.
 const FILES_WINDOW_TABLE_W: f32 = 513.0;
 
-/// The height of a [`table_sized`] of `shown` rows' body (the progress window's 6: 100 px).
+/// The height of a [`table_sized`] of `shown` rows' body (6: 100 px).
 pub(crate) fn table_body_height(shown: usize) -> f32 {
     17.0 * shown as f32 - 2.0
 }
@@ -1035,7 +651,7 @@ fn table_sized(
         text(p, o.x + x, o.y + 290.0, crate::i18n::t(h), winui::TEXT());
     }
     let visible = shown;
-    // Per window: each progress window scrolls its own tables.
+    // Per window: each scrolls its own table.
     let key = egui::Id::unique(("torrent-table", id, ui.ctx().viewport_id()));
     let body = r(o, 19.0, 299.0, w - 5.0, body_h);
     let first = first_row(ui, key, body, rows.len(), visible);
@@ -1159,14 +775,14 @@ fn live_status(live: Option<mdm_tools::video::LiveState>) -> Option<&'static str
 fn helper_line(why: &mdm_tools::streams::Helper) -> String {
     use mdm_tools::streams::Helper;
     match why {
-        // i18n: progress window, a video's line: the engine can't take a live broadcast, so the helper program yt-dlp records it
+        // i18n: a video's details, Downloaded by: the engine can't take a live broadcast, so the helper program yt-dlp records it
         Helper::Live => crate::i18n::t("yt-dlp downloads it itself: a live stream").to_owned(),
         Helper::Pieces(_) => {
-            // i18n: progress window, a video's line: a stream sent in many small pieces of a rare kind (Adobe HDS, Smooth Streaming), which the helper program yt-dlp downloads itself
+            // i18n: a video's details, Downloaded by: a stream sent in many small pieces of a rare kind (Adobe HDS, Smooth Streaming), which the helper program yt-dlp downloads itself
             crate::i18n::t("yt-dlp downloads it itself: a stream in pieces").to_owned()
         }
         Helper::Protocol(protocol) => crate::i18n::fmt(
-            // i18n: progress window, a video's line: {protocol} = a streaming protocol's short name (rtmp, rtsp, mms); the engine doesn't speak it, so the helper program yt-dlp downloads it
+            // i18n: a video's details, Downloaded by: {protocol} = a streaming protocol's short name (rtmp, rtsp, mms); the engine doesn't speak it, so the helper program yt-dlp downloads it
             crate::i18n::t("yt-dlp downloads it itself: {protocol}"),
             &[(
                 "protocol",
@@ -1174,10 +790,10 @@ fn helper_line(why: &mdm_tools::streams::Helper) -> String {
             )],
         ),
         Helper::Protected => {
-            // i18n: progress window, a video's line: the stream is copy-protected (DRM), left to the helper program yt-dlp, which refuses it
+            // i18n: a video's details, Downloaded by: the stream is copy-protected (DRM), left to the helper program yt-dlp, which refuses it
             crate::i18n::t("yt-dlp downloads it itself: protected (DRM)").to_owned()
         }
-        // i18n: progress window, a video's line: the helper program yt-dlp gave no address the engine could use
+        // i18n: a video's details, Downloaded by: the helper program yt-dlp gave no address the engine could use
         Helper::NoAddress => crate::i18n::t("yt-dlp downloads it itself").to_owned(),
     }
 }
@@ -1198,114 +814,6 @@ mod tests {
         assert_eq!(last_first_row(0, 6), 0);
     }
 
-    thread_local! {
-        static EVENTS: std::cell::RefCell<Vec<egui::Event>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
-
-    /// A limit typed in a progress window is set when its box is left, not at each digit, also
-    /// while the dock (the main window) has the same download.
-    #[test]
-    fn a_limit_typed_in_the_window_waits_for_its_end() {
-        use egui::{Event, Key, Modifiers, PointerButton};
-        egui::Context::set_immediate_viewport_renderer(|ctx, viewport| {
-            let input = egui::RawInput {
-                viewport_id: viewport.ids.this,
-                events: EVENTS.with(|e| e.take()),
-                viewports: std::iter::once((viewport.ids.this, egui::ViewportInfo::default()))
-                    .collect(),
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    vec2(1000.0, 800.0),
-                )),
-                ..Default::default()
-            };
-            let mut ui_cb = viewport.viewport_ui_cb;
-            let mut out = ctx.run_ui(input, |ui| ui_cb(ui));
-            out.textures_delta.clear();
-        });
-        let ctx = egui::Context::default();
-        ctx.set_embed_viewports(false);
-        let url = url::Url::parse("http://127.0.0.1:9/a.zip").unwrap();
-        let category = crate::model::Category::General;
-        let mut item = Item::new(1, url, "a.zip".into(), category);
-        item.status = Status::Downloading;
-        item.own_limit = Some(10 << 10);
-        let mut pr = Progress::new(1);
-        pr.details = true;
-        let frame = |pr: &mut Progress, events: Vec<Event>| {
-            EVENTS.with(|e| e.replace(events));
-            let mut limit = None;
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                if let Action::Limit(l, _) = pr.show(ui.ctx(), &item, None) {
-                    limit = Some(l);
-                }
-                // The dock's, drawn in the main window with the same Progress.
-                pr.judge_draft(ui.ctx());
-            });
-            out.textures_delta.clear();
-            limit
-        };
-        for _ in 0..3 {
-            assert_eq!(frame(&mut pr, vec![]), None);
-        }
-        let boxes: Vec<egui::Rect> = ctx
-            .viewport_for(Progress::window(1), |v| {
-                let drawn = v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter());
-                drawn.map(|w| (w.id, w.rect)).collect::<Vec<_>>()
-            })
-            .into_iter()
-            .filter(|(id, _)| egui::TextEdit::load_state(&ctx, *id).is_some())
-            .map(|(_, rect)| rect)
-            .collect();
-        let at = boxes.first().expect("the limit's box").center();
-        let press = |pressed| Event::PointerButton {
-            pos: at,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        let key = |key| Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        };
-        frame(&mut pr, vec![Event::PointerMoved(at)]);
-        frame(&mut pr, vec![press(true)]);
-        frame(&mut pr, vec![press(false)]);
-        frame(&mut pr, vec![key(Key::End)]);
-        for digit in ["7", "8"] {
-            assert_eq!(frame(&mut pr, vec![Event::Text(digit.into())]), None);
-            assert_eq!(frame(&mut pr, vec![]), None, "not while typed");
-            // The dock leaves the download meanwhile: the window goes on with it.
-            assert!(pr.left_over(ViewportId::ROOT).is_empty());
-        }
-        assert_eq!(pr.limit_kb, "1078");
-        let set = frame(&mut pr, vec![key(Key::Tab)]).or_else(|| frame(&mut pr, vec![]));
-        assert_eq!(set, Some(Some(1078 << 10)));
-        // egui says for a second frame that the box lost the keys: the same limit again.
-        assert!([None, set].contains(&frame(&mut pr, vec![])));
-        assert_eq!(frame(&mut pr, vec![]), None, "done");
-    }
-
-    /// A download of unknown size has no percentage in its title (from #384).
-    #[test]
-    fn the_title_has_a_percentage_only_with_a_size() {
-        assert!(!window_title(None, "clip.mp4").contains('%'));
-        assert!(window_title(Some(0.445), "clip.mp4").starts_with("44% "));
-    }
-
-    /// Escape in the progress window hides it and leaves the download running (plan 07a): it
-    /// is Close (keep downloading), never Cancel or Pause; a button pressed with it wins.
-    #[test]
-    fn escape_leaves_the_download_running() {
-        assert!(matches!(on_escape(Action::None, true), Action::Close));
-        assert!(matches!(on_escape(Action::None, false), Action::None));
-        assert!(matches!(on_escape(Action::Pause, true), Action::Pause));
-        assert!(matches!(on_escape(Action::Cancel, true), Action::Cancel));
-    }
-
     /// A torrent's strip: a column is lit by how much of the pieces under it are there; more
     /// columns than pieces repeat a piece, none lit without pieces.
     #[test]
@@ -1318,90 +826,24 @@ mod tests {
         assert_eq!(piece_column(&[], 0, 4), 0.0);
     }
 
-    /// `/show progress:<state>` (plan 09a's and 13b's screenshots) are looks only: each a sample
-    /// drawn over the download, which is left as it is; "status" shows it as it is again,
-    /// compact, and the dropped names (menu, limit, done, pieces, general) change nothing.
+    /// `/show dock:<state>`'s looks: each sets its own, an unknown name or a progress window's
+    /// (gone with it, plan 14d) none.
     #[test]
-    fn show_states_are_looks_only() {
+    fn a_scenes_look_is_a_sample() {
         let mut p = Progress::new(1);
-        p.show_tab("error");
-        assert!(p.sample_error.as_deref().is_some_and(|e| e.contains("404")));
-        for gone in ["menu", "limit", "done", "pieces", "general"] {
-            p.show_tab(gone);
-            assert!(
-                p.sample_error.is_some() && !p.details,
-                "{gone} does nothing"
-            );
-        }
-        p.show_tab("details");
-        assert!(
-            p.details && p.sample_error.is_some(),
-            "details keeps the state"
-        );
-        p.show_tab("status");
-        assert!(
-            p.sample_error.is_none() && !p.details,
-            "status shows the download again, compact"
-        );
-        p.show_tab("peers");
-        assert!(p.details && p.ttab == TTab::Peers);
-        // Plan 13b's states: each one replaces the one before.
-        p.show_tab("stopped");
-        assert_eq!(p.sample_look, Some(view::Look::Stopped));
-        p.show_tab("webpage");
-        assert_eq!(p.sample_look, Some(view::Look::WebPage));
-        assert!(
-            p.sample_error.is_some(),
-            "a web page is a failed download's reason"
-        );
-        p.show_tab("cant-resume");
-        assert_eq!(p.sample_look, Some(view::Look::CantResume));
-        assert!(p.sample_error.is_none());
-        for name in [
-            "unknown-size",
-            "waiting",
-            "finishing",
-            "checking",
-            "sharing",
-            "service",
+        for gone in [
+            "status", "details", "menu", "limit", "done", "error", "stopped",
         ] {
-            p.show_tab(name);
-            assert!(p.sample_look.is_some(), "{name}");
+            p.show_look(gone);
+            assert!(p.sample_look.is_none(), "{gone}");
         }
-        p.show_tab("status");
-        assert!(p.sample_look.is_none());
-        // A video's states (upstream issues 769, 736): looks only, gone with "status".
-        p.show_tab("merging");
+        assert!(p.sample_merging.is_none() && p.sample_helper.is_none());
+        p.show_look("checking");
+        assert_eq!(p.sample_look, Some(view::Look::Checking));
+        p.show_look("merging");
         assert_eq!(p.sample_merging, Some(0.45));
-        // Each one replaces the one before.
-        p.show_tab("helper");
-        assert!(p.sample_helper.is_some() && p.sample_merging.is_none());
-        p.show_tab("mergefail");
-        assert!(p.sample_helper.is_none());
-        assert!(
-            p.sample_error
-                .as_deref()
-                .is_some_and(|e| e.contains("Conversion failed!") && e.contains("Resume")),
-            "{:?}",
-            p.sample_error
-        );
-        p.show_tab("merging");
-        p.show_tab("status");
-        assert!(p.sample_error.is_none() && p.sample_merging.is_none());
-        assert!(p.sample_helper.is_none());
-        // A live stream recorded, then saved: looks only, each replacing the one before.
-        use mdm_tools::video::LiveState;
-        p.show_tab("error");
-        p.show_tab("recording");
-        assert_eq!(p.sample_live, Some(LiveState::Recording));
-        assert!(p.sample_error.is_none());
-        p.show_tab("saving");
-        assert_eq!(p.sample_live, Some(LiveState::Saving));
-        p.show_tab("merging");
-        assert!(p.sample_live.is_none());
-        p.show_tab("saving");
-        p.show_tab("status");
-        assert!(p.sample_live.is_none() && p.sample_helper.is_none());
+        p.show_look("helper");
+        assert!(p.sample_helper.is_some());
     }
 
     /// A live stream's status says it is saved, else that it records, before anything else
@@ -1474,8 +916,8 @@ mod glide_tests {
         assert_eq!(d.segments, [(0, 10.0)]);
     }
 
-    /// A finished download is drawn whole at once, not a glide behind its last figures: its
-    /// window shows it whole before it gives way to Download complete; no frames of its own.
+    /// A finished download is drawn whole at once, not a glide behind its last figures; no frames
+    /// of its own.
     #[test]
     fn a_finished_download_is_drawn_whole_at_once() {
         let mut g = Glide::default();
@@ -1549,9 +991,8 @@ mod glide_tests {
         assert_eq!(d.rate, 0.0, "still: the app's own pace");
     }
 
-    /// The window is drawn as often as its bar moves a pixel, 25 times a second at most (12.5
-    /// while the main window is shown); a bar that moves less than a pixel between the app's own
-    /// frames asks for none.
+    /// The dock is drawn as often as its bar moves a pixel, 12.5 times a second at most; a bar
+    /// that moves less than a pixel between the app's own frames asks for none.
     #[test]
     fn frames_come_as_often_as_the_bar_moves_a_pixel() {
         use std::time::Duration;
@@ -1559,25 +1000,18 @@ mod glide_tests {
         let total = Some(100 * 1024 * 1024);
         // 100 MB at 10 MB/s: 40 pixels a second of the 400-point strip, at the cap.
         assert_eq!(
-            glide_frame(10.0 * mb, total, 1.0, false),
-            Some(Duration::from_millis(40))
-        );
-        assert_eq!(
-            glide_frame(10.0 * mb, total, 1.0, true),
+            glide_frame(10.0 * mb, total, 1.0),
             Some(Duration::from_millis(80))
         );
         // At 2 MB/s: 8 pixels a second (12 at 150 %).
-        let every = glide_frame(2.0 * mb, total, 1.0, false).unwrap();
+        let every = glide_frame(2.0 * mb, total, 1.0).unwrap();
         assert!((every.as_secs_f64() - 1.0 / (0.02 * BAR_WIDTH)).abs() < 1e-3);
-        assert_eq!(glide_frame(2.0 * mb, total, 1.0, true), Some(every));
-        let every = glide_frame(2.0 * mb, total, 1.5, false).unwrap();
+        let every = glide_frame(2.0 * mb, total, 1.5).unwrap();
         assert!((every.as_secs_f64() - 1.0 / (0.03 * BAR_WIDTH)).abs() < 1e-3);
         // At 0.5 MB/s: 2 pixels a second, the app's 4 frames do.
-        for main in [false, true] {
-            assert_eq!(glide_frame(0.5 * mb, total, 1.0, main), None);
-            assert_eq!(glide_frame(0.0, total, 1.0, main), None);
-            assert_eq!(glide_frame(10.0 * mb, None, 1.0, main), None);
-            assert_eq!(glide_frame(10.0 * mb, Some(0), 1.0, main), None);
-        }
+        assert_eq!(glide_frame(0.5 * mb, total, 1.0), None);
+        assert_eq!(glide_frame(0.0, total, 1.0), None);
+        assert_eq!(glide_frame(10.0 * mb, None, 1.0), None);
+        assert_eq!(glide_frame(10.0 * mb, Some(0), 1.0), None);
     }
 }

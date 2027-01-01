@@ -61,7 +61,6 @@ ui-minimize          minus
 ui-maximize          square
 ui-restore           squares
 ui-close             x
-ui-to-tray           layout-bottombar-collapse
 
 extra (drawn only where the Graphite layout asks) -> Tabler outline icon
 gx-link              link

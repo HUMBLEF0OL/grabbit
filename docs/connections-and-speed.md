@@ -2,13 +2,13 @@
 
 [← Back to docs index](README.md)
 
-## The progress window
+## A download's progress
 
-A download shows its progress in its [details](download-list.md#a-downloads-details), under the list: click it there. One that starts while the main window is hidden in the notification area opens a progress window with the same figures (unless you turned that off in **Options → Downloads → Customize "Download progress" dialog → Edit...**).
+A download shows its progress in its [details](download-list.md#a-downloads-details), under the list: click it there. One that starts while the main window is hidden in the notification area shows there when you open Grabbit; **Downloads in progress** in the tray icon's menu opens it at once. See [The tray icon](getting-started.md#the-tray-icon).
 
 ![The progress window](images/progress.webp)
 
-It shows the file's name (and, when it isn't simply downloading, its state: **Stopped**, **Waiting**, **Stopped by an error** and so on), then:
+The details show the file's name (and, when it isn't simply downloading, its state: **Stopped**, **Waiting**, **Stopped by an error** and so on), then:
 
 - How far it is, large, with the time left beside it.
 - A strip of the whole file. The file is split into parts that download side by side; each part
@@ -36,31 +36,28 @@ Each state has its own look:
 - **Got a web page**: the site sent a page (a waiting page, a check) instead of the file; open it
   in your browser.
 
-**Show details** widens the window to the right (it moves left if it would run past the screen's edge); **Hide details** makes it narrow again. On the left:
+**Info** has:
 
 - **Saved to** — the folder; its button shows the download there.
 - **From** — the download's address; its button copies it.
 - **Server** — where the server is, and how near. See [Where the server is](#where-the-server-is).
 - **Can resume** — **Yes** if the server lets Grabbit continue the download later, **No** if it doesn't.
 - **Limit** — a limit for this download only. See [For one download](#for-one-download).
-- **When done** — what happens when this download finishes: **Show the Done window**, **Do nothing**, **Exit Grabbit**, **Shut down**, **Sleep** or **Hibernate**. With the last three, **Force apps to close** keeps other programs from holding it up.
+- **When done** — what happens when this download finishes: **Show the Done window** (there is no such window any more: for now it does nothing more than **Do nothing**), **Do nothing**, **Exit Grabbit**, **Shut down**, **Sleep** or **Hibernate**. With the last three, **Force apps to close** keeps other programs from holding it up.
 
 A video shows **Format** and **Downloaded by** in place of **Server** and **Can resume**.
 
-On the right, **Speed, last 60 s**: a graph of the last minute, with the limit as a dashed line,
-so you can see whether the limit holds the download back. It starts empty when the window opens.
-Under it, **Connections**: one row per connection, with its number, how much it has received and
+Under how far it is, **Speed, last 60 s**: a graph of the last minute, with the limit as a dashed line,
+so you can see whether the limit holds the download back. It starts empty when the details open.
+**Connections** has one row per connection, with its number, how much it has received and
 its speed, or what it is doing (receiving ones first, then those retrying, connecting, and done).
 
 The buttons:
 
 - **Stop** stops the download and keeps what it has; **Resume** continues it. When the server can't resume (**Can resume: No**), **Stop** asks first, since the download would start over: **Keep downloading** or **Stop anyway**.
 - A failed download offers **Retry**, or **Refresh download address...** when its link expired or was refused. When the site sent a web page instead of the file, **Open in browser** gets past it.
-- **Cancel** stops the download and closes the window. The download stays in the list and can be resumed.
-- Closing the window with its close box, or pressing **Esc**, keeps the download running.
-- **Hide to the notification area** (a short dash with an arrow down to the corner; on Windows in
-  the title bar, left of Minimize) puts the window in the notification area; **Downloads in
-  progress** in the tray icon's menu opens the main window with the download's details. See [The tray icon](getting-started.md#the-tray-icon).
+- **×**, or **Esc**, closes the details; the download goes on.
+
 
 ## Where the server is
 
@@ -79,18 +76,16 @@ How Grabbit knows:
 - **A server on your computer or your local network** shows as such, with no flag.
 - **Through a proxy**, Grabbit only sees the proxy, so it says **through a proxy** (with the proxy's country when it knows it) instead of guessing the server's. A VPN that works at the system level can't be seen: the country is then the server's, but the time includes the VPN's detour.
 - **A content delivery network** (Cloudflare, Amazon CloudFront, Fastly, Akamai and others) serves a file from a server near you, not from the site owner's. The tooltip says so: the place is the network's server, not where the site is.
-- Torrents and galleries have no single server of Grabbit's own (peers, or the many a gallery's pictures come from), so their windows don't show one. A video in one file shows the server it comes from.
+- Torrents and galleries have no single server of Grabbit's own (peers, or the many a gallery's pictures come from), so their details don't show one. A video in one file shows the server it comes from.
 
 **Properties** keeps what the last run saw, so a finished download still shows where it came from.
 
 ## When a download finishes
 
-The **Done** window shows the file's name, its size, how many files it saved (when there are
-several) and where: click the folder under **Saved to** to see it there. Choose **Open** (its
-arrow has **Open with...**), **Open folder** or **Close**; **Enter** runs the filled one, **Esc**
-closes the window. A download saved as a folder, such as a torrent of several files, opens its main file, the one it is mostly made of, and **Open folder** shows that file in the folder; when there is no main file, **Open folder** opens the folder and **Open file** lists its largest files. If the file was moved or deleted since, the window says so under **Saved to** and **Open folder** becomes the default. You can also drag the file's name at the top of the window into Explorer, an email or a chat to drop the file there, or reach it with **Tab** and press **Ctrl+C** to copy the file, then paste it in a folder. As when you drag a file in Explorer, a folder on the same drive gets the file moved there and another drive gets a copy (hold **Shift** to move it, **Ctrl** to copy it). The download follows a moved file: the list and **Open** find it in its new place. The window shows above your other programs until you click it, without taking the keyboard from the one you're typing in.
+The list shows it finished, and [its details](download-list.md#a-downloads-details) have **Open** (its
+arrow has the largest files and **Open with...**) and **Open folder**. A download saved as a folder, such as a torrent of several files, opens its main file, the one it is mostly made of, and **Open folder** shows that file in the folder; when there is no main file, **Open folder** opens the folder and **Open file** lists its largest files. If the file was moved or deleted since, the details say so, with **Open folder** in its place.
 
-Tick **Don't show this window again** to stop seeing it. It can be turned back on in **Options → Downloads → Show download complete dialog**.
+You can also drag the file's name at the top of its details into Explorer, an email or a chat to drop the file there. As when you drag a file in Explorer, a folder on the same drive gets the file moved there and another drive gets a copy (hold **Shift** to move it, **Ctrl** to copy it). The download follows a moved file: the list and **Open** find it in its new place.
 
 ## How Grabbit uses connections
 
@@ -158,7 +153,7 @@ Tick **Only while I'm using the computer** to apply it only while you use the mo
 
 ### For one download
 
-Click the download in the list; its details open under it. In a progress window, click **Show details**:
+Click the download in the list; its details open under it:
 
 1. In the **Limit** row, tick **Limit to**.
 2. Type the speed in KB/s. The new limit applies once typed.

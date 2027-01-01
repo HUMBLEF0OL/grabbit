@@ -387,7 +387,7 @@ pub struct Peer {
     pub kind: Option<String>,
 }
 
-/// A torrent's peers, trackers and pieces (the progress window's tabs), as last read
+/// A torrent's peers, trackers and pieces (the details dock's tabs), as last read
 /// ([`Torrents::seen_swarm`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Swarm {
@@ -959,15 +959,6 @@ impl Torrents {
         self.watch
             .get(hash)
             .and_then(|s| s.swarm.clone())
-            .unwrap_or_default()
-    }
-
-    /// Its pieces only, as [`Self::seen_swarm`] reads them (no copy of its peers and trackers).
-    pub fn seen_pieces(&self, hash: &str) -> Vec<bool> {
-        self.watch.want(hash);
-        self.watch
-            .get(hash)
-            .and_then(|s| s.swarm.as_ref().map(|w| w.pieces.clone()))
             .unwrap_or_default()
     }
 

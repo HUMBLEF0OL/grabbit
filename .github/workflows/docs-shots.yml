@@ -48,18 +48,6 @@ jobs:
         run: |
           cargo build -p grabbit-app -p grabbit-labserver -p grabbit-cli -p grabbit-nmhost
           if ($LASTEXITCODE) { throw "build $LASTEXITCODE" }
-          # The torrent's progress window: a swarm of seeders and a tracker on this runner.
-          cargo build -p grabbit-torrent --example swarm
-          if ($LASTEXITCODE) { throw "swarm $LASTEXITCODE" }
-
-      # The video's progress window: yt-dlp brings a lab server file in (pinned and checked).
-      - name: yt-dlp
-        run: |
-          $ErrorActionPreference = "Stop"
-          $url = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp.exe"
-          Invoke-WebRequest -UseBasicParsing $url -OutFile "$env:RUNNER_TEMP\yt-dlp.exe"
-          $sum = (Get-FileHash "$env:RUNNER_TEMP\yt-dlp.exe" -Algorithm SHA256).Hash
-          if ($sum -ne "F5389D3698ECDE4EF06F4E6B1CE0294FE9AC1396228C8990B8D3416D6D177A7D") { throw "yt-dlp checksum $sum" }
 
       # The runner has no GPU and only Windows' OpenGL 1.1; the app needs 3.x. Mesa's llvmpipe
       # (software OpenGL 4.6) is put beside the program for this job only (mesa-dist-win,
@@ -135,15 +123,6 @@ jobs:
           # night pictures, and the README's dark main window).
           tools\lab\docs-shots.ps1 -Exe $exe -Server $srv -Torrent $torrent -Work $work -At $at @net -OutDir "$out\docs"
           tools\lab\docs-shots.ps1 -Exe $exe -Server $srv -Torrent $torrent -Work $work -At $at @net -Dark -OutDir "$out\site-dark"
-          # A video's and a torrent's progress window (the torrent's expanded too: plan 13b dropped
-          # its Pieces tab; the pictures named for it are retaken after 13d), light and dark.
-          $bin = "target\debug"
-          # One that fails is reported, and the help pages' pictures are still taken.
-          foreach ($mode in "docs", "site-dark") {
-            $d = if ($mode -eq "site-dark") { @{ Dark = $true } } else { @{} }
-            try { tools\lab\progress-shots.ps1 -Bin $bin -OutDir "$out\$mode" -YtDlp "$env:RUNNER_TEMP\yt-dlp.exe" -Work "$work\p" -At $at -TorrentTabs details @d }
-            catch { Write-Warning "progress-shots ($mode): $_" }
-          }
           # The help pages' pictures (tools/shots/shots.toml), light and dark, raw: a person runs
           # `python tools/shots/make.py build` on them (crop, annotate, WebP) and commits that.
           python tools\shots\make.py shoot --bin target\debug --work $work --at $at --url-host downloads.example --port $port

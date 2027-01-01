@@ -771,7 +771,8 @@ These ship in a later version, when they're ready.
   Stop's question at the Stop pressed; and the details dock under the list (14c) in place of the
   Details pane, its toolbar button and the Torrent submenu: a download's command, progress, Info,
   connections, and a torrent's files, peers and trackers; a start with the window shown opens it
-  instead of a progress window. Left: the progress and Done windows retired, the dock's own look,
+  instead of a progress window; and the progress and Done windows are gone (14d): a download that
+  starts or finishes shows in the list alone. Left: the dock's own look, notifications,
   and a small window by the tray for downloads started while Grabbit is hidden
 - 🔄 The browser extension's media list naming a file after its page, as an option: in review
 - ✅ A new look, "Graphite": a theme with its own colours, icons and typeface, the main window
@@ -877,10 +878,10 @@ These ship in a later version, when they're ready.
 
 ### Bugs being looked into
 
-- 🔄 A progress window's title bar buttons not answering
+- ✅ A progress window's title bar buttons not answering
   ([#540](https://github.com/anefzaoui/misterdownloadmanager/issues/540)): a window with a title of
-  256 characters or more got the system's title bar above MDM's own; that part is fixed, in review.
-  Still to find: whether the reporter's window was one of them
+  256 characters or more got the system's title bar above MDM's own; that part is fixed,
+  and the progress window itself is gone (plan 14d)
 - 🔄 The video button still showing after it was switched off, or its site listed, in Options
   ([#532](https://github.com/anefzaoui/misterdownloadmanager/issues/532)): fix in review
 - 🔄 The browser tests: the video button's focus case ran after the one that turns the button
@@ -955,7 +956,7 @@ These ship in a later version, when they're ready.
   ([#354](https://github.com/anefzaoui/misterdownloadmanager/issues/354)): fix in review
 - 🔄 Export and Import for the sites the download button stays off
   ([#424](https://github.com/anefzaoui/misterdownloadmanager/issues/424)): fix in review
-- 🔄 Videos in the progress window: no percentage when the size isn't known, and the real file
+- 🔄 Videos in a download's details: no percentage when the size isn't known, and the real file
   size at the end: fix in review
 - 🔄 X (Twitter) videos from the media list named after the tab instead of a random file name
   ([#493](https://github.com/anefzaoui/misterdownloadmanager/issues/493)): fix in review

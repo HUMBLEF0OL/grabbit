@@ -590,7 +590,7 @@ pub fn pill(running: &[(f64, Option<f64>)], narrow: bool) -> Pill {
 }
 
 /// Stop asks first (Keep downloading, Stop anyway): a running file download whose server can't
-/// resume (as the progress window's `stop_asks_first`).
+/// resume.
 pub fn cant_resume(i: &Item) -> bool {
     i.live.is_some()
         && i.resumable == Some(false)
@@ -600,7 +600,7 @@ pub fn cant_resume(i: &Item) -> bool {
         && !i.past_last_byte()
 }
 
-/// What the Done window's background look found for a finished download (plan 14a's main-file
+/// What the background look (`dialogs::look_done`) found for a finished download (plan 14a's main-file
 /// cache): its main file, a folder without one, its file gone, its folder gone too.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MainFile {

@@ -56,8 +56,7 @@ pub struct TorrentAdd {
     /// The queue it waits in, chosen already (a paired device's, #141); None: Download Later
     /// asks as it does for any download.
     pub queue: Option<usize>,
-    /// Added unattended (a paired device, an RSS rule): no progress window when it starts, and
-    /// the list's view, search, selection and dock stay as they are.
+    /// Added unattended (a paired device, an RSS rule): the list's view, search, selection and dock stay as they are.
     pub quiet: bool,
 }
 

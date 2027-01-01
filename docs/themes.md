@@ -138,7 +138,7 @@ focus = "ring"
   `menu.shortcut`, `toolbar.checked`, `button.danger`, `button.danger.text`, `banner.error`,
   `banner.info`, `banner.warning`, `glow`, `button.accent.top` and `progress.bar.end` (`glow`,
   `button.accent.top` and `progress.bar.end` are transparent unless a theme sets them: no glow,
-  a flat face). A download window's strip uses `strip.accent` (its track while a file is
+  a flat face). The strip in a download's details uses `strip.accent` (its track while a file is
   checked or a video joined, and the stripes between the fill while a debrid service downloads
   a torrent first), `strip.error` and `strip.error.hatch`.
 - **`font`** — a font Grabbit carries, for every text: `"geist"` (Geist, as the Graphite theme has it).

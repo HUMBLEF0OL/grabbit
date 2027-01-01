@@ -37,8 +37,7 @@ param(
   # tools/shots/make.py): <what> is a /show argument (options:connection), "@main" (the main
   # window), "@menu:<show argument>" (a menu: every window of ours, composed), or
   # "@download:<path>" (Download File Info for the lab server's <path>, as a browser hands it),
-  # "@add:<path>" (the Add window holding the lab server's <path>, not the clipboard's links),
-  # or "@complete:<path>" (the Download complete window once that small file is in).
+  # or "@add:<path>" (the Add window holding the lab server's <path>, not the clipboard's links).
   # With -Torrent, "@torrent" is its Add torrent window. "a+b" runs /show a first, then shoots b
   # ("theme:graphite+@main").
   [string[]]$Show = @(),
@@ -115,9 +114,8 @@ function Blank([string]$file) {
   } finally { $bmp.Dispose() }
 }
 function Shot([int]$procId, [string]$title, [string]$name, [switch]$All) {
-  # A progress window's title starts with its percentage, which changes as it downloads: match
-  # what follows it. Wildcard characters in a title are taken literally.
-  $title = [WildcardPattern]::Escape($title) -replace '^\d+(\.\d+)?% ', '*'
+  # Wildcard characters in a title are taken literally.
+  $title = [WildcardPattern]::Escape($title)
   # -All: every window of ours composed (a menu over the main window), not one by its title.
   $by = if ($All) { @{} } else { @{ Title = $title } }
   # A window off the screens can take a moment to paint: shot again until its client area isn't
@@ -196,14 +194,8 @@ try {
     & $Exe /d "$base/gen/$($f[1])/$($f[0])$($f[2])" /p "$work\Downloads" /n
     Start-Sleep -Milliseconds 400
   }
-  # Let the small ones finish; close the dialogs they open (Download complete, progress), never
-  # the main window.
-  for ($i = 0; $i -lt 25; $i++) {
-    Start-Sleep 1
-    [DS]::Of([uint32]$app.Id) | Where-Object { $_.Value -notlike "Grabbit*" } |
-      ForEach-Object { [DS]::PostMessage($_.Key, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
-  }
-  Start-Sleep 2
+  # Let the small ones finish (no window opens for them).
+  Start-Sleep 27
   $main = @(Titles $app.Id | Where-Object { $_ -like "Grabbit*" })[0]
 
   # Each window opened by name through the app's own command line (/show, mdm_ipc), so no
@@ -216,7 +208,9 @@ try {
     # arrive (mdm_ipc::parse_args lower-cases them).
     "add-url" = "add:$base/gen/4m/project-report-2026.pdf"; "speed-limiter" = "speedlimit+@main"; "scheduler" = "scheduler+@main"
     "options-connection" = "options:connection+@main"; "options-remote" = "options:remote+@main"; "grabber" = "grabber"
-    "progress" = "progress"
+    # A download's details under the list, with made-up downloads (/show dock:<state>).
+    "progress" = "dock:running+@main"; "progress-video" = "dock:video+@main"
+    "progress-torrent" = "dock:torrent+@main"; "progress-torrent-details" = "dock:torrent:peers+@main"
   }
   if ($Torrent -and (Want "add-torrent")) {
     $before = @(Titles $app.Id)
@@ -231,8 +225,9 @@ try {
   foreach ($name in $windows.Keys) {
     if (-not (Want $name)) { continue }
     # Options is a page of the main window (plan 11a), the Scheduler and the Speed limiter
-    # sections of it (11b): "options:x+@main", "scheduler+@main" and "speedlimit+@main" open it
-    # there, and the main window is the shot; /show downloads shows the list again after.
+    # sections of it (11b), a download's details a part of it (14c): "options:x+@main",
+    # "scheduler+@main", "speedlimit+@main" and "dock:x+@main" open it there, and the main window
+    # is the shot; /show downloads shows the list again after.
     if ($windows[$name] -like "*+@main") {
       & $Exe /show ($windows[$name] -replace "\+@main$", "")
       Start-Sleep -Milliseconds 1500
@@ -292,21 +287,6 @@ try {
       $copy = Join-Path $work (Split-Path -Leaf $Torrent)
       if (-not (Test-Path $copy)) { Copy-Item (Resolve-Path $Torrent).Path $copy }
       & $Exe $copy
-    } elseif ($what -like "@complete:*") {
-      # A small download, silent: the shot is its Done window ("Done: <name>", plan 13d) once
-      # it's done.
-      & $Exe /d "$base/$($what.Substring(10))" /p "$work\Downloads" /n
-      $t = $null
-      for ($i = 0; $i -lt 75 -and -not $t; $i++) {
-        Start-Sleep -Milliseconds 200
-        $t = @(Titles $app.Id | Where-Object { $before -notcontains $_ -and $_ -like "Done: *" })[0]
-      }
-      if (-not $t) { Write-Warning "${name}: no Done window"; continue }
-      Start-Sleep -Milliseconds 1500
-      Shot $app.Id $t $name
-      @(Titles $app.Id | Where-Object { $before -notcontains $_ }) | ForEach-Object { Close-Ours $app.Id ([WildcardPattern]::Escape($_)) }
-      Start-Sleep -Milliseconds 600
-      continue
     } elseif ($what -like "@download:*") {
       # As a browser hands it over: no /n, so Download File Info asks.
       & $Exe /d "$base/$($what.Substring(10))"

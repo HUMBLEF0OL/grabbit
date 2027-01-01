@@ -1,6 +1,6 @@
 //! IDM's small dialogs as separate OS windows, laid out to the pixel from
-//! notes/ui-spec/dialogs.md: "Enter new address to download", "Download File Info",
-//! "Download complete". All coordinates below are client pixels from the spec.
+//! notes/ui-spec/dialogs.md: "Enter new address to download", "Download File Info"; and a
+//! finished download's files (its main file, its Open menu). All coordinates below are client pixels from the spec.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -128,8 +128,8 @@ fn keep_placed(ctx: &egui::Context, key: egui::Id, title: &str, shown: bool) {
         egui::pos2(r as f32, b as f32),
     );
     let placed = ctx.data(|d| d.get_temp::<egui::Vec2>(size_key));
-    // Not shown yet, the window found by the title is ours only while hidden (a progress window
-    // may share its title with one on the screen). Shown, it is moved again only when a new
+    // Not shown yet, the window found by the title is ours only while hidden (another window
+    // may share its title). Shown, it is moved again only when a new
     // scale resized it; not when the user moved it.
     if (!shown && visible) || (shown && placed.is_some_and(|s| s == at.size())) {
         return;
@@ -203,7 +203,7 @@ pub fn follow_scale(ctx: &egui::Context, vid: ViewportId, key: egui::Id, shown: 
     changed
 }
 
-/// Window chrome shared by every dialog and the progress window: the caption's theme, and when
+/// Window chrome shared by every dialog: the caption's theme, and when
 /// the window may be seen. winit gives a new window the *system* theme, so windows are created
 /// hidden (`hidden_builder`), get their theme on the first frame and are shown on the next,
 /// already right — no dark flash. The theme is re-sent whenever the wish changes. Call every
@@ -260,7 +260,7 @@ pub fn keep_theme(
     // didn't give it the foreground (#208: Download File Info behind the browser that asked for
     // it). Not in off-screen test runs, whose windows stay out of the way. Elsewhere the window
     // manager places a new window and decides on its focus; an app has no say there.
-    // Looked for in a few frames at most (its title may change meanwhile: a progress window's).
+    // Looked for in a few frames at most (its title may change meanwhile).
     {
         const TRIES: u32 = 30;
         let tries = ctx.data(|d| d.get_temp::<u32>(front_key).unwrap_or(0));
@@ -376,47 +376,12 @@ pub(crate) fn question<T>(
     dialog_window(ctx, id, title, client, minimize, bg, Kind::Question, body)
 }
 
-/// News that must not go unseen (Download complete, as IDM shows it): a `window` shown above
-/// every other program's while `on_top`, without taking the keyboard focus from the one being
-/// typed in. The caller drops `on_top` once it has been clicked (`notice_seen`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn notice<T>(
-    ctx: &egui::Context,
-    id: &str,
-    title: &str,
-    client: [f32; 2],
-    minimize: bool,
-    bg: egui::Color32,
-    on_top: bool,
-    body: impl FnMut(&mut Ui, Pos2) -> Outcome<T>,
-) -> Outcome<T> {
-    dialog_window(
-        ctx,
-        id,
-        title,
-        client,
-        minimize,
-        bg,
-        Kind::Notice { on_top },
-        body,
-    )
-}
-
-/// Whether notice `id` has the keyboard focus (it was clicked, or activated): seen.
-pub(crate) fn notice_seen(ctx: &egui::Context, id: &str) -> bool {
-    ctx.input_for(ViewportId::from_hash_of(id), |i| i.viewport().focused) == Some(true)
-}
-
 /// How a dialog's window behaves towards the others.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Plain,
     /// Above the app's windows, taking the focus when it opens (`question`).
     Question,
-    /// Never takes the focus by itself; above every program's windows while `on_top` (`notice`).
-    Notice {
-        on_top: bool,
-    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -464,15 +429,6 @@ fn dialog_window<T>(
     builder = crate::quiet(builder.with_icon(crate::app_icon()));
     if modal {
         builder = builder.with_always_on_top();
-    }
-    if let Kind::Notice { on_top } = kind {
-        // Shown without activating it (winit: SW_SHOWNOACTIVATE), and the level always given,
-        // so that dropping `on_top` turns topmost off (a missing level changes nothing).
-        builder = builder.with_active(false).with_window_level(if on_top {
-            egui::WindowLevel::AlwaysOnTop
-        } else {
-            egui::WindowLevel::Normal
-        });
     }
     if let Some(p) = place(ctx, key, shown) {
         builder = builder.with_position(p);
@@ -530,7 +486,7 @@ fn dialog_window<T>(
         let want = [shown[0], shown[1] + if drawn { 1e6 } else { 0.0 }];
         if rescaled || ctx.data(|d| d.get_temp::<[f32; 2]>(framed)) != Some(want) {
             if drawn {
-                if let Some(h) = crate::win32::thin_frame(title, shown, scale, None) {
+                if let Some(h) = crate::win32::thin_frame(title, shown, scale) {
                     ctx.data_mut(|d| {
                         d.insert_temp(framed, want);
                         d.insert_temp(key.with("hwnd"), h);
@@ -1659,58 +1615,10 @@ fn start_probe(
     probe
 }
 
-// ---- Download complete: the Done window (plan 13; its layout in progress_view.rs) -----------
+// ---- a finished download: its files, its main file, its Open menu ------------------------------
 
-pub struct Complete {
-    pub id: u64,
-    pub path: PathBuf,
-    pub size: u64,
-    pub dont_show: bool,
-    /// What went wrong besides, in the interface language (a video's subtitles, #68): one line
-    /// under the size.
-    pub notices: Vec<String>,
-    /// Clicked (or activated) once: from then on a window like any other, no longer above every
-    /// program's (it shows above them until then, as IDM's does: #77).
-    pub seen: bool,
-    /// Open was pressed (or a file chosen in its menu): that file is looked for and handed to its
-    /// program off the window's thread (#743); the box closes when it opened, says why under the
-    /// card when the file is gone, and stays (for Open folder) when it didn't open.
-    opening: Option<(PathBuf, crate::launch::Asked<PathBuf, Opened>)>,
-    /// The file was dragged out of the box to a place MDM couldn't learn (upstream issue 869):
-    /// Open and Open folder say so.
-    pub moved_away: bool,
-    /// What Open and its menu offer.
-    opens: Opens,
-    /// What Open folder does.
-    folder_act: FolderAct,
-    /// Why Open found nothing (the main file was moved or deleted): said under the card, Open
-    /// greyed and Open folder the default (plan 13a, board 14).
-    gone: Option<String>,
-    /// Why a file chosen in the menu couldn't open (gone): said, Open left as it is.
-    picked_gone: Option<String>,
-    /// What is looked for off the window's thread once the box is made (its files, whether its
-    /// main file and folder are there); None once it came.
-    looking: Option<Arc<Mutex<Option<Looked>>>>,
-    /// The folder Open folder shows wasn't there when the box was made: Open folder keeps the
-    /// box (it looks again, and says so when it is still gone).
-    folder_gone: bool,
-    /// When the box was made: it stays hidden a moment for its look ([`done_shown`]).
-    made: std::time::Instant,
-}
-
-/// How long the Done window waits for its look before it shows without it.
-const DONE_LOOK_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// Whether the Done window shows, and whether Enter presses its filled button, while its look
-/// is still `looking` after `waited`: hidden until the look came or [`DONE_LOOK_WAIT`] passed
-/// (its stand-in, a file alone, could be the wrong layout); shown without it, Enter waits for it
-/// (it could open the wrong thing).
-fn done_shown(looking: bool, waited: std::time::Duration) -> (bool, bool) {
-    (!looking || waited >= DONE_LOOK_WAIT, !looking)
-}
-
-/// What the Done window learns off its thread once it is made (plan 13a); the list's main-file
-/// cache too (plan 14a).
+/// What a look at a finished download finds, off the window's thread (plan 13a): for the list's
+/// main-file cache and the dock's Open menu (plan 14).
 pub(crate) struct Looked {
     /// Where it looked (the download's place then: a drag out may have moved it since).
     pub(crate) at: PathBuf,
@@ -1771,16 +1679,6 @@ pub(crate) fn folder_gone_text(dir: &Path) -> String {
     )
 }
 
-/// How a Download complete's Open went, on the thread that looked.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Opened {
-    Yes,
-    /// The file isn't where it was saved: why, in the interface language.
-    Gone(String),
-    /// It is there but didn't open (the reason was told).
-    Failed,
-}
-
 /// What Open folder does (plan 13a).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FolderAct {
@@ -1811,7 +1709,7 @@ pub fn main_file(files: &[(PathBuf, u64)]) -> Option<&PathBuf> {
 }
 
 /// What Open and Open folder act on for a download saved at `path` (`files`: a folder
-/// download's, [`Complete::files`]): the main file, opened by Open, and Open folder's act. A file
+/// download's): the main file, opened by Open, and Open folder's act. A file
 /// alone is its own main file; a folder without one opens itself (not its parent, plan 13a).
 pub fn done_targets(path: &Path, files: Option<&[(PathBuf, u64)]>) -> (Option<PathBuf>, FolderAct) {
     let main = match files {
@@ -1825,19 +1723,18 @@ pub fn done_targets(path: &Path, files: Option<&[(PathBuf, u64)]>) -> (Option<Pa
     (main, act)
 }
 
-/// Why a download's file can't open in Download complete: it isn't where it was saved (plan 13a,
-/// board 14).
+/// Why a download's file can't open: it isn't where it was saved (plan 13a, board 14).
 pub(crate) fn gone_text(path: &Path) -> String {
     let name = crate::i18n::isolate(&path.file_name().unwrap_or_default().to_string_lossy());
     let folder = crate::i18n::isolate(&display_path(path.parent().unwrap_or(path)));
     crate::i18n::fmt(
-        // i18n: Download complete, under the folder: the downloaded file is gone; {file} = its name, {folder} = where it was saved
+        // i18n: under a finished download: its file is gone; {file} = its name, {folder} = where it was saved
         crate::i18n::t("{file} isn't in {folder} any more. It was moved, renamed or deleted."),
         &[("file", &name), ("folder", &folder)],
     )
 }
 
-/// How the Done window's Open menu names file `f` of a download saved at `dir`: its name, or
+/// How the Open menu names file `f` of a download saved at `dir`: its name, or
 /// its path inside `dir` when another of `listed` has the same name (CD1\01.flac, CD2\01.flac).
 fn menu_name(f: &Path, dir: &Path, listed: &[(PathBuf, u64)]) -> String {
     let twins = listed
@@ -1855,7 +1752,7 @@ fn menu_name(f: &Path, dir: &Path, listed: &[(PathBuf, u64)]) -> String {
 }
 
 /// What a finished download's Open and its menu offer, from its files: what Open opens, the
-/// largest ones, how many more (the Done window, and the dock: plan 14c).
+/// largest ones, how many more (the dock: plan 14c).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Opens {
     /// Saved as a folder (a torrent of several files, a gallery): the menu lists files.
@@ -1941,7 +1838,7 @@ impl Opens {
             }
             if self.more > 0 {
                 let line = crate::i18n::fmt(
-                    // i18n: Download complete's Open file menu: the files not listed; {count} = how many
+                    // i18n: a finished download's Open menu: the files not listed; {count} = how many
                     crate::i18n::t("{count} more in the folder"),
                     &[("count", &crate::i18n::integer(self.more as u64))],
                 );
@@ -1993,635 +1890,9 @@ pub(crate) fn drag_out(ctx: &egui::Context, title: &str, id: u64, path: &Path) {
     }
 }
 
-/// What a press of Download complete's menu opener (the ▾, or Open file) does: None nothing,
-/// Some(by_keys) opens the menu. A pointer click opens it, unless that press just closed it
-/// (`closed_it`: it toggles off); keys (Alt+O, Enter, Space) open it only while it is closed
-/// (an open menu's keys are its own).
-fn opener_press(menu_open: bool, by_pointer: bool, closed_it: bool) -> Option<bool> {
-    if by_pointer {
-        (!closed_it).then_some(false)
-    } else {
-        (!menu_open).then_some(true)
-    }
-}
-
-/// A footer button's job in Download complete.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DoneAct {
-    Open,
-    Menu,
-    Folder,
-    Close,
-}
-
-/// The ▾ part of a split button: 28 wide (board 5: 8, the 10-point chevron, 8 and its borders),
-/// its chevron centred.
-const DONE_CARET_W: f32 = 28.0;
 /// How wide a file's name may be in the Open menu before it is cut in the middle: the menu
 /// then stays about 228 wide with the sizes (board 5).
 const DONE_MENU_NAME_W: f32 = 120.0;
-
-/// A part of the Done window's footer, left to right (plan 13d, boards 5, 7, 13, 14): its label
-/// (empty: the ▾, named by `tip`), look and job; `joined`: drawn against the part before it, one
-/// split button; `enter`: Enter presses it; its access letter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DonePart {
-    label: &'static str,
-    kind: ButtonKind,
-    act: DoneAct,
-    joined: bool,
-    enter: bool,
-    mnemonic: Option<usize>,
-    tip: &'static str,
-}
-
-/// The Done window's footer (plan 13a's three cases, 13d's look): with a main file (or one
-/// file), Open | ▾ filled, Open folder, Close; the file gone, Open greyed and Open folder filled;
-/// a folder without a main file, Open folder filled, Open file | ▾ (greyed without `files`),
-/// Close. The filled one takes Enter.
-fn done_footer(main: bool, can_open: bool, files: bool) -> Vec<DonePart> {
-    use ButtonKind::{Accent, Disabled, Normal};
-    let on = |yes: bool, kind| if yes { kind } else { Disabled };
-    let part = |label, kind, act| DonePart {
-        label,
-        kind,
-        act,
-        joined: false,
-        enter: false,
-        mnemonic: None,
-        tip: "",
-    };
-    let caret = |kind, tip| DonePart {
-        joined: true,
-        tip,
-        ..part("", kind, DoneAct::Menu)
-    };
-    let folder = |filled: bool| DonePart {
-        enter: filled,
-        mnemonic: Some(5),
-        // i18n: verb: shows the downloaded file in its folder
-        ..part(
-            crate::i18n::mark("Open folder"),
-            if filled { Accent } else { Normal },
-            DoneAct::Folder,
-        )
-    };
-    // i18n: verb: closes this window
-    let close = part(crate::i18n::mark("Close"), Normal, DoneAct::Close);
-    if main {
-        let open = DonePart {
-            enter: can_open,
-            mnemonic: Some(0),
-            // i18n: verb: opens the downloaded file
-            ..part(
-                crate::i18n::mark("Open"),
-                on(can_open, Accent),
-                DoneAct::Open,
-            )
-        };
-        if !can_open {
-            // The file gone (board 14): Open greyed alone, no arrow beside it.
-            return vec![open, folder(true), close];
-        }
-        // i18n: Download complete: the arrow beside Open: the largest files and Open with...
-        let more = crate::i18n::mark("More ways to open");
-        vec![open, caret(Accent, more), folder(false), close]
-    } else {
-        let file = DonePart {
-            mnemonic: Some(0),
-            // i18n: Download complete of a folder without a main file: a menu of its largest files
-            ..part(
-                crate::i18n::mark("Open file"),
-                on(files, Normal),
-                DoneAct::Menu,
-            )
-        };
-        // i18n: the Done window, the arrow beside Open file: a menu of the folder's largest files
-        let choose = crate::i18n::mark("Choose a file to open");
-        vec![folder(true), file, caret(on(files, Normal), choose), close]
-    }
-}
-
-/// A line of Download complete's Open menu: one of the largest files, Open with..., or the
-/// greyed "N more in the folder".
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DonePick {
-    File(usize),
-    With,
-    Info,
-}
-
-impl Complete {
-    /// `files` lists a folder download's (path, size) and returns None when `path` is the file;
-    /// it may read the disk, so it runs off the window's thread, with the look at whether the
-    /// main file is there: the box shows a file gone from its first frames (plan 13a, board 14).
-    pub fn new(
-        id: u64,
-        path: PathBuf,
-        size: u64,
-        notices: Vec<String>,
-        moved_away: bool,
-        files: impl FnOnce() -> Option<Vec<(PathBuf, u64)>> + Send + 'static,
-    ) -> Self {
-        let slot = Arc::new(Mutex::new(None));
-        let (put, at) = (slot.clone(), path.clone());
-        crate::launch::spawn("done window", move || {
-            let looked = look_done(at, moved_away, files);
-            *put.lock().unwrap_or_else(|e| e.into_inner()) = Some(looked);
-        });
-        let mut c = Complete {
-            id,
-            path: path.clone(),
-            size,
-            dont_show: false,
-            notices,
-            seen: false,
-            opening: None,
-            moved_away,
-            opens: Opens::default(),
-            folder_act: FolderAct::Select(path),
-            gone: None,
-            picked_gone: None,
-            looking: Some(slot),
-            folder_gone: false,
-            made: std::time::Instant::now(),
-        };
-        // Until the look comes: a file alone (the box is hidden its first frame anyway).
-        c.set_files(None);
-        c
-    }
-
-    /// Its files known (`files`: a folder download's; None: `path` is the file): what Open and
-    /// Open folder act on, and the menu's largest files.
-    fn set_files(&mut self, files: Option<Vec<(PathBuf, u64)>>) {
-        self.folder_act = done_targets(&self.path, files.as_deref()).1;
-        self.opens = Opens::of(&self.path, files);
-    }
-
-    /// The look started by [`Complete::new`] taken in once it came: true then.
-    fn take_look(&mut self) -> bool {
-        let Some(slot) = &self.looking else {
-            return false;
-        };
-        // Counted before the take: alone with the slot, the thread is over (it put its answer
-        // there first, or never will: no thread, or it panicked).
-        let over = Arc::strong_count(slot) == 1;
-        let got = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let Some(got) = got else {
-            if over {
-                // Nothing will come: the file-alone stand-in stays.
-                self.looking = None;
-            }
-            return false;
-        };
-        self.looking = None;
-        let mut files = got.files;
-        if got.at == self.path {
-            self.gone = self.gone.take().or(got.gone);
-            self.folder_gone = got.folder_gone;
-        } else if let Some(files) = &mut files {
-            // Dragged out and moved meanwhile: its files went with it (what was there or not
-            // is stale).
-            for (f, _) in files.iter_mut() {
-                follow(f, &got.at, &self.path);
-            }
-        }
-        self.set_files(files);
-        true
-    }
-
-    /// Its file (or folder) was dragged out and moved to `to`: the box follows it.
-    pub fn moved_to(&mut self, to: PathBuf) {
-        let from = std::mem::replace(&mut self.path, to.clone());
-        self.opens.moved(&from, &to);
-        match &mut self.folder_act {
-            FolderAct::Select(f) | FolderAct::Open(f) => follow(f, &from, &to),
-        }
-        self.moved_away = false;
-        self.gone = None;
-        self.picked_gone = None;
-        self.folder_gone = false;
-    }
-
-    pub fn show(&mut self, ctx: &egui::Context) -> Outcome<()> {
-        use crate::progress::view;
-        let id = format!("complete-{}", self.id);
-        self.seen |= notice_seen(ctx, &id);
-        // ponytail: polled, as the look has no window to wake when it is made.
-        if !self.take_look() && self.looking.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
-        }
-        let (shown, enter_ok) = done_shown(self.looking.is_some(), self.made.elapsed());
-        if !shown {
-            return Outcome::Open;
-        }
-        // Plan 13d (boards 5, 7, 13, 14): the progress window's layout language. The name row
-        // (dragged out, Ctrl+C), "Done" with the size, the strip whole, the number of files, the
-        // facts (Saved to, Main file), the check box, the footer.
-        // A file gone since (Open found nothing, or it was dragged out to a place Grabbit can't
-        // follow): why, under Saved to before the notices, and Open greyed (plan 13a, board 14).
-        let reason = self
-            .gone
-            .clone()
-            .or_else(|| self.moved_away.then(|| moved_away_here(&self.path)));
-        let can_open = reason.is_none();
-        let lines: Vec<String> = reason
-            .iter()
-            .chain(
-                self.picked_gone
-                    .iter()
-                    .filter(|g| Some(*g) != reason.as_ref()),
-            )
-            .chain(&self.notices)
-            .cloned()
-            .collect();
-        let main = self.opens.main.clone();
-        // A folder's Main file row (a file alone is its own main file: no row).
-        let main_name = main.as_ref().filter(|_| self.opens.folder).map(|m| {
-            m.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        });
-        let files = self.opens.count();
-        // The reason and the notices wrap in up to two lines each; the window grows for them.
-        let top = view::done_facts_top(files);
-        let (check_y, footer_y, body) = view::done_layout(
-            top,
-            main_name.is_some(),
-            &view::done_line_counts(ctx, &lines),
-        );
-        let name = self
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        // The title Win32 finds the window by (its frame, the drag out, the copy).
-        let title = crate::i18n::fmt(
-            // i18n: the Done window's title: {name} the download's file (or folder) name
-            crate::i18n::t("Done: {name}"),
-            &[("name", &crate::i18n::isolate(&name))],
-        );
-        // Where it is: a folder download's own folder, a file's folder.
-        let saved = display_path(if self.opens.folder {
-            &self.path
-        } else {
-            self.path.parent().unwrap_or(&self.path)
-        });
-        // Open with...: the main file, else the largest.
-        let with_target = self.opens.with_target().cloned();
-        let menu_key = egui::Id::unique(("complete-menu", self.id));
-        let out = notice(
-            ctx,
-            &id,
-            &title,
-            [view::DONE_W, body],
-            true,
-            winui::BG(),
-            !self.seen,
-            |ui, o| {
-                let h = view::DONE_BUTTON_H;
-                // Enter: the filled button (Open, or Open folder); Escape: Close. The keys of a
-                // drag out of the name row are the drag's (Escape cancels it), not this window's
-                // (#561: the drag runs beside the window, which sees them too). The footer comes
-                // first so Tab keeps its order: the buttons, the name row, Saved to, the check
-                // box.
-                //
-                // Plan 13a, three cases ([`done_footer`]). A main file (or one file): Open | ▾
-                // (filled), Open folder, Close. No main file: Open folder (filled), Open file | ▾,
-                // Close. A file gone: Open greyed, Open folder filled. Alt+O opens (or opens the
-                // menu), Alt+F opens the folder.
-                // While the menu is open, Enter and Escape are its (they'd also press the
-                // footer's buttons: the footer reads them before the menu takes them).
-                // Tab moves the keys to the window's controls (egui moved them as the frame
-                // began): the menu closes, as nothing in it answers Tab.
-                if ui.input(|i| i.key_pressed(egui::Key::Tab))
-                    && ui.ctx().data(|d| d.get_temp::<Pos2>(menu_key)).is_some()
-                {
-                    ui.ctx().data_mut(|d| d.remove::<Pos2>(menu_key));
-                    crate::chrome::forget(ui.ctx(), &format!("complete-menu-{}", self.id));
-                }
-                let menu_open = ui.ctx().data(|d| d.get_temp::<Pos2>(menu_key)).is_some();
-                let dragging = crate::win32::dragging_out() || menu_open;
-                // The Saved to link takes Enter while it has the keys (it shows the folder): the
-                // footer's filled button doesn't run as well.
-                let link_id = egui::Id::unique(("complete-saved", self.id));
-                let link_enter = ui.ctx().memory(|m| m.has_focus(link_id))
-                    && winui::take_key(ui, egui::Key::Enter);
-                let p = ui.painter().clone();
-                let parts = done_footer(main.is_some(), can_open, !self.opens.largest.is_empty());
-                let widths: Vec<(f32, bool)> = parts
-                    .iter()
-                    .map(|b| {
-                        let w = if b.label.is_empty() {
-                            DONE_CARET_W
-                        } else {
-                            winui::footer_button_width(&p, b.label, false)
-                        };
-                        (w, b.joined)
-                    })
-                    .collect();
-                let xs = view::row_from_right(&widths);
-                let buttons: Vec<(FooterButton, egui::Rect)> = parts
-                    .iter()
-                    .zip(xs.iter().zip(&widths))
-                    .map(|(b, (x, (w, _)))| {
-                        let mut button = FooterButton::new(b.label, b.kind)
-                            .enter(b.enter && enter_ok && !dragging)
-                            .escape(b.act == DoneAct::Close && !dragging);
-                        if b.label.is_empty() {
-                            // The ▾: its menu (screen readers read its tip as its name).
-                            button = button.tip(true, b.tip);
-                        }
-                        // An open menu's letters are its own (Alt+W: Open with...): the
-                        // footer's Alt+O and Alt+F wait until it closes.
-                        // Its look still pending (after the short wait): held as Enter is.
-                        if let Some(at) = b.mnemonic.filter(|_| !menu_open && enter_ok) {
-                            button = button.mnemonic(at);
-                        }
-                        (button, r(o, *x, footer_y, *w, h))
-                    })
-                    .collect();
-                let (pressed, resps) = winui::buttons_at(ui, &buttons);
-                for (i, part) in parts.iter().enumerate().skip(1) {
-                    if part.joined {
-                        winui::join_buttons(
-                            ui,
-                            (&resps[i - 1], parts[i - 1].kind),
-                            (&resps[i], part.kind),
-                        );
-                    }
-                    if part.label.is_empty() {
-                        winui::button_chevron(ui, &resps[i], part.kind);
-                        resps[i].ctx.accesskit_node_builder(resps[i].id, |n| {
-                            n.set_has_popup(egui::accesskit::HasPopup::Menu);
-                            n.set_expanded(menu_open);
-                        });
-                    }
-                }
-                let pressed = pressed.map(|i| parts[i].act);
-                let (mut open, mut folder, close) = (
-                    pressed == Some(DoneAct::Open),
-                    pressed == Some(DoneAct::Folder),
-                    pressed == Some(DoneAct::Close),
-                );
-                let mut with = false;
-                let mut picked: Option<PathBuf> = None;
-
-                // The Open menu (a window of its own: it runs past this one): under the split
-                // button that opens it (the ▾, or Open file | ▾).
-                let menu_id = format!("complete-menu-{}", self.id);
-                let opener = parts
-                    .iter()
-                    .zip(&resps)
-                    .filter(|(b, _)| b.act == DoneAct::Menu)
-                    .map(|(_, resp)| resp.rect)
-                    .reduce(|a, b| a.union(b))
-                    .unwrap_or(egui::Rect::NOTHING);
-                // Where a press closed a menu (`chrome::popup`): a click on the opener that just
-                // closed its menu leaves it closed; between presses the point is forgotten, as
-                // `winui::opener_click` does.
-                let dismissed = crate::chrome::dismissed_at_key(ui.ctx());
-                let (down, released) =
-                    ui.input(|i| (i.pointer.any_down(), i.pointer.any_released()));
-                let dismissed_at = ui.ctx().data(|d| d.get_temp::<Pos2>(dismissed));
-                let closed_it = released && dismissed_at.is_some_and(|at| opener.contains(at));
-                if closed_it || (dismissed_at.is_some() && !down && !released) {
-                    ui.ctx().data_mut(|d| d.remove::<Pos2>(dismissed));
-                }
-                let opened_by_keys = (pressed == Some(DoneAct::Menu))
-                    .then(|| opener_press(menu_open, released, closed_it))
-                    .flatten();
-                if let Some(by_keys) = opened_by_keys {
-                    ui.ctx()
-                        .data_mut(|d| d.insert_temp(menu_key, opener.right_bottom()));
-                    if by_keys {
-                        // Its first item highlighted; the Space that opened it (egui clicks a
-                        // focused button on Space) isn't also the menu's, which would run it.
-                        crate::chrome::start_keyboard(ui.ctx(), &menu_id);
-                        winui::take_key(ui, egui::Key::Space);
-                    }
-                }
-                if let Some(at) = ui.ctx().data(|d| d.get_temp::<Pos2>(menu_key)) {
-                    use crate::chrome::PopupResult;
-                    // A file is picked once the last one opened (or didn't).
-                    let can_pick = self.opening.is_none();
-                    let entries = self.opens.menu(
-                        &p,
-                        &self.path,
-                        (can_pick, can_open),
-                        DonePick::File,
-                        (DonePick::With, DonePick::Info),
-                    );
-                    let hint = |c: &DonePick| match c {
-                        DonePick::File(n) => self.opens.menu_size(*n),
-                        DonePick::With | DonePick::Info => None,
-                    };
-                    // Its right edge under the split button's, 4 below it (board 5): `at` is
-                    // the opener's bottom-right.
-                    let kind = crate::chrome::MenuKind::Context;
-                    let width = crate::chrome::popup_width(ui.ctx(), kind, &entries, &hint);
-                    let at = egui::pos2(at.x - width, at.y + 4.0);
-                    let done =
-                        match crate::chrome::popup(ui.ctx(), kind, &menu_id, at, &entries, &hint) {
-                            PopupResult::Open | PopupResult::Neighbor(_) => false,
-                            PopupResult::Chosen(DonePick::File(n)) => {
-                                picked = self.opens.largest.get(n).map(|f| f.0.clone());
-                                true
-                            }
-                            PopupResult::Chosen(DonePick::With) => {
-                                with = true;
-                                true
-                            }
-                            PopupResult::Chosen(DonePick::Info) | PopupResult::Dismissed => true,
-                        };
-                    if done {
-                        ui.ctx().data_mut(|d| d.remove::<Pos2>(menu_key));
-                    } else if opened_by_keys.is_some() {
-                        // The opener lets go of the keys while its menu is open: Enter, Space
-                        // and the arrows are the menu's (a focused button would take Enter and
-                        // click again on Space). The popup noted it above and gives it back on
-                        // Escape.
-                        ui.ctx().memory_mut(|m| {
-                            if let Some(f) = m.focused() {
-                                m.surrender_focus(f);
-                            }
-                        });
-                    }
-                }
-                if open && picked.is_none() {
-                    picked = main.clone();
-                }
-                open |= picked.is_some();
-
-                // The name row (board 13): the file is dragged out of it ([`drag_out`]). With the
-                // keys, Ctrl+C copies the file as Explorer's Copy does.
-                let row = view::name_row(
-                    ui,
-                    o,
-                    view::NAME_W,
-                    (&name, self.opens.folder, true),
-                    egui::Id::unique(("drag-out", self.id)),
-                );
-                if row.drag_started() {
-                    drag_out(ui.ctx(), &title, self.id, &self.path);
-                }
-                // Windows reports Ctrl+C (and Ctrl+Insert) as Copy. Beside the window: the
-                // clipboard may wait for its owner.
-                if row.has_focus()
-                    && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)))
-                {
-                    let (title, file, wake) = (title.clone(), self.path.clone(), ui.ctx().clone());
-                    crate::launch::spawn("copy file", move || {
-                        if let Err(e) = crate::win32::copy_file_to_clipboard(&title, &file) {
-                            // The reason for the log; the person gets one sentence of ours.
-                            tracing::warn!("copy file: {}", e.why);
-                            let name = crate::i18n::isolate(
-                                &file.file_name().unwrap_or_default().to_string_lossy(),
-                            );
-                            let template = if e.in_use {
-                                // i18n: Ctrl+C in the Done window failed: another program kept the clipboard; {file} the file's name
-                                crate::i18n::t(
-                                    "{file} could not be copied: another program is using the clipboard.",
-                                )
-                            } else {
-                                // i18n: Ctrl+C in the Done window failed; {file} the file's name
-                                crate::i18n::t("{file} could not be copied to the clipboard.")
-                            };
-                            tell(
-                                // i18n: title of the message when Ctrl+C in the Done window could not copy the file
-                                crate::i18n::mark("Copy"),
-                                crate::i18n::fmt(template, &[("file", &name)]),
-                            );
-                            wake.request_repaint();
-                        }
-                    });
-                }
-                let look = view::done_view(self.size, files);
-                if let Some(strip) = &look.strip {
-                    view::paint_state(ui, &p, o, &look, strip);
-                }
-                // Saved to shows the download in its folder, as Open folder does.
-                let link =
-                    view::done_facts(ui, o, top, &saved, &lines, main_name.as_deref(), link_id);
-                folder |= link.clicked() || link_enter;
-                winui::checkbox(
-                    ui,
-                    o + vec2(view::DONE_EDGE, check_y + 1.0),
-                    &mut self.dont_show,
-                    // i18n: the Done window's check box: don't show it when the next download finishes
-                    "Don't show this window again",
-                    true,
-                );
-
-                // A file that can't open says why (the box stays for Open folder). Looked for and
-                // handed over off the window's thread (upstream issue 743): the box closes once it
-                // opened.
-                let opened = self
-                    .opening
-                    .as_ref()
-                    .and_then(|(k, a)| a.answer(k).map(|v| (k.clone(), v)));
-                if opened.is_some() {
-                    self.opening = None;
-                }
-                // The main file gone greys Open; another file of the menu gone is only said.
-                if let Some((k, Opened::Gone(why))) = &opened {
-                    if main.as_ref() == Some(k) {
-                        self.gone = Some(why.clone());
-                    } else {
-                        self.picked_gone = Some(why.clone());
-                    }
-                }
-                let opened = opened.map(|(_, v)| v);
-                if let Some(target) = picked.filter(|_| open && self.opening.is_none()) {
-                    let opening = crate::launch::Asked::default();
-                    let moved_away = self.moved_away;
-                    let _ = opening.get(
-                        &target,
-                        std::time::Duration::MAX,
-                        std::time::Duration::ZERO,
-                        Some(ui.ctx()),
-                        move |p: &PathBuf| {
-                            // Only a file surely not there is "gone"; one that can't be looked at
-                            // (access denied, a share that dropped) says why.
-                            match p.try_exists() {
-                                Ok(false) => {
-                                    return Opened::Gone(if moved_away {
-                                        moved_away_here(p)
-                                    } else {
-                                        gone_text(p)
-                                    });
-                                }
-                                Err(e) => {
-                                    let name = crate::i18n::isolate(
-                                        &p.file_name().unwrap_or_default().to_string_lossy(),
-                                    );
-                                    tell(
-                                        crate::i18n::mark("Open"),
-                                        crate::i18n::fmt(
-                                            crate::i18n::t("{file} could not be opened: {error}"),
-                                            &[("file", &name), ("error", &e.to_string())],
-                                        ),
-                                    );
-                                    return Opened::Failed;
-                                }
-                                Ok(true) => {}
-                            }
-                            if open_download_now(p, moved_away) {
-                                Opened::Yes
-                            } else {
-                                Opened::Failed
-                            }
-                        },
-                    );
-                    self.opening = Some((target, opening));
-                    self.picked_gone = None;
-                }
-                if opened == Some(Opened::Yes) {
-                    Outcome::Done(())
-                } else if let Some(target) = with_target.as_ref().filter(|_| with) {
-                    open_download_with(target, self.moved_away);
-                    Outcome::Done(())
-                } else if folder {
-                    // Looked at again beside the window (`show_in_folder_now` says when it is
-                    // still gone).
-                    match &self.folder_act {
-                        FolderAct::Select(f) => show_download_in_folder(f, self.moved_away),
-                        // Looked at beside the window: a folder opens, anything else (a file
-                        // after all) is shown selected in its own.
-                        FolderAct::Open(dir) => {
-                            let (dir, moved_away) = (dir.clone(), self.moved_away);
-                            crate::launch::spawn("open folder", move || {
-                                if dir.is_dir() {
-                                    crate::launch::open(dir);
-                                } else {
-                                    show_download_in_folder(&dir, moved_away);
-                                }
-                            });
-                        }
-                    }
-                    // A folder gone when the box was made: the box stays, in case it still is.
-                    if self.folder_gone {
-                        Outcome::Open
-                    } else {
-                        Outcome::Done(())
-                    }
-                } else if close {
-                    Outcome::Done(())
-                } else {
-                    Outcome::Open
-                }
-            },
-        );
-        // A menu left open isn't there when the box opens again (closed any way: a button, the
-        // title bar's ×, Alt+F4).
-        if !matches!(out, Outcome::Open) && ctx.data(|d| d.get_temp::<Pos2>(menu_key)).is_some() {
-            ctx.data_mut(|d| d.remove::<Pos2>(menu_key));
-            crate::chrome::forget(ctx, &format!("complete-menu-{}", self.id));
-        }
-        out
-    }
-}
 
 // ---- Speed Limiter settings (client 453 × 145, light) --------------------------------------
 
@@ -3448,7 +2719,7 @@ pub fn open_file(path: &Path) {
     open_download(path, false);
 }
 
-/// [`open_file`] for a download: `moved_away`, its file was dragged out of Download complete to
+/// [`open_file`] for a download: `moved_away`, its file was dragged out of the details dock to
 /// a place MDM couldn't learn (upstream issue 869), which is said when it isn't there.
 pub fn open_download(path: &Path, moved_away: bool) {
     let path = path.to_owned();
@@ -3457,7 +2728,7 @@ pub fn open_download(path: &Path, moved_away: bool) {
     });
 }
 
-/// What became of a file dragged out of Download complete (upstream issue 869), when the drop
+/// What became of a file dragged out of the details dock (upstream issue 869), when the drop
 /// target moved it (a copy or a link leaves it where it was: nothing to say).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DraggedOut {
@@ -3476,31 +2747,30 @@ pub fn dragged_out() -> Vec<(u64, PathBuf, DraggedOut)> {
     std::mem::take(&mut *DRAGGED_OUT.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Why a download's file isn't where MDM saved it, when it was dragged out of the Done window
-/// to a place MDM couldn't learn (upstream issue 869).
+/// Why a download's file isn't where MDM saved it, when it was dragged out of the details
+/// dock to a place MDM couldn't learn (upstream issue 869).
 fn moved_away_text(path: &Path) -> String {
     let name = crate::i18n::isolate(&path.file_name().unwrap_or_default().to_string_lossy());
     crate::i18n::fmt(
         crate::i18n::t(
-            "{file} was moved elsewhere by dragging it out of the Done window, and Grabbit could not learn where. Look for it where you dropped it.",
+            "{file} was moved elsewhere by dragging it out of its details, and Grabbit could not learn where. Look for it where you dropped it.",
         ),
         &[("file", &name)],
     )
 }
 
-/// [`moved_away_text`] as the Done window itself says it, under Saved to (board 14).
+/// [`moved_away_text`] as the details dock itself says it (board 14).
 fn moved_away_here(path: &Path) -> String {
     let name = crate::i18n::isolate(&path.file_name().unwrap_or_default().to_string_lossy());
     crate::i18n::fmt(
-        // i18n: the Done window, under Saved to: its file was dragged out of it to a place Grabbit can't see; {file} its name
+        // i18n: a finished download's details: its file was dragged out of them to a place Grabbit can't see; {file} its name
         crate::i18n::t("{file} was dragged out of this window. Look for it where you dropped it."),
         &[("file", &name)],
     )
 }
 
 /// [`open_download`], waited for: true when the file was handed to the system. For a thread
-/// other than the window's (Download complete asks it through `launch::Asked`: whether it
-/// failed decides whether the box stays open).
+/// other than the window's.
 pub fn open_download_now(path: &Path, moved_away: bool) -> bool {
     hand_over(path, moved_away, |p| {
         crate::win32::open_file_shell(p).map_err(|e| e.to_string())
@@ -3508,7 +2778,7 @@ pub fn open_download_now(path: &Path, moved_away: bool) -> bool {
 }
 
 /// Hand the downloaded file `path` to `hand` (which opens it, or shows a chooser for it), or say
-/// why not: moved or deleted since (dragged out of Download complete, when `moved_away`), or
+/// why not: moved or deleted since (dragged out of the details dock, when `moved_away`), or
 /// `hand`'s error. True when it was handed over. Waits for `hand`, so it runs on a thread other
 /// than the window's.
 fn hand_over(
@@ -3547,8 +2817,8 @@ pub fn show_in_folder(path: &Path) {
     show_download_in_folder(path, false);
 }
 
-/// [`show_in_folder`] for a download: `moved_away`, its file was dragged out of Download
-/// complete to a place MDM couldn't learn (upstream issue 869): when it isn't there, that is
+/// [`show_in_folder`] for a download: `moved_away`, its file was dragged out of the details
+/// dock to a place MDM couldn't learn (upstream issue 869): when it isn't there, that is
 /// said instead of opening the folder it left.
 pub fn show_download_in_folder(path: &Path, moved_away: bool) {
     let path = path.to_owned();
@@ -3600,7 +2870,7 @@ fn show_in_folder_now(path: &Path) {
 
 /// "Open with": Windows' own chooser of programs for the downloaded file `path` ("How do you
 /// want to open this file?", as Explorer shows it), or a message saying why not (moved or
-/// deleted since; dragged out of Download complete to a place MDM couldn't learn, when
+/// deleted since; dragged out of the details dock to a place MDM couldn't learn, when
 /// `moved_away`, upstream issue 869). Returns at once: the chooser is shown, and waited for, on a
 /// thread of its own, as is the look at the file (upstream issues 720, 743).
 pub fn open_download_with(path: &Path, moved_away: bool) {
@@ -4452,77 +3722,6 @@ mod tests {
         assert_eq!(main_file(&[]), None);
     }
 
-    /// Audit 13a r3: the Open menu's opener, as the app's other openers behave.
-    #[test]
-    fn the_open_menus_opener_toggles_by_pointer_and_opens_by_keys_once() {
-        // A click opens it (closed, or opened another way); the click whose press closed it
-        // leaves it closed.
-        assert_eq!(opener_press(false, true, false), Some(false));
-        assert_eq!(opener_press(true, true, true), None);
-        assert_eq!(opener_press(false, true, true), None);
-        // Keys open it, highlighted, only while closed: an open menu's Enter and Space choose.
-        assert_eq!(opener_press(false, false, false), Some(true));
-        assert_eq!(opener_press(true, false, false), None);
-    }
-
-    /// Plan 13d (boards 5, 7, 13, 14): the Done window's footer. One filled button, the one
-    /// Enter presses; Open | ▾ and Open file | ▾ joined; Close takes no Enter.
-    #[test]
-    fn the_done_windows_footer_follows_its_three_cases() {
-        let labels = |row: &[DonePart]| row.iter().map(|b| b.label).collect::<Vec<_>>();
-        let filled = |row: &[DonePart]| {
-            row.iter()
-                .filter(|b| b.kind == ButtonKind::Accent)
-                .map(|b| b.act)
-                .collect::<Vec<_>>()
-        };
-        let entered = |row: &[DonePart]| {
-            row.iter()
-                .filter(|b| b.enter)
-                .map(|b| b.act)
-                .collect::<Vec<_>>()
-        };
-        // A main file (or one file): Open | ▾ filled, Open folder, Close.
-        let row = done_footer(true, true, true);
-        assert_eq!(labels(&row), ["Open", "", "Open folder", "Close"]);
-        assert!(row[1].joined && !row[2].joined && !row[0].joined);
-        assert_eq!(row[1].act, DoneAct::Menu);
-        assert_eq!(filled(&row), [DoneAct::Open, DoneAct::Menu]);
-        assert_eq!(entered(&row), [DoneAct::Open]);
-        // The file gone (board 14): Open greyed, Open folder filled and Enter's.
-        let row = done_footer(true, false, true);
-        assert_eq!(labels(&row), ["Open", "Open folder", "Close"], "no arrow");
-        assert_eq!(row[0].kind, ButtonKind::Disabled);
-        assert_eq!(filled(&row), [DoneAct::Folder]);
-        assert_eq!(entered(&row), [DoneAct::Folder]);
-        // No main file (board 7): Open folder filled, Open file | ▾, Close.
-        let row = done_footer(false, true, true);
-        assert_eq!(labels(&row), ["Open folder", "Open file", "", "Close"]);
-        assert!(row[2].joined && !row[1].joined);
-        assert_eq!(row[1].act, DoneAct::Menu);
-        assert_eq!(filled(&row), [DoneAct::Folder]);
-        assert_eq!(entered(&row), [DoneAct::Folder]);
-        // Its files not known: nothing to choose from.
-        let row = done_footer(false, true, false);
-        assert_eq!(row[1].kind, ButtonKind::Disabled);
-        // Alt+O and Alt+F; the ▾ named for screen readers.
-        for row in [
-            done_footer(true, true, true),
-            done_footer(false, true, true),
-        ] {
-            let letter = |act| {
-                row.iter()
-                    .find(|b| b.act == act && !b.label.is_empty())
-                    .and_then(|b| b.mnemonic.map(|m| b.label.chars().nth(m)))
-            };
-            assert_eq!(letter(DoneAct::Folder), Some(Some('f')));
-            assert!(row.iter().all(|b| !b.label.is_empty() || !b.tip.is_empty()));
-            assert!(row.iter().all(|b| b.act != DoneAct::Close || !b.enter));
-        }
-        assert_eq!(done_footer(true, true, true)[0].mnemonic, Some(0));
-        assert_eq!(done_footer(false, true, true)[1].mnemonic, Some(0));
-    }
-
     /// Plan 13a: a folder download's Open opens its main file and Open folder selects it inside
     /// the folder; without one Open folder opens the folder itself, never its parent; a file
     /// alone is selected in its folder.
@@ -4550,111 +3749,42 @@ mod tests {
         );
     }
 
-    /// The box's look (`Complete::new`), waited for.
-    fn looked(c: &mut Complete) {
-        let start = std::time::Instant::now();
-        while !c.take_look() {
-            assert!(
-                start.elapsed() < std::time::Duration::from_secs(10),
-                "no look"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(c.looking.is_none());
-    }
-
-    /// Plan 13 audit: the box looks off its thread, once made, whether its file is there: a
-    /// file gone says why and greys Open before Open is pressed (board 14); a folder's files
-    /// come with the look; a folder gone with its parent makes Open folder say so.
+    /// Plan 13 audit: a finished download's look says why its file can't open; a folder's files
+    /// come with it; a folder gone with its parent is said too.
     #[test]
-    fn the_done_window_knows_a_file_is_gone_from_the_start() {
+    fn a_look_says_what_is_gone() {
         let dir = tempfile::tempdir().unwrap();
-        let gone = dir.path().join("gone.zip");
-        let mut c = Complete::new(1, gone, 3, Vec::new(), false, || None);
-        looked(&mut c);
-        assert!(c.gone.as_deref().is_some_and(|g| g.contains("gone.zip")));
-        assert!(!c.folder_gone, "its folder is there");
+        let gone = look_done(dir.path().join("gone.zip"), false, || None);
+        assert!(gone.gone.is_some_and(|g| g.contains("gone.zip")));
+        assert!(!gone.folder_gone, "its folder is there");
 
         let album = dir.path().join("Album");
         std::fs::create_dir(&album).unwrap();
         std::fs::write(album.join("film.mp4"), [0u8; 64]).unwrap();
         let listed = vec![(album.join("film.mp4"), 64), (album.join("a.srt"), 1)];
-        let mut c = Complete::new(2, album.clone(), 65, Vec::new(), false, move || {
-            Some(listed)
-        });
-        looked(&mut c);
-        assert_eq!(c.gone, None);
-        assert!(c.opens.folder && !c.folder_gone);
-        assert_eq!(c.opens.main, Some(album.join("film.mp4")));
-        assert_eq!(c.opens.largest.len(), 2);
+        let look = look_done(album.clone(), false, move || Some(listed));
+        assert!(look.gone.is_none() && !look.folder_gone);
+        assert_eq!(look.files.map(|f| f.len()), Some(2));
 
         let lost = dir.path().join("no").join("such").join("f.zip");
-        let mut c = Complete::new(3, lost, 1, Vec::new(), false, || None);
-        looked(&mut c);
-        assert!(c.gone.is_some() && c.folder_gone);
+        let lost = look_done(lost, false, || None);
+        assert!(lost.gone.is_some() && lost.folder_gone);
     }
 
-    /// Plan 13 audit: a download dragged out and moved, its box follows: the main file, Open
-    /// folder's target, the menu's files; what was gone is forgotten. A look that comes after
-    /// the move goes with it too.
+    /// Plan 13 audit: what Open and its menu offer follows a download dragged out and moved.
     #[test]
-    fn the_done_window_follows_its_download_moved() {
+    fn the_open_menu_follows_its_download_moved() {
         let from = PathBuf::from(r"C:\Demo\Folder");
         let to = PathBuf::from(r"C:\Elsewhere\Folder");
-        let mut c = Complete::new(1, from.clone(), 0, Vec::new(), true, || None);
-        c.looking = None;
-        c.set_files(Some(files(&[
-            ("cover.jpg", MB / 10),
-            ("film.mp4", 734 * MB),
-        ])));
-        c.gone = Some("gone".into());
-        c.moved_to(to.clone());
-        assert_eq!(c.path, to);
-        assert_eq!(c.opens.main, Some(to.join("film.mp4")));
-        assert_eq!(c.folder_act, FolderAct::Select(to.join("film.mp4")));
-        assert!(c.opens.largest.iter().all(|(f, _)| f.starts_with(&to)));
-        assert!(!c.moved_away && c.gone.is_none());
+        let listed = files(&[("cover.jpg", MB / 10), ("film.mp4", 734 * MB)]);
+        let mut o = Opens::of(&from, Some(listed));
+        o.moved(&from, &to);
+        assert_eq!(o.main, Some(to.join("film.mp4")));
+        assert!(o.largest.len() == 2 && o.largest.iter().all(|(f, _)| f.starts_with(&to)));
 
-        let file = from.join("a.zip");
-        let mut c = Complete::new(2, file, 1, Vec::new(), false, || None);
-        c.looking = None;
-        c.moved_to(to.join("b.zip"));
-        assert_eq!(c.opens.main, Some(to.join("b.zip")));
-        assert_eq!(c.folder_act, FolderAct::Select(to.join("b.zip")));
-
-        let listed = files(&[("film.mp4", 734 * MB), ("a.srt", 1)]);
-        let mut c = Complete::new(3, from, 0, Vec::new(), false, move || Some(listed));
-        c.moved_to(to.clone());
-        looked(&mut c);
-        assert_eq!(c.opens.main, Some(to.join("film.mp4")));
-        assert_eq!(c.gone, None, "what the look saw at the old place is stale");
-    }
-
-    /// Plan 13 audit r2: the Done window stays hidden for its look up to DONE_LOOK_WAIT, then
-    /// shows without it but keeps Enter until it comes; a look that will never come (its
-    /// thread gone) stops being waited for.
-    #[test]
-    fn the_done_window_waits_a_moment_for_its_look() {
-        use std::time::Duration;
-        assert_eq!(done_shown(true, Duration::ZERO), (false, false));
-        assert_eq!(done_shown(true, DONE_LOOK_WAIT), (true, false));
-        assert_eq!(done_shown(false, Duration::ZERO), (true, true));
-        let mut c = Complete::new(
-            1,
-            PathBuf::from(r"C:\Demo\a.zip"),
-            1,
-            Vec::new(),
-            false,
-            || None,
-        );
-        c.looking = Some(Arc::new(Mutex::new(None)));
-        assert!(!c.take_look());
-        assert!(c.looking.is_none(), "nothing will come");
-        assert_eq!(
-            c.opens.main,
-            Some(PathBuf::from(r"C:\Demo\a.zip")),
-            "the stand-in"
-        );
+        let mut o = Opens::of(&from.join("a.zip"), None);
+        o.moved(&from.join("a.zip"), &to.join("b.zip"));
+        assert_eq!(o.main, Some(to.join("b.zip")));
     }
 
     /// Plan 13 audit: the Open menu names a file by its path inside the download when another

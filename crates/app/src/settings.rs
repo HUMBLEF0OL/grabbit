@@ -77,7 +77,8 @@ pub struct Settings {
     /// Beyond IDM (issue #12): "Allow more than 32 connections" raises the ceiling of that
     /// number and of the exceptions from `MAX_CONNECTIONS` to `MAX_CONNECTIONS_UNLOCKED`.
     pub many_connections: bool,
-    /// Show the "Download complete" dialog (Options → Downloads).
+    /// "Show download complete dialog" (Options → Downloads): When done's default. The window went
+    /// (plan 14d); plan 14f makes it the notification's.
     pub show_complete: bool,
     /// Ask before deleting downloads ("Don't show this dialog again" clears it). Off, Delete only
     /// takes downloads off the list: deleting files from the disk always asks (upstream #1563).
@@ -145,8 +146,8 @@ pub struct Settings {
     /// to the clipboard. On by default: without the browser extension, copying a link is the
     /// quickest way in.
     pub clipboard_autostart: bool,
-    /// General: Minimize hides the main window, and a download's progress window, to the
-    /// notification area, as closing the main window does (#63). On by default (the
+    /// General: Minimize hides the main window to the notification area,
+    /// as closing the main window does (#63). On by default (the
     /// maintainer's choice), for existing lists too. Only where a tray shows MDM's icon.
     pub minimize_to_tray: bool,
     /// General: closing the main window keeps MDM running, hidden in the notification area (else
@@ -186,8 +187,9 @@ pub struct Settings {
     pub mark_downloads: bool,
     /// Downloads.
     pub show_start_dialog: bool,
-    /// Downloads → Customize "Download progress" dialog → Edit... (upstream 1041): a download's
-    /// progress window opens when it starts while the main window is hidden in the tray.
+    /// Downloads → Customize "Download progress" dialog → Edit... (upstream 1041):
+    /// whether a start while the main window is hidden in the tray is shown. The window went (plan
+    /// 14d); plan 14f makes it the flyout's.
     pub show_progress: bool,
     pub only_add_to_queue: bool,
     /// Start downloading while Download File Info is open (app.rs `start_early`). Off by default
@@ -199,7 +201,7 @@ pub struct Settings {
     pub queue_panel_batch: bool,
     pub ignore_mtime: bool,
     /// "If a duplicate download link is added": 0 ask, 1 numbered name, 2 overwrite,
-    /// 3 complete → show the complete dialog, else resume.
+    /// 3 complete → its row selected and its details open, else resume.
     pub duplicate_action: u8,
     /// "User-Agent for manually added downloads": the user's, or empty for the automatic one
     /// (the default browser's, upstream issue 668: `mdm_engine::agent::automatic`). Saved before
@@ -304,7 +306,7 @@ pub struct Settings {
     /// Stop the torrent engine when no torrent runs (it stops listening; new settings apply).
     pub torrent_stop_idle: bool,
     /// Torrent settings → "Limit uploading to [n] KBytes/sec" for all torrents together (#39;
-    /// off by default: a torrent's own limit, in its progress window, still applies).
+    /// off by default: a torrent's own limit, in its details, still applies).
     pub torrent_upload_on: bool,
     pub torrent_upload_kb: u64,
     /// Torrent settings → seeding limits (#39), both off by default (D-018: sharing is the

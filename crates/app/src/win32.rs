@@ -598,9 +598,9 @@ pub fn keep_from_foreground() {
 /// passed its right on, `AllowSetForegroundWindow`, which the user's next input elsewhere ends).
 /// Refused, the window is placed under the program in front, just above our own windows, and
 /// stays there: `HWND_TOP` and `BringWindowToTop` don't move it either. So a window opened at the
-/// browser's request (Download File Info, a progress window) could open behind the browser. A
-/// round trip through topmost puts it above every window that isn't topmost, as Download
-/// complete is (#77), without taking the keyboard from the program being typed in (a click on
+/// browser's request (Download File Info) could open behind the browser. A
+/// round trip through topmost puts it above every window that isn't topmost,
+/// without taking the keyboard from the program being typed in (a click on
 /// it does). None while it isn't shown yet (ask again in the next frame); else whether it was
 /// lifted.
 pub fn come_forward(title: &str) -> Option<bool> {
@@ -729,10 +729,6 @@ const HTCLIENT: LRESULT = 1;
 const HTCAPTION: LRESULT = 2;
 const HTSYSMENU: LRESULT = 3;
 
-/// The system menu's "Hide to the notification area" (#63): a command id of ours (below
-/// 0xF000, its low 4 bits clear, as WM_SYSCOMMAND wants).
-const SC_HIDE_TO_TRAY: usize = 0x0E10;
-
 /// Where a drawn title bar's parts are, in client pixels (egui publishes them each frame,
 /// `set_caption_hits`): the caption strip's height, the icon (the system menu's place) and the
 /// caption buttons, each [left, top, right, bottom].
@@ -750,8 +746,6 @@ thread_local! {
     /// WM_NCHITTEST can arrive while egui's frame holds the map (re-entered messages).
     static CAPTION_HITS: std::cell::RefCell<std::collections::HashMap<isize, CaptionHits>> =
         Default::default();
-    /// Windows whose system menu's "Hide to the notification area" was chosen.
-    static HIDE_ASKED: std::cell::RefCell<std::collections::HashSet<isize>> = Default::default();
 }
 
 /// Publish where window `hwnd`'s drawn title bar's parts are (client pixels), for its hit test.
@@ -770,17 +764,7 @@ pub fn forget_caption(hwnd: isize) {
             m.remove(&hwnd);
         }
     });
-    HIDE_ASKED.with(|s| {
-        if let Ok(mut s) = s.try_borrow_mut() {
-            s.remove(&hwnd);
-        }
-    });
     unlist_animation(hwnd);
-}
-
-/// Was "Hide to the notification area" chosen in window `hwnd`'s system menu (once)?
-pub fn take_hide_asked(hwnd: isize) -> bool {
-    HIDE_ASKED.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.remove(&hwnd)))
 }
 
 fn inside(r: &[i32; 4], x: i32, y: i32) -> bool {
@@ -844,7 +828,7 @@ fn set_max_button(hwnd: HWND, state: MaxButton) {
 /// back. Returns the window when done.
 pub fn drawn_frame(title: &str, on: bool) -> Option<isize> {
     let hwnd = find_own_window(title)?;
-    // Without a caption style on every version, as the progress window and the dialogs (#802):
+    // Without a caption style on every version, as the dialogs (#802):
     // on Windows 10 the caption style hidden by our WM_NCCALCSIZE put the window's picture a
     // title bar lower than its input there too, a black band above the bar and every click
     // landing above what it showed (#620).
@@ -864,20 +848,11 @@ pub fn drawn_frame(title: &str, on: bool) -> Option<isize> {
 
 /// Give our window titled `title`, whose title bar is drawn by us (winui::caption, #63), its fixed
 /// frame without a caption style ([`caption_less`], #208, #620), the client staying `client`
-/// points (the drawn title bar included) at `scale` pixels per point. With `hide_item` (the
-/// translated "Hide to the notification area"), the system menu gets it, Alt+Space reaching it
-/// from the keyboard; None takes it out. Call while the window is still hidden, and again when
-/// the size, the scale or the item changes. Returns the window, once applied.
-pub fn thin_frame(
-    title: &str,
-    client: [f32; 2],
-    scale: f32,
-    hide_item: Option<&str>,
-) -> Option<isize> {
+/// points (the drawn title bar included) at `scale` pixels per point. Call while the window
+/// is still hidden, and again when the size or the scale changes. Returns the window, once
+/// applied.
+pub fn thin_frame(title: &str, client: [f32; 2], scale: f32) -> Option<isize> {
     use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, DeleteMenu, GetSystemMenu, MF_BYCOMMAND, MF_STRING,
-    };
     let hwnd = find_own_window(title)?;
     // Windows 11 draws its 1 px border round a window without a caption style; Windows 10 draws
     // none, so there it has the system's own (WS_BORDER).
@@ -886,18 +861,9 @@ pub fn thin_frame(
     } else {
         Drawn::Edged
     };
-    // SAFETY: our own window, on its thread; the menu text and the rectangle are locals read
-    // during the calls.
+    // SAFETY: our own window, on its thread; the rectangle is a local read during the calls.
     unsafe {
         caption_less(hwnd, kind);
-        let menu = GetSystemMenu(hwnd, 0);
-        if !menu.is_null() {
-            DeleteMenu(menu, SC_HIDE_TO_TRAY as u32, MF_BYCOMMAND);
-            if let Some(text) = hide_item {
-                let w: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-                AppendMenuW(menu, MF_STRING, SC_HIDE_TO_TRAY, w.as_ptr());
-            }
-        }
         // The window is the client and the frame its styles describe round it, for its own DPI:
         // none on Windows 11, the 1 px border on Windows 10 (without the caption style a
         // minimized window has for its animation, [`animation_caption`]).
@@ -924,7 +890,7 @@ pub fn thin_frame(
 }
 
 /// Windows 11 (build 22000 on). Every window whose title bar is ours and that keeps its size
-/// (the progress window, a style theme's dialogs) is framed without a caption style on every
+/// (a style theme's dialogs) is framed without a caption style on every
 /// version ([`thin_frame`]): with the caption style hidden by our WM_NCCALCSIZE, a Windows 11
 /// Insider build (#208) and Windows 10 22H2 (#620) showed the window's picture where the style's
 /// client would have been, a black band a title bar tall above it, every click landing above what
@@ -949,7 +915,7 @@ fn windows_11() -> bool {
 /// How a window whose title bar is ours is framed without a caption style ([`caption_less`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Drawn {
-    /// A fixed size (the progress window, a dialog with a style theme's title bar): a plain
+    /// A fixed size (a dialog with a style theme's title bar): a plain
     /// popup, all client, as the drop target and the menus are (#210, #231). Windows 11 draws
     /// its border, over the client's edge.
     Fixed,
@@ -987,7 +953,7 @@ impl Drawn {
 /// resizable; its system menu and its Minimize and Maximize kept (the taskbar's and Alt+Space's
 /// commands). With a caption style hidden by our WM_NCCALCSIZE, a Windows 11 Insider build
 /// (22635) placed the window's picture where the style's client would have been: a black band a
-/// title bar tall across the top of the progress window, as it did with the menus (#210) and the
+/// title bar tall across the top of the window, as it did with the menus (#210) and the
 /// drop target (#231). Here what the styles describe is what the window is: the system's own
 /// WM_NCCALCSIZE frames it, no other reading can differ.
 pub(crate) fn drawn_style(style: u32, kind: Drawn) -> u32 {
@@ -1206,7 +1172,7 @@ unsafe fn animation_caption(hwnd: HWND, kind: Drawn, on: bool) {
 }
 
 /// The caption style on (`on`) or off a window framed by [`caption_less`] for the moment it is
-/// hidden (the main window or a progress window into the tray): Windows fades a window out only
+/// hidden (the main window into the tray): Windows fades a window out only
 /// when it has a caption style as it goes (upstream issue 874). Unlike [`animation_caption`], the
 /// style alone changes: nothing is measured again, so the window's frame and picture stay as they
 /// are. Not while it has the caption of a minimize, nor taken off one minimized meanwhile (its
@@ -1524,14 +1490,6 @@ unsafe extern "system" fn caption_less_proc(
         }
         // Activation changes repaint the non-client area: with lParam -1 the system skips that.
         WM_NCACTIVATE => return unsafe { DefSubclassProc(hwnd, msg, wparam, -1) },
-        WM_SYSCOMMAND if (wparam & 0xFFF0) == SC_HIDE_TO_TRAY => {
-            HIDE_ASKED.with(|s| {
-                if let Ok(mut s) = s.try_borrow_mut() {
-                    s.insert(hwnd as isize);
-                }
-            });
-            return 0;
-        }
         // The window menu from the title bar, which the system opens only from a caption.
         WM_NCRBUTTONUP if wparam as LRESULT == HTCAPTION || wparam as LRESULT == HTSYSMENU => {
             let (x, y) = at(lparam);
@@ -1772,10 +1730,10 @@ mod caption_less_tests {
         WM_WINDOWPOSCHANGING, WS_BORDER, WS_CAPTION, WS_EX_APPWINDOW, WS_POPUP,
     };
 
-    /// The styles winit gives the progress window (a caption, a sizing frame trimmed by us, a
+    /// The styles winit gives a window of a fixed size (a dialog: a caption, a sizing frame trimmed by us, a
     /// system menu, Minimize; 0x14CE0000 less WS_VISIBLE) and the main window (Maximize too), and
     /// their extended styles (a window edge, an app window: a taskbar button).
-    const WINIT_PROGRESS: u32 = 0x04CE_0000;
+    const WINIT_DIALOG: u32 = 0x04CE_0000;
     const WINIT_MAIN: u32 = 0x04CF_0000;
     const WINIT_EX: u32 = 0x0004_0100;
 
@@ -1791,8 +1749,8 @@ mod caption_less_tests {
     #[test]
     fn a_drawn_title_bar_s_window_has_no_caption_style() {
         // The caption style the band came from (#208): 31 px above the client, by the styles.
-        assert!(styles_frame(WINIT_PROGRESS, WINIT_EX)[1] > 20);
-        let fixed = drawn_style(WINIT_PROGRESS, Drawn::Fixed);
+        assert!(styles_frame(WINIT_DIALOG, WINIT_EX)[1] > 20);
+        let fixed = drawn_style(WINIT_DIALOG, Drawn::Fixed);
         assert_eq!(fixed & WS_CAPTION, 0);
         assert_eq!(fixed & WS_THICKFRAME, 0);
         assert_ne!(fixed & WS_POPUP, 0);
@@ -1800,7 +1758,7 @@ mod caption_less_tests {
         assert_eq!(fixed & 0x000A_0000, 0x000A_0000);
         assert_eq!(styles_frame(fixed, drawn_ex_style(WINIT_EX)), [0, 0, 0, 0]);
         // Windows 10's (#620): the same with the system's 1 px border, the same on every side.
-        let edged = drawn_style(WINIT_PROGRESS, Drawn::Edged);
+        let edged = drawn_style(WINIT_DIALOG, Drawn::Edged);
         assert_eq!(edged & WS_CAPTION, WS_BORDER);
         assert_eq!(edged & WS_THICKFRAME, 0);
         assert_ne!(edged & WS_POPUP, 0);
@@ -1834,8 +1792,8 @@ mod caption_less_tests {
     fn caption_less_frames_a_real_window_as_its_styles_say() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{HTBOTTOMRIGHT, HTLEFT, HTTOP};
         for (n, (style, kind)) in [
-            (WINIT_PROGRESS, Drawn::Fixed),
-            (WINIT_PROGRESS, Drawn::Edged),
+            (WINIT_DIALOG, Drawn::Fixed),
+            (WINIT_DIALOG, Drawn::Edged),
             (WINIT_MAIN, Drawn::Sizable),
         ]
         .into_iter()
@@ -1893,7 +1851,7 @@ mod caption_less_tests {
                     [w.right - w.left - l - r, w.bottom - w.top - t - b]
                 );
                 // Its edges: the system's sizing edges where it is resizable, else the client's
-                // (the progress window keeps its size).
+                // (a dialog keeps its size).
                 let hit = |x: i32, y: i32| {
                     SendMessageW(
                         hwnd,
@@ -2053,8 +2011,8 @@ mod find_own_window_tests {
         CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, WNDCLASSW,
     };
 
-    /// Our windows are found by their whole title, however long (a progress window is named
-    /// after its file, #540), and never by a title that only starts the same.
+    /// Our windows are found by their whole title, however long (one named after a file,
+    /// #540), and never by a title that only starts the same.
     #[test]
     fn a_window_is_found_by_its_whole_title_however_long() {
         let class: Vec<u16> = "mdm-find-own-window-test\0".encode_utf16().collect();
@@ -2239,13 +2197,13 @@ mod come_forward_tests {
         }
     }
 
-    /// Two real (hidden, off-screen) windows with winit's styles for the progress window, one
+    /// Two real (hidden, off-screen) windows with winit's styles for a dialog, one
     /// framed by caption_less as on Windows 11: each in turn goes above the other, neither stays
     /// topmost, and nothing else of it changes (styles, place, size, client: the frame #208's
     /// first part made stays as it was).
     #[test]
     fn above_others_lifts_a_real_window_and_changes_nothing_else() {
-        const WINIT_PROGRESS: u32 = 0x04CE_0000;
+        const WINIT_DIALOG: u32 = 0x04CE_0000;
         const WINIT_EX: u32 = 0x0004_0100;
         let class: Vec<u16> = "mdm-come-forward-test\0".encode_utf16().collect();
         // SAFETY: a class registered with the system's own procedure, and hidden windows of it on
@@ -2265,7 +2223,7 @@ mod come_forward_tests {
                     WINIT_EX,
                     class.as_ptr(),
                     title.as_ptr(),
-                    WINIT_PROGRESS,
+                    WINIT_DIALOG,
                     -20000,
                     -20000,
                     548,
@@ -3086,7 +3044,7 @@ mod menus_dark_tests {
     }
 }
 
-/// A drag out of Download complete is under way ([`drag_file_out`]): one at a time, the mouse
+/// A drag out of the details dock is under way ([`drag_file_out`]): one at a time, the mouse
 /// holds only one.
 static DRAGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// When the last drag out ended.
@@ -3105,8 +3063,8 @@ pub fn dragging_out() -> bool {
             .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500))
 }
 
-/// Start dragging `file` out of our window (to Explorer, a mail, a chat…), like IDM's Download
-/// complete grip. The drag is the shell's own for the file, as Explorer's is (its preview, its
+/// Start dragging `file` out of our window (to Explorer, a mail, a chat…), from the details dock's
+/// name. The drag is the shell's own for the file, as Explorer's is (its preview, its
 /// formats). The window is the one holding the mouse (the button is down on its grip: winit
 /// captured the mouse for it), so it is the right one when several show the same title; else
 /// our window titled `title`, given in the interface language, as it shows.
@@ -3172,109 +3130,6 @@ pub fn drag_file_out(
         DRAGGING.store(false, Ordering::Release);
     }
     started
-}
-
-/// Why [`copy_file_to_clipboard`] couldn't copy (for the log): `in_use`, another program (or
-/// another of Grabbit's own uses) kept the clipboard.
-#[derive(Debug)]
-pub struct CopyFailed {
-    pub in_use: bool,
-    pub why: &'static str,
-}
-
-/// Put `file` (or a folder) on the clipboard as Explorer's Copy does (plan 13d: Ctrl+C on the
-/// Done window's name row): the shell's file list (CF_HDROP) marked as a copy ("Preferred
-/// DropEffect"), so Paste in a folder copies it there, and a mail or a chat attaches it. Our
-/// window titled `title` owns it (the clipboard needs an owner for its data to be kept). An
-/// off-screen run leaves the clipboard alone and logs it, as `set_clipboard` does.
-pub fn copy_file_to_clipboard(title: &str, file: &std::path::Path) -> Result<(), CopyFailed> {
-    let fail = |in_use, why| CopyFailed { in_use, why };
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
-    };
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
-        fn GlobalLock(h: *mut c_void) -> *mut c_void;
-        fn GlobalUnlock(h: *mut c_void) -> i32;
-        fn GlobalFree(h: *mut c_void) -> *mut c_void;
-    }
-    const GMEM_MOVEABLE: u32 = 2;
-    const CF_HDROP: u32 = 15;
-    const DROPEFFECT_COPY: u32 = 1;
-    if crate::offscreen() {
-        tracing::info!(
-            "clipboard (off-screen, not copied): the file {}",
-            file.display()
-        );
-        return Ok(());
-    }
-    if !file.exists() {
-        return Err(fail(false, "the file isn't there"));
-    }
-    // DROPFILES (20 bytes: where the list starts, a point, fNC, fWide), then the path in
-    // UTF-16, ended by two NULs.
-    let mut drop: Vec<u8> = Vec::with_capacity(20 + 2 * (file.as_os_str().len() + 2));
-    drop.extend_from_slice(&20u32.to_le_bytes());
-    drop.extend_from_slice(&[0; 12]);
-    drop.extend_from_slice(&1u32.to_le_bytes());
-    for unit in file.as_os_str().encode_wide().chain([0, 0]) {
-        drop.extend_from_slice(&unit.to_le_bytes());
-    }
-    let effect = DROPEFFECT_COPY.to_le_bytes();
-    let hwnd = find_own_window(title).ok_or(fail(false, "window not found"))?;
-    let _lock = crate::clipboard_lock().ok_or(fail(true, "the clipboard is in use in Grabbit"))?;
-    // A movable block holding `bytes`, given to the clipboard (which then owns it) or freed.
-    let global = |bytes: &[u8]| -> Option<*mut c_void> {
-        // SAFETY: a fresh block as large as `bytes`, filled within its size while locked.
-        unsafe {
-            let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
-            if h.is_null() {
-                return None;
-            }
-            let to = GlobalLock(h) as *mut u8;
-            if to.is_null() {
-                GlobalFree(h);
-                return None;
-            }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
-            GlobalUnlock(h);
-            Some(h)
-        }
-    };
-    let name: Vec<u16> = "Preferred DropEffect\0".encode_utf16().collect();
-    // SAFETY: the clipboard opened for our window and closed on every path; each block handed
-    // to SetClipboardData is the clipboard's once it took it, else freed here.
-    unsafe {
-        // Another program may hold it a moment (a clipboard manager reading it): asked again a
-        // few times, as arboard does.
-        let mut tries = 0;
-        while OpenClipboard(hwnd) == 0 {
-            tries += 1;
-            if tries == 10 {
-                return Err(fail(true, "the clipboard is in use by another program"));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let mut result = Err(fail(false, "the clipboard didn't take the file"));
-        if EmptyClipboard() != 0 {
-            let format = RegisterClipboardFormatW(name.as_ptr());
-            for (cf, bytes) in [(CF_HDROP, &drop[..]), (format, &effect[..])] {
-                if cf == 0 {
-                    continue;
-                }
-                let Some(h) = global(bytes) else { continue };
-                if SetClipboardData(cf, h).is_null() {
-                    GlobalFree(h);
-                } else if cf == CF_HDROP {
-                    result = Ok(());
-                }
-            }
-        }
-        CloseClipboard();
-        result
-    }
 }
 
 /// Tell `hwnd` the left button is up, at the pointer, as Windows would have done had OLE's
@@ -3394,7 +3249,7 @@ mod drag_thread_tests {
     }
 }
 
-/// Dragging a downloaded file out of Download complete (upstream issue 869): the shell's own
+/// Dragging a downloaded file out of the details dock (upstream issue 869): the shell's own
 /// data object for it (Explorer's drag image, its formats), offered for a move, a copy or a link
 /// so the drop target applies Explorer's rules, and a move followed through the shell's change
 /// notifications, so the download can point where its file went.

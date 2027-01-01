@@ -33,8 +33,6 @@ cat-music            music
 cat-programs         app-window
 cat-video            movie
 cat-torrents         magnet
-cat-unfinished       progress-down
-cat-finished         circle-check
 cat-queues           list-numbers
 cat-folder           folder
 cat-folder-open      folder-open
@@ -58,36 +56,27 @@ ft-disk-image        disc
 ft-font              file-typography
 ft-torrent           magnet
 st-complete          circle-check
-st-downloading       circle-arrow-down
-st-paused            player-pause
-st-queued            clock-hour-4
 st-error             alert-circle
-st-seeding           circle-arrow-up
 ui-minimize          minus
 ui-maximize          square
 ui-restore           squares
 ui-close             x
-ui-to-tray           layout-bottombar-collapse
 
 extra (drawn only where the Graphite layout asks) -> Tabler outline icon
 gx-link              link
 gx-download          download
 gx-search            search
-gx-sidebar           layout-sidebar-right
 gx-refresh           refresh
 gx-gauge             gauge
 gx-filter            filter
-gx-window            app-window
 gx-external          external-link
 gx-apps              apps
 gx-edit              pencil
 gx-shield            shield-check
 gx-info              info-circle
 gx-plus              plus
-gx-minus             minus
 gx-dots              dots
 gx-grip              grip-vertical
-gx-pointer           pointer
 gx-hash              hash
 gx-copy              copy
 gx-rss               rss

@@ -388,7 +388,7 @@ pub struct Item {
     /// added before the column existed have none.
     #[serde(default)]
     pub added: Option<String>,
-    /// Its own speed limit, bytes/s (progress window → Details → Limit, "Remember for this
+    /// Its own speed limit, bytes/s (its details → Info → Limit, "Remember for this
     /// file"): used again whenever it starts.
     #[serde(default)]
     pub own_limit: Option<u64>,
@@ -437,7 +437,7 @@ pub struct Item {
     /// 795). The request's own copy is `context.referer`; this one follows it (`set_referer`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referer: Option<String>,
-    /// Its file was dragged out of Download complete and moved to a place MDM couldn't learn
+    /// Its file was dragged out of the details dock and moved to a place MDM couldn't learn
     /// (upstream issue 869): Open and Open folder say so while it isn't at `dest`. Cleared when
     /// it is placed again (a move MDM follows, Move/Rename) or downloaded again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -456,7 +456,7 @@ pub struct Item {
     /// Request context from the browser (Referer, Cookie, User-Agent); memory only.
     #[serde(skip)]
     pub context: mdm_ipc::Command,
-    /// What the Download complete window says besides (a video's subtitles the site refused,
+    /// What a finished download's details say besides (a video's subtitles the site refused,
     /// #68), in the interface language; memory only.
     #[serde(skip)]
     pub notices: Vec<String>,
@@ -1029,7 +1029,7 @@ impl Item {
                 // In the interface language; the engine's English when it gave no failure.
                 self.error = s.failure.as_ref().map(crate::errors::describe).or(s.error);
                 // Why it failed, in the log too, once (#1262: 0.5.2's log said nothing of a
-                // video yt-dlp couldn't download, only the progress window did). The site's
+                // video yt-dlp couldn't download, only its window did). The site's
                 // name, not its address: a log is attached to reports, and addresses carry
                 // tokens.
                 if let Some(reason) = reason {
@@ -1067,8 +1067,8 @@ impl Item {
                     && matches!(url.scheme(), "http" | "https")
                 {
                     let done = job.progress();
-                    // The subtitles the site wouldn't give: said in the log and the Download
-                    // complete window (the video is saved all the same).
+                    // The subtitles the site wouldn't give: said in the log and the
+                    // details dock (the video is saved all the same).
                     let site = url.host_str().unwrap_or("").trim_start_matches("www.");
                     notices = done
                         .sub_problems
@@ -1358,7 +1358,7 @@ fn shown_downloaded(live: Option<mdm_tools::video::LiveState>, now: u64, shown: 
 }
 
 /// Every byte of a download is in (#736): the last of it is written out (its whole size
-/// received and no connection receiving or connecting, as the progress window's "Finishing..."),
+/// received and no connection receiving or connecting, as the details dock's "Finishing..."),
 /// the file checked, a video's streams joined, or the file named. Nothing comes in any more.
 fn every_byte_in(s: &mdm_engine::Snapshot) -> bool {
     use mdm_engine::download::ConnStatus;
@@ -1486,8 +1486,8 @@ pub fn limit_rate(bps: u64) -> String {
 /// under that limit all the same, so comparing the two would flicker or claim too much.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Limit {
-    /// At most this many bytes a second for this download: its own limit (its progress
-    /// window's Limit, or remembered for the file), else the Speed Limiter's for one
+    /// At most this many bytes a second for this download: its own limit (its details'
+    /// Limit, or remembered for the file), else the Speed Limiter's for one
     /// file.
     One(u64),
     /// This many bytes a second for all downloads together (Speed Limiter settings, beyond
@@ -1523,14 +1523,14 @@ impl Limit {
         }
     }
 
-    /// The progress window's Transfer rate with the limit after the speed `shown` (a
+    /// The Transfer rate with the limit after the speed `shown` (a
     /// [`rate`]): `512.000 KB/s (limit: 512 KB/s)`.
     pub fn after(self, shown: &str) -> String {
         let limit = limit_rate(self.rate());
         let template = match self {
-            // i18n: the progress window's Transfer rate row while a speed limit applies: {rate} is the download's speed now ("512.000 KB/s"), {limit} the most this download may take ("512 KB/s"). The row is narrow: keep it short
+            // i18n: a download's Transfer rate while a speed limit applies: {rate} is the download's speed now ("512.000 KB/s"), {limit} the most this download may take ("512 KB/s"). The row is narrow: keep it short
             Limit::One(_) => crate::i18n::t("{rate} (limit: {limit})"),
-            // i18n: the progress window's Transfer rate row while the limit for all downloads together applies: {rate} is this download's speed now ("512.000 KB/s"), {limit} the most all downloads together may take ("1024 KB/s"). The row is narrow: keep it short
+            // i18n: a download's Transfer rate while the limit for all downloads together applies: {rate} is this download's speed now ("512.000 KB/s"), {limit} the most all downloads together may take ("1024 KB/s"). The row is narrow: keep it short
             Limit::All(_) => crate::i18n::t("{rate} (limit for all downloads: {limit})"),
         };
         crate::i18n::fmt(template, &[("rate", shown), ("limit", &limit)])
@@ -1710,7 +1710,7 @@ mod tests {
             ..Default::default()
         };
         it.snap = Some(super::tool_snapshot(p.clone(), &url));
-        // A short word and how far in the list; the progress window says it whole.
+        // A short word and how far in the list; the details dock says it whole.
         assert_eq!(it.status_text(), "Merging 45%");
         assert_eq!(it.finishing(false).as_deref(), Some("Merging... (45%)"));
         assert!(it.past_last_byte());

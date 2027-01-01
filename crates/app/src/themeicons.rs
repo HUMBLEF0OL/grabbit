@@ -99,7 +99,6 @@ pub const NEEDS: &[(&str, &str)] = &[
         "ui-close",
         "Title bar: Close; the selection bar: Clear the selection",
     ),
-    ("ui-to-tray", "Title bar: Hide to the notification area"),
 ];
 
 /// Icons only the Graphite layout draws (`[controls] chrome = "graphite"`): its menu rows,
@@ -128,7 +127,10 @@ pub const EXTRAS: &[(&str, &str)] = &[
     ("gx-info", "Properties, Help contents"),
     ("gx-plus", "Add: a category, a queue"),
     ("gx-dots", "Browse (…), a download's More"),
-    ("gx-grip", "Download complete: the drag handle"),
+    (
+        "gx-grip",
+        "The details dock: the drag handle of a finished download's name",
+    ),
     ("gx-hash", "Add batch download"),
     (
         "gx-copy",
@@ -406,8 +408,7 @@ static SETS: LazyLock<Mutex<HashMap<String, Arc<Set>>>> = LazyLock::new(|| {
             "tb-add.svg", "tb-add-torrent.svg", "tb-add-url.svg",
             "tb-delete-completed.svg", "tb-delete.svg", "tb-options.svg", "tb-resume.svg",
             "tb-scheduler.svg", "tb-start-queue.svg", "tb-stop-all.svg", "tb-stop-queue.svg",
-            "tb-stop.svg", "ui-close.svg", "ui-maximize.svg", "ui-minimize.svg", "ui-restore.svg",
-            "ui-to-tray.svg"];
+            "tb-stop.svg", "ui-close.svg", "ui-maximize.svg", "ui-minimize.svg", "ui-restore.svg"];
         24: ["cat-all.svg", "cat-compressed.svg", "cat-documents.svg",
             "cat-folder-open.svg", "cat-folder.svg", "cat-music.svg", "cat-programs.svg",
             "cat-queues.svg", "cat-torrents.svg", "cat-video.svg",
@@ -429,8 +430,7 @@ static SETS: LazyLock<Mutex<HashMap<String, Arc<Set>>>> = LazyLock::new(|| {
             "tb-add.svg", "tb-add-torrent.svg", "tb-add-url.svg",
             "tb-delete-completed.svg", "tb-delete.svg", "tb-options.svg", "tb-resume.svg",
             "tb-scheduler.svg", "tb-start-queue.svg", "tb-stop-all.svg", "tb-stop-queue.svg",
-            "tb-stop.svg", "ui-close.svg", "ui-maximize.svg", "ui-minimize.svg", "ui-restore.svg",
-            "ui-to-tray.svg"]);
+            "tb-stop.svg", "ui-close.svg", "ui-maximize.svg", "ui-minimize.svg", "ui-restore.svg"]);
     sets.insert(
         "graphite".to_owned(),
         Arc::new(Set::from_files(graphite, true)),

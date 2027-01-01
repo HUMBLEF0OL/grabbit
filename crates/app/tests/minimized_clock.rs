@@ -4,7 +4,7 @@
 //! (MDM_OFFSCREEN), with a data folder of its own and the lab server on 127.0.0.1: its main
 //! window minimized (`/show minimized`, no input), a queue of three files, one at a time,
 //! scheduled to start a few seconds ahead. Every file must come down, one after the other, and
-//! the Download complete windows open.
+//! the log says each is complete (plan 14d: no window opens for it).
 //!
 //! It opens windows, which needs OpenGL or Direct3D, so it runs on request:
 //! `cargo test -p grabbit-app --test minimized_clock -- --ignored`.
@@ -118,9 +118,13 @@ async fn a_scheduled_queue_runs_while_minimized() {
             wait_until(&mut app, &data, "the three files", wait, || {
                 (1..=3).all(done)
             });
-            wait_until(&mut app, &data, "Download complete", wait, || {
-                log(&data).contains("window opened: complete-3")
-            });
+            wait_until(
+                &mut app,
+                &data,
+                "the last one logged complete",
+                wait,
+                || log(&data).contains("download complete: 3"),
+            );
         }));
         let _ = Command::new(APP)
             .arg("/exit")

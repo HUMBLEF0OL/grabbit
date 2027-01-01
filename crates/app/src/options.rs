@@ -556,10 +556,10 @@ impl OptionsDialog {
                 &mut s.confirm_delete,
                 crate::i18n::mark("Confirm before deleting downloads"),
             ),
-            // MDM's (#63): Minimize hides the main window and progress windows in the tray too.
+            // MDM's (#63): Minimize hides the main window in the tray.
             (
                 &mut s.minimize_to_tray,
-                // i18n: checkbox: the Minimize button hides MDM's windows to the notification area (system tray) instead of the taskbar
+                // i18n: checkbox: the Minimize button hides the main window to the notification area (system tray) instead of the taskbar
                 crate::i18n::mark("Minimize to the notification area"),
             ),
             // MDM's: the × hides the window in the notification area, or quits.
@@ -1155,7 +1155,7 @@ impl OptionsDialog {
             crate::i18n::t("Customize \"Download progress\" dialog"),
             LIGHT_TEXT(),
         );
-        // Whether a download's progress window opens when it starts (upstream 1041).
+        // Kept for plan 14f, whose flyout it will rule (upstream 1041); no window opens by it now.
         if winui::button_light(
             ui,
             r(o, edit_x, 88.0, edit_w, h),
@@ -3636,7 +3636,7 @@ impl OptionsDialog {
                 let out = window(
                     ctx,
                     "opt-progress",
-                    // i18n: window title: Options → Downloads → Edit... (the progress window's settings)
+                    // i18n: window title: Options → Downloads → Edit... (whether a start is shown)
                     "Download progress dialog",
                     [PROGRESS_W, PROGRESS_BODY + winui::FOOTER_H],
                     false,
@@ -4305,7 +4305,8 @@ const PROGRESS_W: f32 = 400.0;
 const PROGRESS_BODY: f32 = 96.0;
 
 /// Downloads → Customize "Download progress" dialog → Edit... (upstream 1041): whether a
-/// download that starts while Grabbit is hidden in the tray opens its progress window.
+/// download that starts while Grabbit is hidden in the tray shows itself (nothing does until the
+/// flyout of plan 14f).
 fn progress_dialog(ui: &mut Ui, o: Pos2, shown: &mut bool) -> Outcome<()> {
     let p = ui.painter().clone();
     let e = winui::EDGE;
@@ -5436,9 +5437,9 @@ mod tests {
         assert!(matches!(d.sub, Some(Sub::Progress(false))));
     }
 
-    /// Upstream 1041: its check box turns the progress window off, and OK (Enter) keeps it.
+    /// Upstream 1041: its check box turns the setting off, and OK (Enter) keeps it.
     #[test]
-    fn the_download_progress_dialog_turns_the_window_off() {
+    fn the_download_progress_dialog_keeps_its_choice() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut shown = true;

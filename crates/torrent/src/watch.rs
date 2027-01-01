@@ -19,8 +19,8 @@ use crate::{Handle, Stats, Swarm};
 pub(crate) const EVERY: Duration = Duration::from_millis(200);
 
 /// How long a torrent's peers, trackers and pieces are read for after they were last asked for
-/// ([`Watch::want`]): only the details under the list and the progress window show them,
-/// each for its own torrent.
+/// ([`Watch::want`]): only the details under the list show them, for their
+/// own torrent.
 const WANTED_FOR: Duration = Duration::from_secs(2);
 
 /// One torrent as last read.

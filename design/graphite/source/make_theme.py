@@ -38,7 +38,7 @@ TOOLBAR_HOT = "hover"
 TOOLBAR_PRESSED = "press"
 TOOLBAR_FAINT = ("mix", "surface", "hover", 0.5)
 
-# The download window's failed strip (plan 13): its hatching over `errSoft`, a step deeper
+# The failed strip in a download's details (plan 13): its hatching over `errSoft`, a step deeper
 # (the mockup canvas's #5a2a28; pal.py has no token of its own for it).
 ERR_HATCH = {"light": "#f6c9c5", "dark": "#5a2a28"}
 
@@ -102,9 +102,9 @@ ROLES = [
         ("pieces.have", "out"), ("pieces.partial", ("mix", "out", "surface", 0.55)),
         ("pieces.missing", "track"),
     ]),
-    # Plan 13: the download window's strip, a failed download's missing part (hatched) and the
+    # Plan 13: the strip in a download's details, a failed download's missing part (hatched) and the
     # track while a step after the bytes goes on (a check, a join).
-    ("The download window's strip: missing after an error, a step after the bytes", [
+    ("The strip in a download's details: missing after an error, a step after the bytes", [
         ("strip.error", "errSoft"), ("strip.error.hatch", ERR_HATCH), ("strip.accent", "sel"),
     ]),
     ("Lists", [

@@ -38,8 +38,24 @@ Fork changes a later pick may conflict with (port those picks by hand, naming th
   toggle, `/show details`) and the row menu's Torrent submenu (`Cmd::TorrentFiles`,
   `/show menu:torrent`) are gone; `dock.rs` draws one `Progress` under the list. A `Progress`
   keeps no When done of its own: `App::when_done` has it by download (`Action::WhenDone`), and
-  `follow_show_complete` is gone. `App::start` opens a window only while the main one is hidden.
+  `follow_show_complete` is gone. `App::start` opens no window (14d).
   `dialogs::Complete`'s Open menu is `dialogs::Opens`, shared with the dock.
+- Plan 14d: no download has a window. Gone, each by name (a pick that only paints them is not
+  needed; one that fixes their data ports to the dock):
+  - `app.rs`: `App::progress`, `App::complete`, `App::finishing`, `complete_box`,
+    `shows_done_window`, `finished_windows`, their painting loop, `/show progress[:<tab>]`
+  - `progress.rs`: `Progress`'s window code (`body`, `draw_caption`, `caption_buttons`,
+    `on_escape`, `window_title`, `SHOWN_WHOLE`, its details, hidden and tray state) and
+    `Action`'s Cancel, Close, Hide, Pause, Resume and RefreshAddress
+  - `progress_view.rs`: the window's layout (`compact`, `body`, `footer_row`, `keep_on_screen`)
+    and the Done window's (`done_facts`, `done_layout`, `DONE_W`, `DONE_EDGE`, `DONE_BUTTON_H`)
+  - `dialogs.rs`: `Complete`, `done_footer`, `opener_press`, `notice` and `notice_seen`; kept:
+    `look_done`, `done_targets`, `main_file`, `Opens`, `drag_out`, `dragged_out`
+  - `win32.rs`: `take_hide_asked`, `HIDE_ASKED`, `SC_HIDE_TO_TRAY`, `thin_frame`'s `hide_item`,
+    `copy_file_to_clipboard`; `winui.rs`: `CaptionButton::ToTray`, `buttons_at` (`join_buttons` is
+    kept, unused, for 14e's split Open); `chrome.rs`:
+    `popup_width`; the icon `ui-to-tray`
+  - `tools/lab/progress-shots.ps1`: the dock's scenes (`/show dock:<state>`) take its pictures
 
 | upstream | status | date | ref | upstream subject | note |
 |---|---|---|---|---|---|

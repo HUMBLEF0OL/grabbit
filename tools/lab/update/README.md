@@ -42,7 +42,7 @@ Needs Python 3 and gpg (Git for Windows has one). The work folder is `target\upd
 
 Each copy is portable (`data\` beside its program), so `Install::PortableZip`. The windows open off the screens and nothing is clicked: closing a window is its title bar's `WM_CLOSE`.
 
-`-Shots` also captures Download complete and the "Installing the update..." state in English, German and Arabic, light and dark, with PrintWindow (`tools\lab\cap-own.ps1`).
+`-Shots` also captures the main window with a finished download and the "Installing the update..." state in English, German and Arabic, light and dark, with PrintWindow (`tools\lab\cap-own.ps1`).
 
 ## Scenarios and what each must show
 

@@ -15,7 +15,7 @@ use crate::adddlg::AddWindow;
 use crate::chrome::{
     self, MenuBarEvent, MenuEntry, MenuKind, PopupResult, ShellIcons, ToolbarEvent,
 };
-use crate::dialogs::{self, Complete, FileInfo, Outcome, Start};
+use crate::dialogs::{self, FileInfo, Outcome, Start};
 use crate::icons::Icon;
 use crate::list;
 use crate::model::{self, Category, Item, Live, Status};
@@ -29,8 +29,7 @@ use mdm_ipc as ipc;
 
 /// Why a download starts (`App::start`): a new one (its caller shows its row and opens its dock,
 /// `App::reveal`), a Resume (the list and the dock stay as they are), or quietly (a queue, the
-/// Scheduler, a restart). While the main window is in the tray, a new one and a Resume open the
-/// progress window (plan 14c).
+/// Scheduler, a restart). None opens a window (plan 14d).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Show {
     New,
@@ -161,8 +160,7 @@ fn kept_lookup(
 /// Where a video just added goes ([`video_goes`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VideoGoes {
-    /// Downloading now, its details open (its progress window while the main one is in the
-    /// tray).
+    /// Downloading now, its details open.
     Start,
     /// Into the queue the selection panel asks for (Options → Downloads).
     AskQueue,
@@ -487,20 +485,8 @@ fn take_place(item: &mut Item, target: PathBuf) {
     item.moved_away = false;
 }
 
-/// Download complete for finished download `i`.
-fn complete_box(i: &Item) -> Complete {
-    Complete::new(
-        i.id,
-        i.dest.clone(),
-        i.size.unwrap_or(i.downloaded),
-        i.notices.clone(),
-        i.moved_away,
-        done_files(i),
-    )
-}
-
-/// What lists a download's files for Download complete's main file and menu (plan 13a), run
-/// off the window's thread by [`Complete::new`]: a torrent's from its kept .torrent, a gallery's
+/// What lists a download's files for its main file and Open menu (plan 13a), run off the
+/// window's thread (`App::look_main_file`): a torrent's from its kept .torrent, a gallery's
 /// or a debrid torrent's folder walked. Its None: the download's place is its one file.
 fn done_files(i: &Item) -> impl FnOnce() -> Option<Vec<(PathBuf, u64)>> + Send + use<> {
     let dest = i.dest.clone();
@@ -548,12 +534,12 @@ fn walk_files(dir: &std::path::Path) -> Vec<(PathBuf, u64)> {
     out
 }
 
-/// How many files Download complete looks at in a folder it walks.
+/// How many files a finished download's look goes through in a folder it walks.
 // ponytail: past it, "N more in the folder" counts only these; a full count if a bigger
 // gallery ever shows.
 const WALK_MAX: usize = 5_000;
 
-/// A torrent's files (`list`, padding included) as Download complete takes them, saved at `dest`
+/// A torrent's files (`list`, padding included) as the Open menu takes them, saved at `dest`
 /// with the `chosen` ones (None: all): None when it has one file (its place is that file), else
 /// each chosen file's path and size.
 fn folder_files(
@@ -872,14 +858,13 @@ pub struct App {
     /// The details dock's subject (plan 14c): the row last opened by a plain click, Enter, or a
     /// move of the keys while it is open. None: closed.
     dock: Option<u64>,
-    /// The dock's `Progress` (its speed graph, typed limits), while no progress window of the
-    /// same download has it.
+    /// The dock's `Progress` (its speed graph, typed limits).
     dock_view: Option<Progress>,
     /// How the dock is shown (its tab, its keys, where it was last drawn).
     dock_now: Dock,
     /// When done chosen by hand (plan 14c), by download: a choice ([`progress::WHEN_DONE`]'s)
     /// and "Force apps to close". Not saved. One without follows Options' "Show download
-    /// complete dialog".
+    /// complete dialog", which opens nothing until plan 14f.
     when_done: HashMap<u64, (usize, bool)>,
     /// That choice of a download that finished behind Download File Info, until its answer.
     early_hand: Option<(u64, (usize, bool))>,
@@ -976,12 +961,6 @@ pub struct App {
     started: Instant,
     /// When this run last checked for updates by itself (seconds since the epoch).
     update_checked_this_run: Option<i64>,
-    progress: Vec<Progress>,
-    complete: Vec<Complete>,
-    /// Downloads just finished whose progress window shows them whole for a moment
-    /// ([`progress::SHOWN_WHOLE`]) before it gives way to Download complete: each one's id, and
-    /// when it finished.
-    finishing: Vec<(u64, Instant)>,
     settings: Settings,
     /// Options, shown in the main window in the panes' place (plan 11a), with the Scheduler
     /// (11b1), Speed Limiter settings, Torrent settings and the browser extension (11b2) as
@@ -1097,7 +1076,7 @@ pub struct App {
     adapter_paused: Vec<u64>,
     /// Videos and galleries (#708): yt-dlp and gallery-dl take a speed limit only as they start
     /// (`--limit-rate`). The limits each running one was started under (`helper_limits`), the limit
-    /// set in its progress window without Remember (it lasts until it is stopped), and the ones
+    /// set in its details without Remember (it lasts until it is stopped), and the ones
     /// stopped to start again at a new limit, started once their jobs have ended
     /// (`limit_restart_tick`). #769 moves their downloads to the engine, whose limits follow a
     /// change by themselves.
@@ -1431,14 +1410,6 @@ fn kept_in_session(
     unshared: bool,
 ) -> bool {
     !complete || (keep_sharing && !limit_reached && !unshared)
-}
-
-/// Whether a finished download's Done window opens: its When done chosen by hand (`hand`)
-/// decides, else Options' "Show download complete dialog" (`setting`).
-fn shows_done_window(setting: bool, hand: Option<(usize, bool)>) -> bool {
-    hand.map_or(setting, |(choice, force)| {
-        progress::when_done_of(choice, force).0
-    })
 }
 
 /// Copy address (plan 12b, B4): the addresses of the chosen downloads that aren't torrents
@@ -1892,9 +1863,6 @@ impl App {
             file_info: None,
             file_info_waiting: Default::default(),
             kept_answers: Default::default(),
-            progress: Vec::new(),
-            complete: Vec::new(),
-            finishing: Vec::new(),
             settings,
             settings_page: None,
             category_dlg: None,
@@ -2960,7 +2928,7 @@ impl App {
             // Finished already, its When done chosen by hand is for its second finish; but for
             // what was done at the first (Exit, Shut down…).
             if let Some((_, hand)) = self.early_hand.take_if(|h| h.0 == id)
-                && progress::when_done_of(hand.0, hand.1).1.is_none()
+                && progress::when_done_of(hand.0, hand.1).is_none()
             {
                 self.when_done.insert(id, hand);
             }
@@ -2973,17 +2941,10 @@ impl App {
                     (i.live.is_some(), i.status == Status::Complete)
                 });
             if complete {
-                // It finished behind the dialog: its Done window, as any other's.
-                let hand = self.early_hand.take_if(|h| h.0 == id).map(|h| h.1);
-                if shows_done_window(self.settings.show_complete, hand)
-                    && let Some(i) = self.items.iter().find(|i| i.id == id)
-                {
-                    self.complete.push(complete_box(i));
-                }
+                // It finished behind the dialog: its When done was used up then.
+                self.early_hand.take_if(|h| h.0 == id);
             } else if !live {
                 self.start(id, Show::New);
-            } else if self.hidden && self.settings.show_progress {
-                self.open_window(id);
             }
         } else {
             // Later: paused, its data kept for the queue to resume.
@@ -3011,9 +2972,8 @@ impl App {
             let old = item.dest.clone();
             match then {
                 None => {
-                    // Cancelled: a file that finished meanwhile goes too, with its windows;
-                    // beside the window, as Delete's (#423, upstream issue 1170).
-                    self.complete.retain(|c| c.id != id);
+                    // Cancelled: a file that finished meanwhile goes too, beside the window, as
+                    // Delete's (#423, upstream issue 1170).
                     self.remove_downloads(&[id], true);
                 }
                 Some((dest, start)) => {
@@ -3429,7 +3389,6 @@ impl App {
         }
         self.show_window(ctx);
         let first = self.items.first().map(|i| i.id);
-        let last = self.items.last().map(|i| i.id);
         let (window, tab) = name.split_once(':').unwrap_or((name, ""));
         // Options is a page of the main window (plan 11a), the Scheduler one of its sections
         // (11b1): every other name shows the downloads again first, the page's changes dropped
@@ -3749,18 +3708,6 @@ impl App {
             "delete-files" => {
                 let all = self.items.iter().map(|i| i.id).collect();
                 self.ask_delete(all, true);
-            }
-            "progress" => {
-                if let Some(id) = last {
-                    self.open_window(id);
-                }
-                // progress:peers, progress:stopped and so on: Details, a torrent's tab, a state
-                // drawn as a look only (the docs' screenshots, Progress::show_tab).
-                if let Some(id) = last
-                    && let Some(p) = self.progress.iter_mut().find(|p| p.id == id)
-                {
-                    p.show_tab(tab);
-                }
             }
             // View → Theme → Add a theme file, as its dialog answers (#45):
             // `theme-add:<path>` (tests of a scheme's import without the system's dialog).
@@ -4239,13 +4186,15 @@ impl App {
         }
     }
 
-    /// Start or resume a download. Its progress window opens only while the main window is in
-    /// the tray, unless `show` is quiet or Options → Downloads → Customize "Download progress"
-    /// dialog turned it off (upstream 1041); else the list and the dock show it ([`Show`]).
+    /// Start or resume a download. No window opens for it (plan 14d): the list and the dock show
+    /// it, as `show` says (its callers' [`App::reveal`]).
     fn start(&mut self, id: u64, show: Show) {
         #[cfg(test)]
         self.shows.push((id, show));
-        let show = show != Show::None && self.hidden && self.settings.show_progress;
+        // ponytail: read by the tests alone until the tray's flyout (plan 14f) lists the starts
+        // that aren't quiet.
+        #[cfg(not(test))]
+        let _ = show;
         self.stopped_by_hand.remove(&id);
         // Queues never start one whose saving failed (`member_of`): this is the user's start.
         self.saved_by_hand.remove(&id);
@@ -4272,23 +4221,23 @@ impl App {
         }
         // A video from a page: yt-dlp, not the engine.
         if self.item(id).is_some_and(|i| i.video.is_some()) {
-            self.start_video(id, show);
+            self.start_video(id);
             self.share_with_new_helper(id);
             return;
         }
         // An image gallery: gallery-dl.
         if self.item(id).is_some_and(|i| i.gallery.is_some()) {
-            self.start_gallery(id, show);
+            self.start_gallery(id);
             self.share_with_new_helper(id);
             return;
         }
         if self.item(id).is_some_and(|i| i.torrent.is_some()) {
-            self.start_torrent(id, show);
+            self.start_torrent(id);
             return;
         }
         // A torrent through a debrid account (#44).
         if self.item(id).is_some_and(|i| i.remote.is_some()) {
-            self.start_remote(id, show);
+            self.start_remote(id);
             return;
         }
         let Some((url, login, context, own_limit, checksum, direct)) = self.item(id).map(|i| {
@@ -4381,9 +4330,6 @@ impl App {
         item.error = None;
         item.last_try = Some(model::now_stamp());
         self.dirty = true;
-        if show {
-            self.open_window(id);
-        }
     }
 
     /// Apply the Speed Limiter's "for one file" setting to every running download, file or
@@ -4400,7 +4346,7 @@ impl App {
     }
 
     /// The limits a video or a gallery (#708) is under, as a file download's are set: its own
-    /// limit (set in its progress window, else remembered), else the Speed Limiter's for one
+    /// limit (set in its details, else remembered), else the Speed Limiter's for one
     /// file; and the limit for all downloads together, when on. A change of these starts it
     /// again (`reapply_helper_limits`).
     fn helper_limits(&self, id: u64) -> (Option<u64>, Option<u64>) {
@@ -4528,8 +4474,8 @@ impl App {
     /// Stop, and not start again by itself for a network adapter, a speed limit or the
     /// download limit (#1164): the user's Stop, Stop All and a queue's stop. A live stream being
     /// recorded is stopped and saved (`Job::save`): what it recorded is kept as a video, the
-    /// download then done, as one that ended by itself. Cancel (`stop`) and the app's own stops
-    /// kill it as before (a later start sets its recording aside, never over it).
+    /// download then done, as one that ended by itself. The app's own stops (`stop`)
+    /// kill it (a later start sets its recording aside, never over it).
     fn halt(&mut self, id: u64) {
         // Every other download stops here as `stop` stops it.
         let saved = self.item(id).and_then(|i| i.live.as_ref()).map(|l| {
@@ -4687,7 +4633,6 @@ impl App {
         for q in &mut self.queues {
             q.items.retain(|i| *i != id);
         }
-        self.progress.retain(|p| p.id != id);
         self.when_done.remove(&id);
         if self.dock == Some(id) {
             self.close_dock();
@@ -5644,8 +5589,8 @@ impl App {
     /// The browser's quality menu over a video (crates/nmhost, videolookup.rs): a look-up
     /// started (answered at once, yt-dlp on a thread of its own), a question about one, or the
     /// choice made there, added as Download video's Download Now adds it: the main window stays
-    /// where it is, its row selected and its details open, or its progress window while the main one
-    /// is hidden in the tray (Options' "only add to the queue": into the main queue instead, with no queue panel either).
+    /// where it is, its row selected and its details open (Options'
+    /// "only add to the queue": into the main queue instead, with no queue panel either).
     fn quality_menu(&mut self, cmd: &ipc::Command) -> ipc::api::VideoLookupAnswer {
         use ipc::api::{VideoLookupAnswer, lookup};
         if menu_needs_window(cmd, self.headless) {
@@ -5752,8 +5697,8 @@ impl App {
     }
 
     /// The speed limit a video or gallery starts with now (`helper_rate`); the limits it is under
-    /// are kept to tell a change (`reapply_helper_limits`). A limit set in its progress window lasts until it is stopped:
-    /// a start other than for a new limit forgets it.
+    /// are kept to tell a change (`reapply_helper_limits`). A limit set in its details without
+    /// Remember lasts until it is stopped: a start other than for a new limit forgets it.
     fn helper_starts(&mut self, id: u64) -> Option<u64> {
         // Started again for a new limit (by `limit_restart_tick`, or its queue first): done.
         if let Some(at) = self.limit_restarts.iter().position(|x| *x == id) {
@@ -5769,7 +5714,7 @@ impl App {
 
     /// Start a video item: yt-dlp (installed and verified) finds it, the engine downloads its
     /// streams (upstream issue 769).
-    fn start_video(&mut self, id: u64, show: bool) {
+    fn start_video(&mut self, id: u64) {
         self.claim_place(id);
         let tools = mdm_tools::tools_dir();
         let tool = tools.as_deref().and_then(mdm_tools::installed);
@@ -5856,9 +5801,6 @@ impl App {
             }
         }
         self.dirty = true;
-        if show {
-            self.open_window(id);
-        }
     }
 
     /// Download a gallery → Download Now / Later (#58): one row for the gallery, its folder its
@@ -5889,7 +5831,7 @@ impl App {
     }
 
     /// Start (or start again) a gallery: gallery-dl, installed and verified, or the person's.
-    fn start_gallery(&mut self, id: u64, show: bool) {
+    fn start_gallery(&mut self, id: u64) {
         let tool = mdm_tools::tools_dir()
             .as_deref()
             .and_then(mdm_tools::gallery::installed);
@@ -5956,9 +5898,6 @@ impl App {
             }
         }
         self.dirty = true;
-        if show {
-            self.open_window(id);
-        }
     }
 
     /// The info hashes of every torrent in the list (also used to prevent duplicate adds).
@@ -6168,7 +6107,7 @@ impl App {
     }
 
     /// Start (or continue) a torrent through its debrid account (#44).
-    fn start_remote(&mut self, id: u64, show: bool) {
+    fn start_remote(&mut self, id: u64) {
         let limit = self.settings.speed_limit();
         let Some((url, spec, own)) = self
             .item(id)
@@ -6206,9 +6145,6 @@ impl App {
         item.error = None;
         item.last_try = Some(model::now_stamp());
         self.dirty = true;
-        if show {
-            self.open_window(id);
-        }
     }
 
     /// Add torrent → Download Now / Later. Through the debrid account when torrents go there
@@ -6340,7 +6276,7 @@ impl App {
     }
 
     /// Start a torrent: the session adds or resumes it.
-    fn start_torrent(&mut self, id: u64, show: bool) {
+    fn start_torrent(&mut self, id: u64) {
         let auto_share = self.settings.torrent_keep_sharing;
         let known = self.session_hashes();
         let limit = self.settings.speed_limit();
@@ -6373,9 +6309,6 @@ impl App {
         self.dirty = true;
         // Started again by hand: it is shared as any other (Stop sharing is undone, plan 13b).
         self.settings.torrent_unshared.retain(|h| *h != spec.hash);
-        if show {
-            self.open_window(id);
-        }
     }
 
     /// A torrent action (#39) on download `id`, in the background; what it did goes in the
@@ -7666,7 +7599,7 @@ impl App {
         self.when_done(sch.when_done());
     }
 
-    /// A queue's, or a download's (its progress window's When done), "when done":
+    /// A queue's, or a download's (its details' When done), "when done":
     /// hang up, turn the computer off (a countdown first), or exit.
     fn when_done(&mut self, w: crate::queue::WhenDone) {
         // Ends dial-up (RAS) connections; nothing happens without one.
@@ -7686,7 +7619,7 @@ impl App {
         }
     }
 
-    /// Files dragged out of Download complete that the drop target moved (upstream issue 869):
+    /// Files dragged out of the details dock that the drop target moved (upstream issue 869):
     /// the download follows its file where the shell said it went, or remembers it went where
     /// MDM couldn't learn. Only while the download still points where the drag took the file
     /// from.
@@ -7717,14 +7650,6 @@ impl App {
             }
             if let (Some(o), dialogs::DraggedOut::Moved(to)) = (self.opens.get_mut(&id), &out) {
                 o.moved(&from, to);
-            }
-            for c in &mut self.complete {
-                if c.id == id {
-                    match &out {
-                        dialogs::DraggedOut::Moved(to) => c.moved_to(to.clone()),
-                        dialogs::DraggedOut::MovedAway => c.moved_away = true,
-                    }
-                }
             }
             self.look_main_file(id);
             self.dirty = true;
@@ -7776,7 +7701,7 @@ impl App {
         let dest = target
             .and_then(|id| self.items.iter().find(|i| i.id == id))
             .map(|i| i.dest.clone());
-        // Its file dragged out of Download complete to a place MDM couldn't learn (upstream
+        // Its file dragged out of the details dock to a place MDM couldn't learn (upstream
         // issue 869).
         let moved_away = target
             .and_then(|id| self.items.iter().find(|i| i.id == id))
@@ -8274,7 +8199,7 @@ impl App {
         }
     }
 
-    /// Pull engine progress into the rows; open "Download complete" when one finishes.
+    /// Pull engine progress into the rows; log and act on the ones that finish.
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_moves();
         self.poll_main_files();
@@ -8329,27 +8254,11 @@ impl App {
         }
         self.tick_queues();
         // A download started early behind Download File Info stays quiet until the dialog's
-        // answer (Start shows its box then; Cancel drops it).
+        // answer (Start shows it in the list then; Cancel drops it).
         let early = self.file_info.as_ref().and_then(|f| f.early);
-        let close = finished_windows(
-            finished,
-            |id| self.progress.iter().any(|p| p.id == id && !p.hidden),
-            |id| {
-                self.items
-                    .iter()
-                    .any(|i| i.id == id && i.status == Status::Complete)
-            },
-            &mut self.finishing,
-            now,
-        );
-        for id in close {
+        for id in finished {
             self.close_finished(id, early);
-        }
-        // The next one's moment ends without a frame of its own otherwise (nothing runs).
-        if let Some(&(_, at)) = self.finishing.iter().min_by_key(|(_, at)| *at) {
-            ctx.request_repaint_after(
-                crate::progress::SHOWN_WHOLE.saturating_sub(now.duration_since(at)),
-            );
+            tracing::info!("download complete: {id}");
         }
         if any_live {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -8389,23 +8298,18 @@ impl App {
         }
     }
 
-    /// A finished download's progress window closes, and Download complete opens for it (`early`:
-    /// the download Download File Info started early, which stays quiet).
+    /// What a finished download's When done asks for is done (`early`: the download Download File
+    /// Info started early: the choice is kept for the dialog's answer, `adopt_early`).
     fn close_finished(&mut self, id: u64, early: Option<u64>) {
-        // Its When done, chosen by hand in its window or in the dock: used up.
-        let hand = self.when_done.remove(&id);
-        let show = shows_done_window(self.settings.show_complete, hand);
-        if let Some(w) = hand.and_then(|(choice, force)| progress::when_done_of(choice, force).1) {
+        // Chosen by hand in the dock: used up.
+        let Some((choice, force)) = self.when_done.remove(&id) else {
+            return;
+        };
+        if let Some(w) = progress::when_done_of(choice, force) {
             self.when_done(w);
         }
-        self.close_window(id);
         if Some(id) == early {
-            // Its Done window waits for the dialog's answer (`adopt_early`), as chosen by hand.
-            self.early_hand = hand.map(|h| (id, h));
-            return;
-        }
-        if show && let Some(i) = self.items.iter().find(|i| i.id == id) {
-            self.complete.push(complete_box(i));
+            self.early_hand = Some((id, (choice, force)));
         }
     }
 
@@ -9492,24 +9396,11 @@ impl App {
     }
 
     /// The dock leaves its download, or isn't drawn: what was typed in it and not reported yet
-    /// (a limit, the click that left it being on another row) is set. Its Progress is its own or
-    /// its download's window's.
+    /// (a limit, the click that left it being on another row) is set.
     fn set_docked_typing(&mut self) {
         let Some(id) = self.dock else { return };
-        let own = self.dock_view.as_mut().filter(|p| p.id == id);
-        let shown = own.or(self.progress.iter_mut().find(|p| p.id == id));
-        let left = shown.map_or(Vec::new(), |p| p.left_over(egui::ViewportId::ROOT));
-        self.set_typing(id, left);
-    }
-
-    /// Download `id`'s progress window goes: the same for what was typed in it.
-    fn set_window_typing(&mut self, id: u64) {
-        let window = self.progress.iter_mut().find(|p| p.id == id);
-        let left = window.map_or(Vec::new(), |p| p.left_over(Progress::window(id)));
-        self.set_typing(id, left);
-    }
-
-    fn set_typing(&mut self, id: u64, left: Vec<progress::Action>) {
+        let shown = self.dock_view.as_mut().filter(|p| p.id == id);
+        let left = shown.map_or(Vec::new(), Progress::left_over);
         // A scene's download isn't one.
         if self.scene.is_none() {
             let ctx = self.ui_ctx.clone();
@@ -9562,6 +9453,20 @@ impl App {
         self.list.set_keys(true);
     }
 
+    /// Escape in the main window, nothing else taking it: it closes the dock, then clears the
+    /// selection. While a file is `dragged` out of the dock (or was a moment ago) it is the
+    /// drag's, which it cancels (#561).
+    fn escaped(&mut self, dragged: bool) {
+        if dragged {
+            return;
+        }
+        if self.dock.is_some() {
+            self.close_dock_to_row();
+        } else {
+            self.selection.retain(&[]);
+        }
+    }
+
     /// One of the dock's controls has egui's focus.
     fn in_dock(&self, ctx: &egui::Context) -> bool {
         self.settings_page.is_none()
@@ -9577,38 +9482,16 @@ impl App {
             .is_some_and(|id| !self.in_dock(ctx) || egui::TextEdit::load_state(ctx, id).is_some())
     }
 
-    /// A reading at `now` (seconds) for the speed graph of every progress window and the dock's.
-    fn sample_speeds(&mut self, now: f64) {
-        for p in self.progress.iter_mut().chain(&mut self.dock_view) {
-            if let Some(i) = self.items.iter().find(|i| i.id == p.id) {
-                p.sample_speed(now, i);
-            }
+    /// A reading at `now` (seconds) for the dock's speed graph.
+    fn sample_speed(&mut self, now: f64) {
+        if let Some(p) = &mut self.dock_view
+            && let Some(i) = self.items.iter().find(|i| i.id == p.id)
+        {
+            p.sample_speed(now, i);
         }
     }
 
-    /// Download `id`'s progress window, with the dock's graph and typed limits when it has them.
-    fn open_window(&mut self, id: u64) {
-        if self.progress.iter().any(|p| p.id == id) {
-            return;
-        }
-        let docked = self.dock_view.take_if(|p| p.id == id);
-        self.progress
-            .push(docked.unwrap_or_else(|| Progress::new(id)));
-    }
-
-    /// Its progress window closed; the dock goes on with its graph and typed limits.
-    fn close_window(&mut self, id: u64) {
-        if let Some(k) = self.progress.iter().position(|p| p.id == id) {
-            let mut p = self.progress.remove(k);
-            if self.dock == Some(id) {
-                // Hidden in the notification area was the window's: its next one shows.
-                p.hidden = false;
-                self.dock_view = Some(p);
-            }
-        }
-    }
-
-    /// What a progress window and the dock are told each frame: the limit its download is under
+    /// What the dock's `Progress` is told each frame: the limit its download is under
     /// (upstream issue 1191; `running` downloads share the one for all), its queue, its When
     /// done, the torrent session.
     fn feed(&self, p: &mut Progress, running: usize) {
@@ -9627,26 +9510,18 @@ impl App {
             progress::when_done_index(self.settings.show_complete),
             false,
         ));
-        // The queue it waits in, named in its window (plan 13b).
+        // The queue it waits in, named in the dock (plan 13b).
         p.queue = self
             .queues
             .iter()
             .find(|q| q.items.contains(&p.id))
             .map(|q| q.name.clone());
-        p.main_queue = self.queues.first().map(|q| q.name.clone());
         if p.host.is_none() {
             p.host = Some(self.torrent_host.clone());
         }
-        // A progress window can be hidden in the tray only when there is one to bring it back.
-        // Off-screen test copies have no tray icon: their windows are drawn as if they had one
-        // (the captures and the accessibility checks see the hide button).
-        p.tray = self.tray.is_some() || crate::offscreen();
-        p.minimize_to_tray = self.settings.minimize_to_tray;
-        p.main_shown = !self.hidden;
     }
 
-    /// What download `id`'s progress window or the dock asked for, but what closes or hides
-    /// them.
+    /// What the dock asked for download `id`, but what closes it.
     fn progress_action(&mut self, id: u64, a: progress::Action, ctx: &egui::Context) {
         // The row menu's commands on this download only, also inside a selection.
         let mut run = |cmd| {
@@ -9654,12 +9529,7 @@ impl App {
             self.run(cmd, Some(id), ctx);
         };
         match a {
-            progress::Action::None
-            | progress::Action::Close
-            | progress::Action::Cancel
-            | progress::Action::Hide => {}
-            progress::Action::Pause => self.stop_by_hand(id),
-            progress::Action::Resume => self.start(id, Show::Resume),
+            progress::Action::None => {}
             progress::Action::WhenDone { choice, force } => {
                 self.when_done.insert(id, (choice, force));
             }
@@ -9696,7 +9566,6 @@ impl App {
             progress::Action::Choose { files, all, size } => {
                 self.choose_files(id, files, all, size)
             }
-            progress::Action::RefreshAddress => run(Cmd::RefreshAddress),
             progress::Action::OpenFolder => run(Cmd::OpenFolder),
             progress::Action::CopyAddress => {
                 let item = self.items.iter().find(|i| i.id == id);
@@ -9777,8 +9646,8 @@ impl App {
         progress::dock::height(ctx, it, state, &self.dock_lines(it, state), pane)
     }
 
-    /// The details dock in `rc` (plan 14c): download `self.dock` with the progress window's
-    /// painters (progress::dock). Drawn after the list and the selection bar, so it comes after
+    /// The details dock in `rc` (plan 14c): download `self.dock` with the
+    /// painters of progress_view.rs (progress::dock). Drawn after the list and the selection bar, so it comes after
     /// them for a screen reader as on screen. Its command goes in `chosen`, for that download
     /// only; the rest of what it asks for is done here.
     fn paint_dock(&mut self, ui: &mut Ui, rc: egui::Rect, chosen: &mut Option<(Cmd, Option<u64>)>) {
@@ -9791,18 +9660,13 @@ impl App {
             self.dock_now.focus = self.dock_now.focus.filter(|_| self.dock.is_some());
             return;
         };
-        // A progress window still open for the same download shares its own (plan 14c).
-        let window = self.progress.iter().position(|p| p.id == id);
-        let mut pr = match window {
-            Some(k) => self.progress.remove(k),
-            None => self.dock_view.take_if(|p| p.id == id).unwrap_or_else(|| {
-                let mut pr = Progress::new(id);
-                if let Some(scene) = &self.scene {
-                    scene.dress(&mut pr);
-                }
-                pr
-            }),
-        };
+        let mut pr = self.dock_view.take_if(|p| p.id == id).unwrap_or_else(|| {
+            let mut pr = Progress::new(id);
+            if let Some(scene) = &self.scene {
+                scene.dress(&mut pr);
+            }
+            pr
+        });
         self.feed(&mut pr, self.running());
         if let Some(d) = self.scene_dock(id) {
             (pr.limit, pr.service) = (d.limit, d.service.clone());
@@ -9834,10 +9698,7 @@ impl App {
             }
             out
         });
-        match window {
-            Some(k) => self.progress.insert(k, pr),
-            None => self.dock_view = Some(pr),
-        }
+        self.dock_view = Some(pr);
         self.dock_now.focus = None;
         let Some(out) = out else { return };
         self.dock_now.ids = ctx.viewport(|v| {
@@ -10197,7 +10058,7 @@ impl App {
             0.0
         };
         // A style theme's title bar, drawn above the layout (Windows; #45), mirrored right to
-        // left as the progress window's.
+        // left as the dialogs'.
         let (full, bar) = self.drawn_caption(ui, &layout, full, drawn, reserve);
         let o = full.min;
         let (w, h) = (full.width(), full.height());
@@ -10747,11 +10608,7 @@ impl App {
             && chosen.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            if self.dock.is_some() {
-                self.close_dock_to_row();
-            } else {
-                self.selection.retain(&[]);
-            }
+            self.escaped(crate::win32::dragging_out());
         }
         if self.status_strip(ui, &layout, o, w, h, ids.len()) {
             chosen = Some((Cmd::ToggleMode, None));
@@ -11372,12 +11229,8 @@ impl App {
         let Some(i) = self.items.iter().find(|i| i.id == id) else {
             return;
         };
-        if i.status != Status::Complete {
-            if i.live.is_none() {
-                self.start(id, Show::New);
-            } else if self.hidden && self.settings.show_progress {
-                self.open_window(id);
-            }
+        if i.status != Status::Complete && i.live.is_none() {
+            self.start(id, Show::New);
         }
         // After its start: a failed one leaves Errors by it.
         self.reveal(id);
@@ -12638,86 +12491,33 @@ impl App {
             self.open_file_info(new, context, ctx);
         }
         self.finish_stopped();
-        let mut actions = Vec::new();
-        let running = self.running();
-        let mut open = std::mem::take(&mut self.progress);
-        for p in &mut open {
-            self.feed(p, running);
-            // Hidden: not shown (its window is gone); the dock shows its download.
-            if p.hidden && p.tray {
-                continue;
-            }
-            p.hidden = false;
-            if let Some(item) = self.items.iter().find(|i| i.id == p.id) {
-                actions.push((p.id, p.show(ctx, item, item.snap.as_ref())));
-            }
-        }
-        self.progress = open;
-        for (id, a) in actions {
-            use progress::Action::{Cancel, Close, Hide};
-            if matches!(a, Close | Cancel | Hide) {
-                // A limit still being typed as the window goes.
-                self.set_window_typing(id);
-            }
-            match a {
-                progress::Action::Close => self.close_window(id),
-                progress::Action::Cancel => {
-                    self.stop(id);
-                    self.close_window(id);
-                }
-                progress::Action::Hide => {
-                    if let Some(p) = self.progress.iter_mut().find(|p| p.id == id) {
-                        p.hidden = true;
-                    }
-                }
-                a => self.progress_action(id, a, ctx),
-            }
-        }
-        let mut keep = Vec::new();
-        for mut c in std::mem::take(&mut self.complete) {
-            match c.show(ctx) {
-                Outcome::Open => keep.push(c),
-                Outcome::Done(()) | Outcome::Closed => {
-                    if c.dont_show {
-                        self.settings.show_complete = false;
-                        self.dirty = true;
-                    }
-                }
-            }
-        }
-        self.complete = keep;
     }
 }
 
-/// The finished downloads whose progress windows close at `now` (then Download complete opens):
-/// of the ones just `finished`, those without a window on screen (`shown`), at once. A window on
-/// screen first shows its download whole for a moment ([`crate::progress::SHOWN_WHOLE`]; its bar
-/// glides a little behind the figures and would close short of the end): kept in `finishing`
-/// with when it finished, it closes once that moment is over, unless the download was started
-/// again meanwhile (no longer `complete`): its window stays for the new run.
-fn finished_windows(
-    finished: Vec<u64>,
-    shown: impl Fn(u64) -> bool,
-    complete: impl Fn(u64) -> bool,
-    finishing: &mut Vec<(u64, Instant)>,
-    now: Instant,
-) -> Vec<u64> {
-    let mut close = Vec::new();
-    for id in finished {
-        if shown(id) {
-            finishing.push((id, now));
-        } else {
-            close.push(id);
-        }
+/// The titles of the windows a pass of [`App::dialogs`] draws beside the main one.
+#[cfg(test)]
+fn windows_drawn(a: &mut App) -> Vec<String> {
+    use std::cell::RefCell;
+    thread_local! {
+        static DRAWN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
-    finishing.retain(|&(id, at)| {
-        let wait = now.duration_since(at) < crate::progress::SHOWN_WHOLE;
-        if !wait && complete(id) {
-            close.push(id);
-        }
-        wait
+    DRAWN.with(|d| d.borrow_mut().clear());
+    egui::Context::set_immediate_viewport_renderer(|ctx, v| {
+        DRAWN.with(|d| d.borrow_mut().push(v.builder.title.unwrap_or_default()));
+        let input = egui::RawInput {
+            viewport_id: v.ids.this,
+            viewports: std::iter::once((v.ids.this, egui::ViewportInfo::default())).collect(),
+            ..Default::default()
+        };
+        let mut ui_cb = v.viewport_ui_cb;
+        let mut out = ctx.run_ui(input, |ui| ui_cb(ui));
+        out.textures_delta.clear();
     });
-    close
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(false);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| a.dialogs(ui.ctx()));
+    out.textures_delta.clear();
+    DRAWN.with(|d| d.borrow().clone())
 }
 
 impl eframe::App for App {
@@ -12818,7 +12618,7 @@ impl App {
         self.apply_global_limit();
         // The app's own clock: egui's stands still while no window is painted.
         static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
-        self.sample_speeds(START.elapsed().as_secs_f64());
+        self.sample_speed(START.elapsed().as_secs_f64());
         // A server (#157) has no screen, clipboard or tray, and is updated by its image.
         if !self.headless {
             crate::crash::step(crate::crash::Step::UpdateCheck);
@@ -12846,7 +12646,7 @@ impl App {
             );
             crate::crash::step(crate::crash::Step::Torrents);
             self.torrent_tick();
-            // Minimized, the windows these open (Download complete, a limit's notice, Download
+            // Minimized, the windows these open (a limit's notice, Download
             // File Info for a copied link, an update) are made by a pass of the main window's
             // UI, which egui runs then only when asked: every 2 s, as the clock repaints.
             if ctx.input(|i| i.viewport().minimized == Some(true)) {
@@ -13631,38 +13431,6 @@ mod video_menu_tests {
         assert!(kept_lookup(pre(), VideoGoes::MainQueue, born).is_none());
         assert!(kept_lookup(pre(), VideoGoes::AskQueue, born).is_none());
         assert_eq!(slot.holders(), 1, "every one dropped");
-    }
-}
-
-#[cfg(test)]
-mod finished_window_tests {
-    use super::finished_windows;
-    use crate::progress::SHOWN_WHOLE;
-    use std::time::{Duration, Instant};
-
-    /// A window on screen shows its finished download whole for SHOWN_WHOLE, then closes; one
-    /// not on screen (hidden in the tray, or none) closes at once; one started again meanwhile
-    /// stays for the new run.
-    #[test]
-    fn a_finished_window_shows_it_whole_for_a_moment() {
-        let t0 = Instant::now();
-        let ms = Duration::from_millis;
-        let mut finishing = Vec::new();
-        let close = finished_windows(vec![1, 2], |id| id == 1, |_| true, &mut finishing, t0);
-        assert_eq!(close, [2], "not on screen: at once");
-        assert_eq!(finishing, [(1, t0)]);
-        let soon = t0 + SHOWN_WHOLE - ms(1);
-        let close = finished_windows(vec![], |_| true, |_| true, &mut finishing, soon);
-        assert!(close.is_empty(), "held for the moment");
-        let close = finished_windows(vec![3], |_| true, |_| true, &mut finishing, t0 + ms(100));
-        assert!(close.is_empty());
-        let close = finished_windows(vec![], |_| true, |_| true, &mut finishing, t0 + SHOWN_WHOLE);
-        assert_eq!(close, [1], "then it closes");
-        // 3, started again during its moment: not closed, and no longer waited for.
-        let later = t0 + ms(100) + SHOWN_WHOLE;
-        let close = finished_windows(vec![], |_| true, |id| id != 3, &mut finishing, later);
-        assert!(close.is_empty());
-        assert!(finishing.is_empty());
     }
 }
 
@@ -14568,7 +14336,7 @@ mod show_paste_tests {
 }
 #[cfg(test)]
 mod sharing_and_done_tests {
-    use super::{kept_in_session, shows_done_window};
+    use super::kept_in_session;
 
     /// Plan 13b: at start the session keeps a finished torrent only while Keep sharing is on, it
     /// is under its limits and it wasn't stopped sharing by hand; one not finished always.
@@ -14585,18 +14353,6 @@ mod sharing_and_done_tests {
             kept_in_session(false, false, true, true),
             "still downloading"
         );
-    }
-
-    /// Plans 13b, 14c: When done chosen by hand decides whether the Done window opens, whatever
-    /// Options say; not chosen, Options do.
-    #[test]
-    fn when_done_decides_the_done_window() {
-        assert!(shows_done_window(false, Some((0, false))));
-        for other in 1..6 {
-            assert!(!shows_done_window(true, Some((other, true))), "{other}");
-        }
-        assert!(shows_done_window(true, None));
-        assert!(!shows_done_window(false, None));
     }
 }
 
@@ -16020,11 +15776,56 @@ mod start_disk_tests {
         assert_eq!(get(&app, 2).downloaded, 7, "the late read is dropped");
     }
 
-    /// Plan 14c: a start opens a progress window only while the main window is in the tray, and
-    /// then as "Show download progress dialog when a download starts" says (upstream 1041); a
-    /// quiet one never. Shown, behind others or minimized, the list and the dock show it.
+    /// A download that finishes as the app runs (`poll`) does what its When done asks for, once.
     #[test]
-    fn a_start_opens_a_window_only_from_the_tray() {
+    fn a_finish_runs_its_when_done() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let server = rt
+            .block_on(mdm_labserver::LabServer::start(Default::default()))
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut i = row(3, dir.path().join("a.bin"), Status::Stopped);
+        i.url = url::Url::parse(&server.url("/gen/64K/a.bin")).unwrap();
+        (i.size, i.downloaded) = (None, 0);
+        let loaded = store::Loaded {
+            next_id: 100,
+            items: vec![i],
+            settings: Settings::default(),
+            queues: Vec::new(),
+        };
+        let (_, commands) = std::sync::mpsc::channel();
+        let ctx = egui::Context::default();
+        let mut app = std::mem::ManuallyDrop::new(App::assemble(
+            &ctx,
+            rt.handle().clone(),
+            commands,
+            loaded,
+            crate::Start::Shown,
+        ));
+        // Sleep: its countdown is asked for, and nothing more here.
+        app.when_done.insert(3, (4, false));
+        app.start(3, Show::New);
+        let until = Instant::now() + Duration::from_secs(30);
+        while get(&app, 3).status != Status::Complete {
+            assert!(app.turn_off.is_none(), "not before it is done");
+            assert!(Instant::now() < until, "{:?}", get(&app, 3).error);
+            std::thread::sleep(Duration::from_millis(20));
+            app.poll(&ctx);
+        }
+        assert!(app.turn_off.take().is_some() && app.when_done.is_empty());
+        app.poll(&ctx);
+        assert!(app.turn_off.is_none(), "once");
+    }
+
+    /// Plan 14d: no start and no finish opens a window, whatever it shows and Options say, the
+    /// main window shown or in the tray: it goes on, and the list shows it.
+    #[test]
+    fn a_start_opens_no_window() {
+        let none: [String; 0] = [];
         let dir = tempfile::tempdir().unwrap();
         for hidden in [false, true] {
             for setting in [false, true] {
@@ -16032,17 +15833,25 @@ mod start_disk_tests {
                     let at = dir.path().join("a.zip");
                     let mut app = app_with(vec![row(3, at, Status::Stopped)]);
                     app.hidden = hidden;
-                    app.settings.show_progress = setting;
+                    (app.settings.show_progress, app.settings.show_complete) = (setting, setting);
+                    let case = format!("{show:?}, hidden: {hidden}, setting: {setting}");
                     app.start(3, show);
-                    assert!(get(&app, 3).live.is_some(), "it started");
-                    assert_eq!(
-                        app.progress.iter().any(|p| p.id == 3),
-                        hidden && setting && show != Show::None,
-                        "{show:?}, hidden: {hidden}, setting: {setting}"
-                    );
+                    assert!(get(&app, 3).live.is_some(), "{case}");
+                    assert_eq!(windows_drawn(&mut app), none, "{case}: started");
+                    // Done: When done not chosen, then "Show the Done window".
+                    for choice in [None, Some((0, false))] {
+                        app.item(3).unwrap().status = Status::Complete;
+                        app.when_done.extend(choice.map(|c| (3, c)));
+                        app.close_finished(3, None);
+                        assert_eq!(windows_drawn(&mut app), none, "{case}: done");
+                    }
                 }
             }
         }
+        // The check sees a window that does open.
+        let mut app = app_with(Vec::new());
+        app.show_named("add:https://example.org/a.zip", &egui::Context::default());
+        assert_eq!(windows_drawn(&mut app).len(), 1);
     }
 }
 
@@ -16998,10 +16807,10 @@ mod done_files_tests {
         }
     }
 
-    /// Plan 13a: Download complete's files of a torrent: padding left out with the chosen
+    /// Plan 13a: a finished torrent's files: padding left out with the chosen
     /// indexes still the torrent's, deselected files left out, a torrent of one file a file.
     #[test]
-    fn a_torrents_files_for_download_complete() {
+    fn a_torrents_files_for_its_details() {
         let dest = PathBuf::from(r"C:\Demo\Album");
         // Padding between two real files: index 2 is still the second real file.
         let list = [
@@ -17925,7 +17734,7 @@ mod row_rules_tests {
         w.a.list.set_keys(true);
         w.key(Key::Enter, Modifiers::NONE);
         w.frame(vec![], Modifiers::NONE);
-        assert!(w.a.dock == Some(2) && w.a.progress.is_empty());
+        assert_eq!(w.a.dock, Some(2));
         let focused = |w: &Win| w.ctx.memory(|m| m.focused());
         let primary = focused(&w).expect("the dock's command");
         assert!(w.a.dock_now.ids.contains(&primary));
@@ -18180,9 +17989,8 @@ mod row_rules_tests {
         assert!(w.a.stopped_by_hand.is_empty(), "before the answer");
     }
 
-    /// When done is the app's, by download: it is the same in the dock and in a window, stays
-    /// as the dock moves, decides the Done window, and is used up; not chosen, it follows
-    /// Options' setting.
+    /// When done is the app's, by download: it stays as the dock moves, and is used up as its
+    /// download finishes; not chosen, it follows Options' setting.
     #[test]
     fn when_done_is_kept_by_download() {
         let ctx = egui::Context::default();
@@ -18211,38 +18019,47 @@ mod row_rules_tests {
         assert_eq!(when(&w, 3), (4, true), "the hand's choice stays");
         w.a.settings.show_complete = true;
         w.a.close_finished(1, None);
-        assert!(w.a.complete.is_empty(), "Do nothing");
+        assert!(w.a.turn_off.is_none(), "Do nothing");
         assert!(!w.a.when_done.contains_key(&1), "used up");
         w.a.close_finished(2, None);
-        assert_eq!(w.a.complete.len(), 1);
+        assert!(w.a.turn_off.is_none(), "none chosen");
         w.a.item(3).unwrap().status = Status::Complete;
         w.a.close_finished(3, None);
         assert!(w.a.turn_off.is_some(), "Sleep");
         assert_eq!(w.a.dock, Some(3), "the dock stays");
     }
 
-    /// The dock has one `Progress`, its subject's; a window opened for the same download takes
-    /// it, and gives it back.
+    /// The Escape that cancels a drag out of the dock is the drag's: the dock and the selection
+    /// stay; the next one closes the dock, and the one after clears the selection.
     #[test]
-    fn the_dock_and_a_window_share_one_progress() {
+    fn escape_during_a_drag_out_is_the_drags() {
+        let mut a = app_with(three());
+        a.selection.set(1);
+        a.open_dock(1);
+        a.escaped(true);
+        assert_eq!((a.selection.ids(), a.dock), (&[1][..], Some(1)));
+        a.escaped(false);
+        assert_eq!((a.selection.ids(), a.dock), (&[1][..], None));
+        a.escaped(true);
+        assert_eq!(a.selection.ids(), [1]);
+        a.escaped(false);
+        assert!(a.selection.ids().is_empty());
+    }
+
+    /// The dock has one `Progress`, its subject's.
+    #[test]
+    fn the_dock_has_its_subjects_progress() {
         let mut w = Win::new(three());
         docked(&mut w, 1);
         let of = |w: &Win| w.a.dock_view.as_ref().map(|p| p.id);
         assert_eq!(of(&w), Some(1));
-        w.a.dock_view.as_mut().unwrap().when = (5, true);
-        w.a.open_window(1);
-        assert_eq!((of(&w), w.a.progress[0].when), (None, (5, true)));
-        w.frame(vec![], Modifiers::NONE);
-        assert_eq!((of(&w), w.a.progress.len()), (None, 1), "the window's");
-        w.a.close_window(1);
-        assert_eq!((of(&w), w.a.progress.len()), (Some(1), 0));
         docked(&mut w, 2);
-        assert_eq!(of(&w), Some(2), "only the subject's is fed");
+        assert_eq!(of(&w), Some(2));
         w.a.close_dock();
         assert_eq!(of(&w), None);
     }
 
-    /// Resume over several selected rows keeps the selection and the dock, and opens no window;
+    /// Resume over several selected rows keeps the selection and the dock;
     /// a new download started is selected, its dock open.
     #[test]
     fn a_resume_keeps_the_selection_and_a_new_start_takes_it() {
@@ -18253,7 +18070,6 @@ mod row_rules_tests {
         w.a.run(Cmd::Resume, None, &ctx);
         assert!(w.a.items[..2].iter().all(|i| i.live.is_some()));
         assert_eq!((w.a.selection.ids(), w.a.dock), (&[1, 2][..], Some(3)));
-        assert!(w.a.progress.is_empty());
         let url = |n: u32| {
             format!("https://files.example.com/{n}.zip")
                 .parse()
@@ -18264,7 +18080,6 @@ mod row_rules_tests {
         w.a.add_many(vec![url(3)], None, "", true, false);
         let new = w.a.items.last().unwrap().id;
         assert_eq!((w.a.selection.ids(), w.a.dock), (&[new][..], Some(new)));
-        assert!(w.a.progress.is_empty());
     }
 
     /// A double-click on a download whose dock is taller than the one open: neither the rows nor
@@ -18352,15 +18167,14 @@ mod row_rules_tests {
         }
     }
 
-    /// A download that finished behind Download File Info has its Done window when its answer
-    /// comes, as any other (Options' setting), with the main window shown or not.
+    /// A download that finished behind Download File Info is selected in the list when its answer
+    /// comes, its dock open, with the main window shown or not.
     #[test]
-    fn an_early_finish_has_its_done_window() {
+    fn an_early_finish_is_shown_in_the_list() {
         let ctx = egui::Context::default();
-        for (hidden, setting) in [(false, true), (true, true), (false, false)] {
+        for hidden in [false, true] {
             let mut a = app_with(vec![item(1, "a.zip", Status::Complete)]);
             a.hidden = hidden;
-            a.settings.show_complete = setting;
             let url = a.items[0].url.clone();
             a.open_file_info(
                 dialogs::NewUrl { url, login: None },
@@ -18370,8 +18184,8 @@ mod row_rules_tests {
             let fi = a.file_info.take().unwrap();
             a.item(1).unwrap().dest = fi.dest();
             a.adopt_early(&fi, 1, dialogs::Start::Now);
-            assert_eq!(a.complete.len(), usize::from(setting), "hidden: {hidden}");
-            assert_eq!(a.dock, Some(1));
+            assert_eq!((a.selection.ids(), a.dock), (&[1][..], Some(1)));
+            assert!(a.shows.is_empty(), "not started again");
         }
     }
 
@@ -18628,56 +18442,44 @@ mod row_rules_tests {
         assert_eq!(focused, Some(crate::panes::paste_field_id()));
     }
 
-    /// The dock's graph goes on while the dock is out of sight, and a window hidden in the
-    /// notification area leaves the dock nothing hidden.
+    /// The dock's graph goes on while the dock is out of sight.
     #[test]
-    fn the_docks_progress_outlives_its_window() {
+    fn the_docks_graph_goes_on_out_of_sight() {
         let mut i = item(1, "a.zip", Status::Downloading);
         i.size = Some(100);
         let mut a = app_with(vec![i]);
         a.dock = Some(1);
-        a.open_window(1);
-        a.progress[0].hidden = true;
-        a.sample_speeds(0.0);
-        a.close_window(1);
-        for now in [2.0, 4.0, 6.0] {
-            a.sample_speeds(now);
+        a.dock_view = Some(Progress::new(1));
+        for now in [0.0, 2.0, 4.0, 6.0] {
+            a.sample_speed(now);
         }
         assert_eq!(a.dock_view.as_ref().unwrap().readings(), 7);
-        a.open_window(1);
-        assert!(!a.progress[0].hidden && a.progress[0].readings() == 7);
     }
 
-    /// When done chosen for a download that finishes behind Download File Info decides its Done
-    /// window, over Options' setting.
+    /// When done chosen for a download that finishes behind Download File Info: what it asks for
+    /// is done once, at its first finish; one that asks for nothing is kept for the second, when
+    /// it starts over under another name, and used up by an answer that keeps the file.
     #[test]
     fn an_early_finish_keeps_its_when_done() {
         let ctx = egui::Context::default();
-        let show = (0..8)
-            .find(|c| progress::when_done_of(*c, false).0)
-            .unwrap();
-        let quiet = (0..8).find(|c| {
-            let (shown, then) = progress::when_done_of(*c, false);
-            !shown && then.is_none()
-        });
-        for (setting, choice) in [(true, quiet.unwrap()), (false, show)] {
+        // Do nothing, then Sleep.
+        for (choice, kept) in [(1, true), (4, false)] {
             let mut a = app_with(vec![item(1, "a.zip", Status::Complete)]);
-            a.settings.show_complete = setting;
             a.when_done.insert(1, (choice, false));
             a.close_finished(1, Some(1));
-            assert!(a.complete.is_empty());
+            assert_eq!(a.turn_off.is_some(), !kept);
             let url = a.items[0].url.clone();
             let new = dialogs::NewUrl { url, login: None };
             a.open_file_info(new, Default::default(), &ctx);
             let fi = a.file_info.take().unwrap();
-            // Under another name it starts over: the choice is for its next finish.
+            // Under another name it starts over.
             a.adopt_early(&fi, 1, dialogs::Start::Now);
-            assert_eq!(a.when_done.remove(&1), Some((choice, false)));
+            assert_eq!(a.when_done.remove(&1), kept.then_some((choice, false)));
             a.after_stop.clear();
             a.early_hand = Some((1, (choice, false)));
             a.item(1).unwrap().dest = fi.dest();
             a.adopt_early(&fi, 1, dialogs::Start::Now);
-            assert_eq!(a.complete.len(), usize::from(!setting));
+            assert!(a.when_done.is_empty() && a.early_hand.is_none());
         }
     }
 
@@ -18731,7 +18533,7 @@ mod row_rules_tests {
             ..Default::default()
         };
         type Act<'a> = &'a dyn Fn(&mut App);
-        let calls: [(&str, Show, Act); 15] = [
+        let calls: [(&str, Show, Act); 14] = [
             ("Download File Info", Show::New, &|a| {
                 let mut fi = info(a);
                 a.add(&mut fi, dialogs::Start::Now);
@@ -18759,9 +18561,6 @@ mod row_rules_tests {
             ("open_or_resume", Show::New, &|a| a.open_or_resume(1)),
             ("Cmd::Resume", Show::Resume, &|a| {
                 a.run(Cmd::Resume, Some(1), &ctx)
-            }),
-            ("the dock's Resume", Show::Resume, &|a| {
-                a.progress_action(1, progress::Action::Resume, &ctx);
             }),
             ("redownload", Show::Resume, &|a| a.redownload(1)),
             ("a queue", Show::None, &|a| {
@@ -18794,11 +18593,12 @@ mod row_rules_tests {
             act(&mut a);
             assert!(!a.shows.is_empty(), "{name}: started");
             assert!(a.shows.iter().all(|s| s.1 == want), "{name}: {:?}", a.shows);
-            assert!(a.progress.is_empty(), "{name}");
+            a.hidden = true;
+            assert_eq!(windows_drawn(&mut a), Vec::<String>::new(), "{name}");
         }
     }
 
-    /// The list's choice for a duplicate that is finished: selected, its dock open, no window.
+    /// The list's choice for a duplicate that is finished: selected, its dock open.
     #[test]
     fn a_finished_duplicate_is_selected_in_the_list() {
         let mut w = Win::new(vec![
@@ -18807,7 +18607,6 @@ mod row_rules_tests {
         ]);
         w.a.open_or_resume(1);
         assert_eq!((w.a.selection.ids(), w.a.dock), (&[1][..], Some(1)));
-        assert!(w.a.complete.is_empty() && w.a.progress.is_empty());
     }
 
     /// The right part's tab stays as the dock moves, and a torrent's limits set what it sends.
@@ -18893,6 +18692,30 @@ mod row_rules_tests {
             layer.iter().all(|r| !r.intersects(dock.shrink(1.0))),
             "{layer:?} over {dock:?}"
         );
+    }
+
+    /// Plan 14d: the progress window's names are refused with it: nothing opens, whatever the tab.
+    #[test]
+    fn the_progress_windows_show_names_are_refused() {
+        for status in [Status::Downloading, Status::Stopped, Status::Complete] {
+            let mut w = Win::new(vec![item(1, "a.zip", status)]);
+            let ctx = w.ctx.clone();
+            for tab in [
+                "", ":status", ":details", ":limit", ":done", ":menu", ":error", ":files",
+                ":running",
+            ] {
+                w.a.show_named(&format!("progress{tab}"), &ctx);
+                w.frame(vec![], egui::Modifiers::NONE);
+                assert!(w.a.popup.is_none() && w.a.dock.is_none(), "progress{tab}");
+                assert!(w.a.scene.is_none(), "progress{tab}");
+                assert_eq!(
+                    windows_drawn(&mut w.a),
+                    Vec::<String>::new(),
+                    "progress{tab}"
+                );
+                assert_eq!(w.a.shown_ids(), [1], "progress{tab}");
+            }
+        }
     }
 
     /// `/show dock:<state>[:<tab>]` (plan 14c): every state draws in every tab, the list keeps

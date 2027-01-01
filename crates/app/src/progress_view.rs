@@ -1,13 +1,12 @@
-//! The progress window's layout and look (plan 13b's structure, 13c's look), a child module of
-//! progress.rs: the compact view, 440 points wide, and Details, which widens the window to 760 to
-//! the right (the compact block stays at the left in a column of 400, the details in a right
-//! column of 288). What it shows comes from progress.rs (`status_word`, `finishing_fraction`, the
-//! torrent details), so upstream fixes there still apply as they are.
+//! The painters of a download's details (plan 13b's structure, 13c's look), a child module of
+//! progress.rs: the details dock (dock.rs) draws with them, the left part in a column of 400, the
+//! right part's tables in one of 288. What they show comes from progress.rs (`status_word`,
+//! `finishing_fraction`, the torrent details), so upstream fixes there still apply as they are.
 //!
-//! The look is the mockup canvas's (boards 1, 2, 3, 6, 10-12): two edges only (x 20 and the
-//! right edge), steps of the 4 px scale; the name, one large reading with the time left, a 6 px
-//! strip drawn from the real data (a file's segments, a torrent's pieces, else one plain fill),
-//! a detail line and the footer. Coordinates are English client points from the body's origin.
+//! The look is the mockup canvas's (boards 1, 2, 3, 6, 10-12): steps of the 4 px scale; the name,
+//! one large reading with the time left, a 6 px strip drawn from the real data (a file's
+//! segments, a torrent's pieces, else one plain fill) and a detail line. Coordinates are English
+//! client points from the block's origin.
 
 use std::collections::VecDeque;
 
@@ -25,46 +24,37 @@ use crate::queue::{TurnOff, WhenDone};
 use crate::torrents::Details;
 use crate::winui::{self, ButtonKind, r};
 
-/// The compact window's width and Details'.
-pub const COMPACT_W: f32 = 440.0;
-pub const DETAILS_W: f32 = 760.0;
-/// The window's edges, either side.
+/// The edges, either side.
 const EDGE: f32 = 20.0;
-/// The left column (the compact block) and the right one, 32 apart.
+/// The left column and the right one, 32 apart.
 const LEFT_W: f32 = 400.0;
 const RIGHT_X: f32 = EDGE + LEFT_W + 32.0;
 const RIGHT_W: f32 = 288.0;
-const _: () = assert!(RIGHT_X + RIGHT_W + EDGE == DETAILS_W);
-const _: () = assert!(EDGE + LEFT_W + EDGE == COMPACT_W);
 /// The strip: as wide as the left column, 6 high.
 pub const STRIP_W: f32 = LEFT_W;
 const STRIP_H: f32 = 6.0;
-/// The compact block (boards 1, 6): the name's baseline (13/500), the reading's (28/500), the
+/// The left block (boards 1, 6): the name's baseline (13/500), the reading's (28/500), the
 /// strip's top, the detail line's baseline (12).
 const NAME_BASE: f32 = 21.0;
 const READ_BASE: f32 = 64.0;
 const STRIP_Y: f32 = 80.0;
 const DETAIL_BASE: f32 = 106.0;
-const COMPACT_FOOTER_Y: f32 = 156.0;
-/// Details' facts under the compact block: a key column of 88, then the values.
-const FACTS_Y: f32 = 130.0;
+/// The facts: a key column of 88, then the values.
 const VALUE_X: f32 = EDGE + 88.0;
-/// The footer's buttons, and the room under them.
+/// The dock's buttons' height.
 const BUTTON_H: f32 = 28.0;
-const BOTTOM: f32 = 20.0;
 const GAP: f32 = 8.0;
 /// The right column's top, a header's height (its text, 8 and its line), the speed graph's.
 const TOP: f32 = 8.0;
 const HEAD: f32 = 25.0;
 const GRAPH_H: f32 = 44.0;
-/// A table's rows (each with its line under it), its column titles' row, rows shown at once.
+/// A table's rows (each with its line under it), its column titles' row.
 const ROW_H: f32 = 26.0;
 const TITLES_H: f32 = 24.0;
-const ROWS_SHOWN: usize = 5;
 /// An icon-only button.
 const ICON_BUTTON: f32 = 24.0;
 
-/// What a download is, for the window's rows and right column.
+/// What a download is, for the details dock's tabs and rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// A file the engine downloads: its segments, Server, Can resume, the connections.
@@ -86,7 +76,7 @@ impl Kind {
     }
 }
 
-/// Details' rows in the left column, in order.
+/// The rows of the dock's Info (dock.rs' `info_rows`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fact {
     Saved,
@@ -117,32 +107,6 @@ impl Fact {
     }
 }
 
-fn facts(kind: Kind) -> Vec<Fact> {
-    let middle: &[Fact] = match kind {
-        Kind::File => &[Fact::Server, Fact::CanResume],
-        Kind::Torrent => &[Fact::Peers, Fact::Sent, Fact::Pieces],
-        Kind::Video => &[Fact::Format, Fact::By],
-    };
-    [Fact::Saved, Fact::Source]
-        .into_iter()
-        .chain(middle.iter().copied())
-        .chain([
-            Fact::Limit,
-            Fact::Remember,
-            Fact::Note,
-            Fact::WhenDone,
-            Fact::Force,
-        ])
-        .collect()
-}
-
-/// Where the facts start under a state's message of `lines` lines in the detail row's place
-/// ([`under_lines`]): where they always do for one line or none, a message line lower for each
-/// line after the first (the compact window keeps its height: its footer is under them all).
-const fn facts_top(lines: usize) -> f32 {
-    FACTS_Y + lines.saturating_sub(1) as f32 * MESSAGE_LINE
-}
-
 /// `phrase` as a sentence: its first letter upper case ("the server answered 404" → "The
 /// server answered 404").
 fn sentence(phrase: &str) -> String {
@@ -153,107 +117,52 @@ fn sentence(phrase: &str) -> String {
     }
 }
 
-/// The lines Details keeps for the row under the strip, whatever the state: a message's two at
-/// most (a web page's reason and advice end as low, the strip raised into its reading's place:
-/// the asserts after [`MESSAGE_LINES`]). Every state the same, so Details keeps one height: a
-/// state with a message (Stop on a server that can't resume) doesn't move the footer under the
-/// pointer. ponytail: a 20-point gap under a detail row is the price.
-pub fn under_lines(_view: &StateView) -> usize {
-    MESSAGE_LINES
-}
-
-fn facts_end(kind: Kind, top: f32) -> f32 {
-    rows_end(&facts(kind), top)
-}
-
 /// Where `rows` from `top` end.
 fn rows_end(rows: &[Fact], top: f32) -> f32 {
     rows.iter().fold(top, |y, f| y + f.height() + GAP) - GAP
 }
 
-/// A table's height at its fewest rows.
-fn table_height() -> f32 {
-    TITLES_H + ROWS_SHOWN as f32 * ROW_H
-}
-
 /// What a torrent's commands take under its table: 12, then two rows of check boxes.
 const COMMANDS_H: f32 = 12.0 + 16.0 + GAP + 16.0;
 
-/// The whole rows a table whose titles start at `y` shows down to `bottom` (the left column's
-/// end), five at the fewest.
-fn rows_down_to(y: f32, bottom: f32) -> usize {
-    (((bottom - y - TITLES_H) / ROW_H).floor().max(0.0) as usize).max(ROWS_SHOWN)
-}
-
-/// The right column's end: the speed graph and the connections, the graph only, or the tabs
-/// with their table and commands.
-fn right_end(kind: Kind) -> f32 {
-    let graph = TOP + HEAD + GAP + GRAPH_H;
-    match kind {
-        Kind::File => graph + 16.0 + HEAD + table_height(),
-        Kind::Video => graph,
-        Kind::Torrent => TOP + HEAD + table_height() + COMMANDS_H,
-    }
-}
-
-fn footer_y(details: bool, kind: Kind, lines: usize) -> f32 {
-    if details {
-        facts_end(kind, facts_top(lines)).max(right_end(kind)) + 12.0
-    } else {
-        COMPACT_FOOTER_Y
-    }
-}
-
-/// The window's body (under the title bar), compact or with Details; `lines`: the state's
-/// message lines under the strip ([`under_lines`]).
-pub fn size(details: bool, kind: Kind, lines: usize) -> [f32; 2] {
-    let w = if details { DETAILS_W } else { COMPACT_W };
-    [w, footer_y(details, kind, lines) + BUTTON_H + BOTTOM]
-}
-
 /// When done (plan 13b): one list for every download, torrents too.
 pub const WHEN_DONE: [&str; 6] = [
-    // i18n: a download window's When done list: open the Done window when the download finishes
+    // ponytail: does nothing until plan 14f renames it Notify me (no release between).
+    // i18n: a download's When done list: show that the download finished
     crate::i18n::mark("Show the Done window"),
-    // i18n: a download window's When done list: nothing happens when the download finishes
+    // i18n: a download's When done list: nothing happens when the download finishes
     crate::i18n::mark("Do nothing"),
-    // i18n: a download window's When done list: Grabbit closes when the download finishes
+    // i18n: a download's When done list: Grabbit closes when the download finishes
     crate::i18n::mark("Exit Grabbit"),
     TurnOff::LABELS[0],
     TurnOff::LABELS[1],
     TurnOff::LABELS[2],
 ];
 
-/// When done's first choice: the Done window when Options show it, else nothing.
+/// When done's choice for a download without one chosen by hand: the first when Options show that
+/// downloads complete, else nothing.
 pub fn when_done_index(show_complete: bool) -> usize {
     if show_complete { 0 } else { 1 }
 }
 
-/// What When done's `choice` does: show the Done window, and what else the app does then
-/// (exit, or shut down, sleep or hibernate, `force` closing the apps for those three only).
-pub fn when_done_of(choice: usize, force: bool) -> (bool, Option<WhenDone>) {
+/// What the app does for When done's `choice` (exit, or shut down, sleep or hibernate, `force`
+/// closing the apps for those three only); None for the first two.
+pub fn when_done_of(choice: usize, force: bool) -> Option<WhenDone> {
     match choice {
-        0 => (true, None),
-        2 => (
-            false,
-            Some(WhenDone {
-                exit: true,
-                ..Default::default()
-            }),
-        ),
-        3..=5 => (
-            false,
-            Some(WhenDone {
-                turn_off: Some(TurnOff::ALL[choice - 3]),
-                force,
-                ..Default::default()
-            }),
-        ),
-        _ => (false, None),
+        2 => Some(WhenDone {
+            exit: true,
+            ..Default::default()
+        }),
+        3..=5 => Some(WhenDone {
+            turn_off: Some(TurnOff::ALL[choice - 3]),
+            force,
+            ..Default::default()
+        }),
+        _ => None,
     }
 }
 
-/// The state the window is drawn in: what its footer offers and its line says.
+/// The state a download is drawn in ([`state_view`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Running,
@@ -277,91 +186,11 @@ pub enum Phase {
     /// A finished torrent still shared.
     Sharing,
     Done,
-    /// Stop pressed where the server can't resume: Keep downloading, or Stop anyway.
-    CantResume,
-}
-
-/// A footer button's press.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Press {
-    Stop,
-    Resume,
-    Refresh,
-    OpenBrowser,
-    KeepDownloading,
-    StopAnyway,
-    Cancel,
-    Close,
-}
-
-/// The footer's buttons after Show details, in order: label, look, press. The filled-button
-/// rule (plan 12's C3, plan 13): a state's one main action is filled; Stop and Cancel never are.
-pub fn footer(phase: Phase) -> Vec<(&'static str, ButtonKind, Press)> {
-    use ButtonKind::{Accent, Disabled, Normal};
-    // i18n: verb: stop the download (it can be resumed)
-    let stop = |kind| (crate::i18n::mark("Stop"), kind, Press::Stop);
-    // i18n: verb: stop the download and close its window
-    let cancel = (crate::i18n::mark("Cancel"), Normal, Press::Cancel);
-    // i18n: verb: start a failed download again
-    let retry = |kind| (crate::i18n::mark("Retry"), kind, Press::Resume);
-    match phase {
-        Phase::Running | Phase::Checking | Phase::Service => vec![stop(Normal), cancel],
-        // i18n: button in a live stream's progress window: stop recording it and keep what was recorded as a video file
-        Phase::Recording => vec![
-            (crate::i18n::mark("Stop and save"), Normal, Press::Stop),
-            cancel,
-        ],
-        Phase::Saving => vec![
-            (crate::i18n::mark("Stop and save"), Disabled, Press::Stop),
-            cancel,
-        ],
-        Phase::Waiting | Phase::Finishing => vec![stop(Disabled), cancel],
-        // i18n: verb: continue the download
-        Phase::Stopped => vec![(crate::i18n::mark("Resume"), Accent, Press::Resume), cancel],
-        Phase::Failed { new_address: true } => vec![
-            // i18n: button in a download window whose link expired: opens the page it came from and Properties, to give it a new address
-            (
-                crate::i18n::mark("Refresh download address..."),
-                Accent,
-                Press::Refresh,
-            ),
-            cancel,
-        ],
-        Phase::Failed { .. } => vec![retry(Accent), cancel],
-        Phase::WebPage => vec![
-            // i18n: button in a download's progress window when the site sent a web page (a waiting page, a captcha) instead of the file: opens the download's link in the web browser
-            (
-                crate::i18n::mark("Open in browser"),
-                Accent,
-                Press::OpenBrowser,
-            ),
-            retry(Normal),
-            cancel,
-        ],
-        Phase::CantResume => vec![
-            // i18n: button in a download window, after Stop on a download its server can't resume: go on downloading
-            (
-                crate::i18n::mark("Keep downloading"),
-                Accent,
-                Press::KeepDownloading,
-            ),
-            // i18n: button in a download window, after Stop on a download its server can't resume: stop it all the same (it starts over)
-            (crate::i18n::mark("Stop anyway"), Normal, Press::StopAnyway),
-        ],
-        // i18n: verb: close the window (the download goes on, or it is finished)
-        Phase::Sharing | Phase::Done => vec![(crate::i18n::mark("Close"), Normal, Press::Close)],
-    }
-}
-
-/// Stop asks first (Keep downloading, Stop anyway) when stopping would start the download over:
-/// a file download running whose server can't resume.
-pub fn stop_asks_first(phase: Phase, resumable: Option<bool>, torrent: bool) -> bool {
-    phase == Phase::Running && resumable == Some(false) && !torrent
 }
 
 /// A running torrent checking its files (`checking`; its snapshot then says Verifying too, so
 /// it is asked first, as `Item::status_text` does), or a download past its last byte
-/// (`finishing`: written out, checked, a video joined; `merging`: a screenshot's join). A
+/// (`finishing`: written out, checked, a video joined; `merging`: a made-up download's join). A
 /// stopped torrent being checked stays Stopped (Resume): only a running one stops.
 fn after_the_bytes(running: bool, merging: bool, checking: bool, finishing: bool) -> Option<Phase> {
     if merging {
@@ -379,24 +208,18 @@ fn after_the_bytes(running: bool, merging: bool, checking: bool, finishing: bool
 #[derive(Clone, Copy)]
 struct PhaseFacts {
     status: Status,
-    /// A screenshot's failure (`/show progress:error`).
-    sample_error: bool,
     live: Option<mdm_tools::video::LiveState>,
     /// A step after the bytes ([`after_the_bytes`]).
     after: Option<Phase>,
     at_service: bool,
-    confirm_stop: bool,
     web_page: bool,
     new_address: bool,
     sharing: bool,
 }
 
-/// The download's state as the window draws it, from its facts.
+/// The download's state as it is drawn, from its facts.
 fn phase(f: PhaseFacts) -> Phase {
     use mdm_tools::video::LiveState;
-    if f.sample_error {
-        return Phase::Failed { new_address: false };
-    }
     match f.live {
         Some(LiveState::Recording) => return Phase::Recording,
         Some(LiveState::Saving) => return Phase::Saving,
@@ -407,7 +230,6 @@ fn phase(f: PhaseFacts) -> Phase {
     }
     match f.status {
         Status::Downloading if f.at_service => Phase::Service,
-        Status::Downloading if f.confirm_stop => Phase::CantResume,
         Status::Downloading => Phase::Running,
         Status::Stopped => Phase::Stopped,
         Status::Queued => Phase::Waiting,
@@ -420,12 +242,11 @@ fn phase(f: PhaseFacts) -> Phase {
     }
 }
 
-/// The download's state as the window draws it.
+/// The download's state as it is drawn.
 fn phase_of(item: &Item, snap: Option<&Snapshot>, pr: &Progress, sharing: bool) -> Phase {
     phase(PhaseFacts {
         status: item.status,
-        sample_error: pr.sample_error.is_some(),
-        live: pr.sample_live.or_else(|| item.live_state()),
+        live: item.live_state(),
         after: after_the_bytes(
             item.status == Status::Downloading,
             pr.sample_merging.is_some(),
@@ -435,38 +256,30 @@ fn phase_of(item: &Item, snap: Option<&Snapshot>, pr: &Progress, sharing: bool) 
                 || item.past_last_byte(),
         ),
         at_service: item.at_service().is_some(),
-        confirm_stop: pr.confirm_stop,
         web_page: item.got_web_page(),
         new_address: item.wants_new_address(),
         sharing,
     })
 }
 
-/// Plan 13b's screenshot states (`/show progress:<name>`): looks only, drawn over the download.
+/// The states a made-up download can't say by its item (`/show dock:<state>`, listscene.rs):
+/// looks only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
-    Stopped,
     UnknownSize,
-    Waiting,
     Finishing,
     Checking,
     Sharing,
-    WebPage,
     Service,
-    CantResume,
 }
 
 impl Look {
-    const ALL: [(&'static str, Look); 9] = [
-        ("stopped", Look::Stopped),
+    const ALL: [(&'static str, Look); 5] = [
         ("unknown-size", Look::UnknownSize),
-        ("waiting", Look::Waiting),
         ("finishing", Look::Finishing),
         ("checking", Look::Checking),
         ("sharing", Look::Sharing),
-        ("webpage", Look::WebPage),
         ("service", Look::Service),
-        ("cant-resume", Look::CantResume),
     ];
 
     pub fn named(name: &str) -> Option<Look> {
@@ -475,25 +288,19 @@ impl Look {
 
     fn phase(self) -> Phase {
         match self {
-            Look::Stopped => Phase::Stopped,
             Look::UnknownSize => Phase::Running,
-            Look::Waiting => Phase::Waiting,
             Look::Finishing => Phase::Finishing,
             Look::Checking => Phase::Checking,
             Look::Sharing => Phase::Sharing,
-            Look::WebPage => Phase::WebPage,
             Look::Service => Phase::Service,
-            Look::CantResume => Phase::CantResume,
         }
     }
 
     /// Its status word, as the download's would say it.
-    fn word(self) -> Option<String> {
+    fn word(self) -> String {
         let t = |s: &str| crate::i18n::t(s).to_owned();
-        Some(match self {
-            Look::Stopped => t("Stopped"),
+        match self {
             Look::UnknownSize => t("Receiving data..."),
-            Look::Waiting => t("Waiting"),
             Look::Finishing => t("Finishing..."),
             // i18n: a torrent's status while it reads its files and checks every piece
             Look::Checking => t("Checking files"),
@@ -506,53 +313,31 @@ impl Look {
                     ("percent", &crate::i18n::percent(0.62, 0)),
                 ],
             ),
-            Look::WebPage | Look::CantResume => return None,
-        })
+        }
     }
 }
 
-/// The state as the window shows it this frame: the phase, and what the compact block shows in
-/// it (plan 13d). Every state's lines fit the compact block's fixed height ([`paint_state`]).
-pub(super) struct Shown {
-    pub phase: Phase,
-    pub view: StateView,
-}
-
-pub(super) fn shown(
-    pr: &mut Progress,
-    item: &Item,
-    snap: Option<&Snapshot>,
-    d: Option<&Details>,
-) -> Shown {
-    // Stop's question is asked only while it downloads.
-    if item.status != Status::Downloading {
-        pr.confirm_stop = false;
-    }
+/// The state as the dock shows it this frame: what the left block shows in it (plan 13d).
+fn shown(pr: &Progress, item: &Item, snap: Option<&Snapshot>, d: Option<&Details>) -> StateView {
     let sharing = item.status == Status::Complete
         && d.and_then(|d| d.stats.as_ref())
             .is_some_and(|s| s.phase == mdm_torrent::Phase::Finished);
     let look = pr.sample_look;
     let phase = look.map_or_else(|| phase_of(item, snap, pr, sharing), Look::phase);
-    let look_word = look.and_then(Look::word);
+    let look_word = look.map(Look::word);
     let status = super::status_word(
         item,
         snap,
         Samples {
-            failed_with: pr.sample_error.as_deref(),
             merging: pr.sample_merging,
-            live: pr.sample_live,
             word: look_word.as_deref(),
         },
     );
-    let facts = facts_of(pr, item, snap, d, status);
-    Shown {
-        phase,
-        view: state_view(phase, &facts),
-    }
+    state_view(phase, &facts_of(pr, item, snap, d, status))
 }
 
-/// What a state's look is drawn from ([`state_view`]): the download's figures as the window
-/// shows them, each read from what the app already has (plan 13: no new engine states).
+/// What a state's look is drawn from ([`state_view`]): the download's figures as they
+/// are shown, each read from what the app already has (plan 13: no new engine states).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
     /// The file's name ("Naming it ..." while it is written out).
@@ -609,7 +394,7 @@ pub enum After {
     Write,
 }
 
-/// The facts of this download for its state's look; a screenshot's state (`/show progress:`)
+/// The facts of this download for its state's look; a made-up one's state (`/show dock:`)
 /// gets the figures its board shows where the download has none of its own.
 fn facts_of(
     pr: &Progress,
@@ -692,25 +477,15 @@ fn facts_of(
         rate,
         speed,
         word,
-        queue: queue_named(
-            pr.queue.as_deref(),
-            pr.main_queue.as_deref(),
-            look == Some(Look::Waiting),
-        ),
+        queue: pr.queue.clone(),
         resumes: item.resumable == Some(true) || item.torrent.is_some(),
-        reason: pr.sample_error.clone().or_else(|| item.error.clone()),
+        reason: item.error.clone(),
         after,
         after_frac: pr.sample_merging.or(super::finishing_fraction(snap)),
         checked,
         service,
         sharing,
     }
-}
-
-/// The queue a waiting download names: its own; for the screenshot's state (`sample`) of a
-/// download in no queue, the main queue (board 8: "in Main queue").
-pub fn queue_named(own: Option<&str>, main: Option<&str>, sample: bool) -> Option<String> {
-    own.or(main.filter(|_| sample)).map(str::to_owned)
 }
 
 /// What is beside the reading, at the row's end.
@@ -740,7 +515,7 @@ pub enum Under {
     },
 }
 
-/// What the compact block shows in a state (plan 13d, boards 1, 4, 8, 9): the word beside the
+/// What the left block shows in a state (plan 13d, boards 1, 4, 8, 9): the word beside the
 /// name (in the error colour, or not), the reading greyed or not, what is beside it, the strip
 /// (the download's own, or the state's) drawn grey or in the accent, the row under it.
 #[derive(Clone, Debug, PartialEq)]
@@ -780,7 +555,7 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
     let left = if f.left.is_empty() {
         Side::None
     } else {
-        // i18n: after the time left in the download window, smaller: "3 min 10 sec left"
+        // i18n: after the time left in a download's details, smaller: "3 min 10 sec left"
         Side::Figure(f.left.clone(), Some(t("left")))
     };
     let mut v = StateView {
@@ -796,14 +571,14 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
     match phase {
         // Size not known (board 8): the amount received, its speed beside it, an empty strip.
         Phase::Running if !known && f.downloaded > 0 => {
-            // i18n: a download window's word beside the name: the server didn't say the file's size
+            // i18n: a download's word beside the name: the server didn't say the file's size
             v.word = Some((t("Size not known"), false));
             v.side = f.speed.as_deref().map_or(Side::None, figure);
             v.strip = Some(Strip::Empty);
             v.under = Under::Detail(
-                // i18n: a download window's line when the server didn't say the file's size
+                // i18n: a download's line when the server didn't say the file's size
                 t("The server didn't say how big it is"),
-                // i18n: a download window's line when the file's size isn't known: no time left can be worked out
+                // i18n: a download's line when the file's size isn't known: no time left can be worked out
                 t("No time estimate"),
             );
         }
@@ -813,19 +588,6 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
             }
             v.side = left;
             v.under = Under::Detail(amount, f.rate.clone().unwrap_or_default());
-        }
-        Phase::CantResume => {
-            // i18n: a download window's word beside the name after Stop on a download its server can't resume
-            v.word = Some((t("Can't resume"), false));
-            v.side = left;
-            v.under = Under::Message {
-                // i18n: a download window's line after Stop on a download whose server can't resume
-                text: t(
-                    "Stop it now and it starts over from 0. This server doesn't allow resuming.",
-                ),
-                error: false,
-                advice: None,
-            };
         }
         Phase::Stopped => {
             v.dim = true;
@@ -857,10 +619,10 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
         Phase::Failed { .. } | Phase::WebPage => {
             let web = phase == Phase::WebPage;
             v.word = Some(if web {
-                // i18n: a download window's word beside the name: the site sent a web page instead of the file
+                // i18n: a download's word beside the name: the site sent a web page instead of the file
                 (t("Got a web page"), true)
             } else {
-                // i18n: a download window's word beside the name: the download failed
+                // i18n: a download's word beside the name: the download failed
                 (t("Stopped by an error"), true)
             });
             v.dim = true;
@@ -875,12 +637,12 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
             v.strip = Some(Strip::Broken(f.frac.unwrap_or(0.0) as f32));
             v.under = if web {
                 Under::Message {
-                    // i18n: a download window's reason line when the site sent a web page instead of the file
+                    // i18n: a download's reason line when the site sent a web page instead of the file
                     text: t(
                         "The site sent a web page instead of the file, such as a waiting page or a check.",
                     ),
                     error: true,
-                    // i18n: a download window's line under the reason when the site sent a web page instead of the file
+                    // i18n: a download's line under the reason when the site sent a web page instead of the file
                     advice: Some(t(
                         "Open it in your browser. When the file starts, it comes back to Grabbit.",
                     )),
@@ -904,11 +666,11 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
                             .filter(|n| n != "0" && n != "0.0");
                         match figure {
                             Some(n) => fmt(
-                                // i18n: a download window's line under the reason when the download's link expired: {percent} how far it is, as "63%"
+                                // i18n: a download's line under the reason when the download's link expired: {percent} how far it is, as "63%"
                                 "Refresh the download address and it carries on from {percent}.",
                                 &[("percent", &format!("{n}%"))], // not translated: a percentage
                             ),
-                            // i18n: a download window's line under the reason when the download's link expired and it starts over (nothing in yet, or its server can't resume)
+                            // i18n: a download's line under the reason when the download's link expired and it starts over (nothing in yet, or its server can't resume)
                             None => t("Refresh the download address to start it again."),
                         }
                     }),
@@ -917,25 +679,25 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
         }
         Phase::Finishing => {
             let all = fmt(
-                // i18n: a download window's line once every byte is in: {size} the whole size, as "All 5.80 GB received"
+                // i18n: a download's line once every byte is in: {size} the whole size, as "All 5.80 GB received"
                 "All {size} received",
                 &[("size", &crate::model::size(f.size.unwrap_or(f.downloaded)))],
             );
             let (side, naming) = match f.after {
                 After::Join => {
-                    // i18n: a download window's word beside the name while a video's picture and sound are joined into one file
+                    // i18n: a download's word beside the name while a video's picture and sound are joined into one file
                     v.word = Some((t("Joining picture and sound"), false));
                     // i18n: beside the percent while a video's picture and sound are joined: "45% joined"
                     (t("joined"), String::new())
                 }
                 After::Check => {
-                    // i18n: a download window's word beside the name while the finished file is checked against its checksum
+                    // i18n: a download's word beside the name while the finished file is checked against its checksum
                     v.word = Some((t("Checking the file"), false));
                     // i18n: beside the percent while the finished file is checked against its checksum: "45% checked"
                     (t("checked"), String::new())
                 }
                 After::Write => {
-                    // i18n: a download window's word beside the name once every byte is in: the file is written out and named
+                    // i18n: a download's word beside the name once every byte is in: the file is written out and named
                     v.word = Some((t("Finishing"), false));
                     v.reading = Reading::Percent(1.0);
                     v.strip = Some(Strip::Plain {
@@ -946,7 +708,7 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
                         // i18n: beside "100%" once every byte is in: the file is being written out
                         t("Writing the file"),
                         fmt(
-                            // i18n: a download window's line while the finished file is written out: {file} its name
+                            // i18n: a download's line while the finished file is written out: {file} its name
                             "Naming it {file}",
                             &[("file", &crate::i18n::isolate(&f.name))],
                         ),
@@ -997,7 +759,7 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
             let (service, x) = f.service.clone().unwrap_or_default();
             let service = crate::i18n::isolate(&service);
             v.word = Some((
-                // i18n: a download window's word beside the name: {service} the debrid service downloading the torrent first ("At Real-Debrid")
+                // i18n: a download's word beside the name: {service} the debrid service downloading the torrent first ("At Real-Debrid")
                 fmt("At {service}", &[("service", &service)]),
                 false,
             ));
@@ -1009,18 +771,18 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
             ));
             v.strip = Some(Strip::Striped(x.unwrap_or(0.0) as f32));
             v.under = Under::Detail(
-                // i18n: a download window's line while a debrid service downloads the torrent first
+                // i18n: a download's line while a debrid service downloads the torrent first
                 t("The service downloads it first"),
-                // i18n: a download window's line while a debrid service downloads the torrent: then Grabbit gets the files from it, fast
+                // i18n: a download's line while a debrid service downloads the torrent: then Grabbit gets the files from it, fast
                 t("Then it comes here at full speed"),
             );
         }
         Phase::Sharing => {
             v.word = None;
-            // i18n: a finished torrent's reading in its download window: it is shared with other peers
+            // i18n: a finished torrent's reading in its details: it is shared with other peers
             v.reading = Reading::Word(t("Sharing"));
             let s = f.sharing.clone().unwrap_or_default();
-            // i18n: after a torrent's share ratio in its download window, smaller: "0.42 ratio"
+            // i18n: after a torrent's share ratio in its details, smaller: "0.42 ratio"
             v.side = Side::Figure(s.ratio, Some(t("ratio")));
             v.strip = Some(Strip::Plain {
                 fraction: 1.0,
@@ -1066,7 +828,7 @@ pub fn state_view(phase: Phase, f: &Facts) -> StateView {
 /// The words before the name in the finishing line ("Naming it "), which the detail line cuts in
 /// the middle so the name's end shows; never empty (nothing else is cut that way).
 fn naming_lead() -> &'static str {
-    // i18n: a download window's line while the finished file is written out: {file} its name
+    // i18n: a download's line while the finished file is written out: {file} its name
     let s = crate::i18n::t("Naming it {file}");
     s.split("{file}")
         .next()
@@ -1074,18 +836,18 @@ fn naming_lead() -> &'static str {
         .unwrap_or("\u{0}")
 }
 
-/// The Done window's look (plan 13d, boards 5, 7): "Done" with the size at the row's end, the
+/// A finished download's look (plan 13d, boards 5, 7): "Done" with the size at the row's end, the
 /// strip whole, the number of files under it (nothing for one file).
 pub fn done_view(size: u64, files: usize) -> StateView {
     let count = if files > 1 {
-        // i18n: under the Done window's strip: how many files the download saved
+        // i18n: under a finished download's strip: how many files the download saved
         crate::i18n::tn(files as u64, "{n} file", "{n} files")
     } else {
         String::new()
     };
     StateView {
         word: None,
-        // i18n: the Done window's reading: the download finished
+        // i18n: a finished download's reading: the download finished
         reading: Reading::Word(crate::i18n::t("Done").to_owned()),
         dim: false,
         side: Side::Figure(crate::model::size(size), None),
@@ -1239,7 +1001,7 @@ pub fn so_far(done: u64, total: Option<u64>) -> String {
         _ => d,
     };
     crate::i18n::fmt(
-        // i18n: the download window's detail line: {done} so far of {total}, as "2.38 of 5.80 GB"
+        // i18n: a download's detail line: {done} so far of {total}, as "2.38 of 5.80 GB"
         crate::i18n::t("{done} of {total}"),
         &[("done", &d), ("total", &t)],
     )
@@ -1355,7 +1117,7 @@ fn strip_of(
     }
 }
 
-/// The strip at the compact block's place, filled in the accent, or `grey` (stopped, waiting, a
+/// The strip at the left block's place, filled in the accent, or `grey` (stopped, waiting, a
 /// torrent's check: nothing moving, or nothing downloaded yet).
 fn paint_strip(p: &egui::Painter, o: Pos2, strip: &Strip, grey: bool) {
     let c = crate::theme::colors();
@@ -1421,30 +1183,6 @@ fn paint_strip(p: &egui::Painter, o: Pos2, strip: &Strip, grey: bool) {
             }
         }
     }
-}
-
-/// The compact block: the name (the state's word at its end), then the state's look
-/// ([`paint_state`]).
-#[allow(clippy::too_many_arguments)]
-fn compact(
-    pr: &Progress,
-    ui: &mut Ui,
-    p: &egui::Painter,
-    o: Pos2,
-    item: &Item,
-    snap: Option<&Snapshot>,
-    drawn: (f64, &[(u64, f64)]),
-    shown: &Shown,
-    d: Option<&Details>,
-) {
-    let view = &shown.view;
-    paint_name(ui, p, o, LEFT_W, &item.file_name, view.word.as_ref());
-    let no_size = pr.sample_look == Some(Look::UnknownSize);
-    let strip = view
-        .strip
-        .clone()
-        .unwrap_or_else(|| strip_of(item, snap, pr.sample_merging, d, drawn, no_size));
-    paint_state(ui, p, o, view, &strip);
 }
 
 /// The name (13/500) at the top, the state's `word` at the row's end (in the error colour for
@@ -1518,7 +1256,7 @@ pub fn spoken(view: &StateView) -> String {
     parts.join(", ") // not translated: a list
 }
 
-/// A state's look under the name (plan 13d; the Done window's too): the reading (greyed for a
+/// A state's look under the name (plan 13d): the reading (greyed for a
 /// download that isn't moving) with what is beside it at the row's end, the strip (one progress
 /// value for screen readers, its parts hidden from them) and the row under it, a detail line or
 /// the state's message in its place.
@@ -1610,7 +1348,7 @@ pub(crate) fn paint_state(ui: &Ui, p: &egui::Painter, o: Pos2, view: &StateView,
     let id = egui::Id::unique(("progress-strip", ui.ctx().viewport_id()));
     let resp = ui.interact(r(o, EDGE, STRIP_Y, STRIP_W, STRIP_H), id, Sense::hover());
     winui::expose_value(&resp, egui::Role::ProgressIndicator, &spoken(view), true);
-    // i18n: the download window's progress strip, for screen readers
+    // i18n: a download's progress strip, for screen readers
     let name = crate::i18n::t("Progress").to_owned();
     let value = view.value;
     resp.ctx.accesskit_node_builder(resp.id, |n| {
@@ -1698,28 +1436,6 @@ const NO_READING_LIFT: f32 = 44.0;
 /// A message's lines (13/20, the boards' `.msg`), two at most.
 const MESSAGE_LINE: f32 = 20.0;
 const MESSAGE_LINES: usize = 2;
-// Two lines of a message fit above the footer; without a reading, two of the reason and two of
-// the advice under it (board 9). Each line's descent is under 8.
-const _: () = assert!(DETAIL_BASE + 2.0 + MESSAGE_LINE + 8.0 <= COMPACT_FOOTER_Y - 16.0);
-// Under a reading, a reason's line and its advice's (an expired link, board 4).
-const _: () = assert!(DETAIL_BASE + 2.0 + MESSAGE_LINE + 4.0 + 8.0 <= COMPACT_FOOTER_Y - 16.0);
-const _: () = assert!(
-    DETAIL_BASE + 2.0 + MESSAGE_LINE + 4.0 + 8.0 <= facts_top(MESSAGE_LINES) - FACT_BUTTON_UP
-);
-const _: () = assert!(
-    DETAIL_BASE - NO_READING_LIFT + 2.0 + 3.0 * MESSAGE_LINE + 4.0 + 8.0 <= COMPACT_FOOTER_Y - 16.0
-);
-// In Details the facts start under the message's last line (its descent 8; a fact's folder
-// button reaches 4 above its row): two lines, and a web page's reason and advice raised.
-const _: () =
-    assert!(DETAIL_BASE + 2.0 + MESSAGE_LINE + 8.0 <= facts_top(MESSAGE_LINES) - FACT_BUTTON_UP);
-const _: () = assert!(
-    DETAIL_BASE - NO_READING_LIFT + 2.0 + 3.0 * MESSAGE_LINE + 4.0 + 8.0
-        <= facts_top(MESSAGE_LINES) - FACT_BUTTON_UP
-);
-/// How far above its row a fact's 24-point button starts (Saved to's, From's).
-const FACT_BUTTON_UP: f32 = 4.0;
-
 /// `lines` as a message shows them: as they are when they are few enough; else the first ones
 /// and the rest joined in the last (cut with "..." when drawn, whole on hover).
 pub fn at_most(mut lines: Vec<String>, n: usize) -> Vec<String> {
@@ -1759,57 +1475,6 @@ fn message_lines(
     (rc, lines.len())
 }
 
-// ---- the body --------------------------------------------------------------------------------
-
-/// The window's body (progress.rs's `Progress::body`): the compact block, Details when shown,
-/// and the footer. The action asked for.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn body(
-    pr: &mut Progress,
-    ui: &mut Ui,
-    o: Pos2,
-    item: &Item,
-    snap: Option<&Snapshot>,
-    drawn: (f64, &[(u64, f64)]),
-    shown: &Shown,
-    d: Option<&Details>,
-) -> Action {
-    let p = ui.painter().clone();
-    let kind = Kind::of(item);
-    compact(pr, ui, &p, o, item, snap, drawn, shown, d);
-
-    let mut action = Action::None;
-    if pr.details {
-        pr.init_limits(item);
-        let top = facts_top(under_lines(&shown.view));
-        action = fact_rows(pr, ui, &p, o, item, snap, d, top, &facts(kind));
-        // The right column's tables reach down to the left column's end.
-        let bottom = facts_end(kind, top);
-        let right = match kind {
-            Kind::Torrent => torrent_column(pr, ui, &p, o, item, d, bottom),
-            Kind::File => {
-                let y = graph(ui, &p, o, pr);
-                let rows = rows_down_to(y + 16.0 + HEAD, bottom);
-                connections(ui, &p, o, y + 16.0, snap, rows);
-                Action::None
-            }
-            Kind::Video => {
-                graph(ui, &p, o, pr);
-                Action::None
-            }
-        };
-        if matches!(action, Action::None) {
-            action = right;
-        }
-    }
-    let footer = footer_row(pr, ui, &p, o, item, shown, kind);
-    if matches!(action, Action::None) {
-        footer
-    } else {
-        action
-    }
-}
-
 /// A fact's key at the start of its row (12, muted), naming the box or list after it.
 fn key(p: &egui::Painter, o: Pos2, y: f32, tall: bool, label: &str) {
     let base = if tall { 17.0 } else { 12.0 };
@@ -1823,8 +1488,7 @@ fn key(p: &egui::Painter, o: Pos2, y: f32, tall: bool, label: &str) {
     );
 }
 
-/// Details' left column under the compact block, and the dock's Info: the facts `rows` from
-/// `top`. The action asked for (the folder or copy buttons).
+/// The dock's Info: the facts `rows` from `top`. The action asked for (the folder or copy buttons).
 #[allow(clippy::too_many_arguments)]
 fn fact_rows(
     pr: &mut Progress,
@@ -1851,7 +1515,7 @@ fn fact_rows(
         let base = o.y + y + 12.0;
         match fact {
             Fact::Saved => {
-                // i18n: label in a download window's details: the folder the download is saved in
+                // i18n: label in a download's details: the folder the download is saved in
                 key(p, o, y, false, crate::i18n::mark("Saved to"));
                 let folder = match &item.torrent {
                     Some(spec) => spec.folder.clone(),
@@ -1866,17 +1530,17 @@ fn fact_rows(
                 let shown = winui::ellipsize_middle(p, &f, &path, right - ICON_BUTTON - 2.0 - x);
                 let rc = winui::text_font(p, f, x, base, &shown, ink());
                 winui::copyable(ui, rc, "saved-to", &path, shown != path);
-                // i18n: a download window's button beside its folder: shows the download in its folder
+                // i18n: a download's button beside its folder: shows the download in its folder
                 let tip = crate::i18n::mark("Open folder");
                 if icon_button(ui, button_after(rc, y), "cat-folder-open", tip).clicked() {
                     action = Action::OpenFolder;
                 }
             }
             Fact::Source => {
-                // i18n: label in a download window's details: where the download comes from (its address)
+                // i18n: label in a download's details: where the download comes from (its address)
                 key(p, o, y, false, crate::i18n::mark("From"));
                 if let Some(spec) = &item.torrent {
-                    // i18n: a torrent's From row in its download window: it comes from a magnet link (the button beside it copies it)
+                    // i18n: a torrent's From row in its details: it comes from a magnet link (the button beside it copies it)
                     let label = crate::i18n::t("Magnet link");
                     let rc = winui::text_font(p, face(13.0), x, base, label, secondary());
                     let tip = crate::i18n::fmt(
@@ -1953,7 +1617,7 @@ fn fact_rows(
                 );
             }
             Fact::CanResume => {
-                // i18n: label in a download window's details: whether the server lets a stopped download continue (Yes / No)
+                // i18n: label in a download's details: whether the server lets a stopped download continue (Yes / No)
                 key(p, o, y, false, crate::i18n::mark("Can resume"));
                 let v = match item.resumable {
                     Some(true) => crate::i18n::t("Yes"),
@@ -1963,7 +1627,7 @@ fn fact_rows(
                 winui::text_font(p, face(13.0), x, base, v, ink());
             }
             Fact::Format => {
-                // i18n: label in a video's download window details: the kind of file it makes
+                // i18n: label in a video's details: the kind of file it makes
                 key(p, o, y, false, crate::i18n::mark("Format"));
                 cell(
                     ui,
@@ -1978,7 +1642,7 @@ fn fact_rows(
                 );
             }
             Fact::By => {
-                // i18n: label in a video's download window details: the program that downloads it
+                // i18n: label in a video's details: the program that downloads it
                 key(p, o, y, false, crate::i18n::mark("Downloaded by"));
                 let why = pr.sample_helper.clone().or_else(|| item.video_helper());
                 let by = match (&why, item.gallery.is_some()) {
@@ -2015,7 +1679,7 @@ fn fact_rows(
                     let sent = crate::model::size(spec.uploaded);
                     let end = o.x + ratio_x - GAP;
                     cell(ui, p, figures(13.0), x, base, end, &sent, ink(), "sent");
-                    // i18n: label in a torrent's download window details: sent divided by received
+                    // i18n: label in a torrent's details: sent divided by received
                     let ratio_label = crate::i18n::t("Ratio");
                     winui::text_font(p, face(12.0), o.x + ratio_x, base, ratio_label, muted());
                     let done = st.map_or(item.downloaded, |s| s.done);
@@ -2082,7 +1746,7 @@ pub fn pieces_line(pieces: &[bool], piece_length: u32) -> String {
 /// end (a selector of two streams); a gallery's pictures.
 fn format_of(item: &Item) -> String {
     let Some(video) = &item.video else {
-        // i18n: a gallery's Format row in its download window
+        // i18n: a gallery's Format row in its details
         return crate::i18n::t("Pictures").to_owned();
     };
     let kind = std::path::Path::new(&item.file_name)
@@ -2118,7 +1782,7 @@ enum Limits {
 /// torrent's upload limit beside it (alone for a sharing one); Remember for this file and its
 /// note under a download limit. Reported to the app as typed.
 fn limits(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, which: Limits, y: f32) {
-    // i18n: label in a download window's details: its speed limit
+    // i18n: label in a download's details: its speed limit
     key(p, o, y, true, crate::i18n::mark("Limit"));
     // A typed rate applies once typed (focus leaves, Enter), not at each digit (typing 100 would
     // throttle to 1, then 10 KB/s on the way). A rate a screen reader or UI Automation sets (Set
@@ -2212,7 +1876,7 @@ fn limits(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, which: Lim
         ui,
         o + vec2(VALUE_X, y + 2.0),
         &mut pr.remember,
-        // i18n: a download window's check box under its speed limit: keep the limit when the download stops and resumes
+        // i18n: a download's check box under its speed limit: keep the limit when the download stops and resumes
         "Remember for this file",
         true,
     );
@@ -2221,7 +1885,7 @@ fn limits(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, which: Lim
         face(12.0),
         o.x + VALUE_X,
         o.y + y + 16.0 + GAP + 12.0,
-        // i18n: the note under "Remember for this file" in a download window
+        // i18n: the note under "Remember for this file" in a download's details
         crate::i18n::t("Keeps this limit when the download stops and resumes."),
         muted(),
     );
@@ -2245,9 +1909,9 @@ fn draft(pr: &mut Progress, b: &Response, now: Option<Draft>) {
     // egui's focus, which outlives Grabbit's window being in front (`Response::has_focus` is
     // false behind another program's).
     if b.ctx.memory(|m| m.has_focus(b.id)) {
-        pr.draft = now.map(|d| (b.ctx.viewport_id(), b.id, d));
+        pr.draft = now.map(|d| (b.id, d));
         pr.draft_pass = b.ctx.cumulative_pass_nr();
-    } else if pr.draft.is_some_and(|(_, id, _)| id == b.id) {
+    } else if pr.draft.is_some_and(|(id, _)| id == b.id) {
         pr.draft = None;
     }
 }
@@ -2255,7 +1919,7 @@ fn draft(pr: &mut Progress, b: &Response, now: Option<Draft>) {
 /// When done's list at `y`, "Then keeps sharing" beside its first two choices for a torrent
 /// that will, and "Force apps to close" under Shut down, Sleep and Hibernate.
 fn when_done(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, torrent: bool, y: f32) {
-    // i18n: label in a download window's details: what happens when the download finishes
+    // i18n: label in a download's details: what happens when the download finishes
     key(p, o, y, true, crate::i18n::mark("When done"));
     let w = if torrent { 184.0 } else { 200.0 };
     let (mut choice, mut force) = pr.when;
@@ -2301,8 +1965,8 @@ fn when_done(pr: &mut Progress, ui: &mut Ui, p: &egui::Painter, o: Pos2, torrent
 
 // ---- the right column ------------------------------------------------------------------------
 
-/// The last minute of a download's speed for its window's graph (plan 13): one reading a
-/// second, 60 at most, kept while the window is open and never saved.
+/// The last minute of a download's speed for the dock's graph (plan 13): one reading a second, 60
+/// at most, kept while the dock is on it and never saved.
 #[derive(Default)]
 pub struct Sampler {
     readings: VecDeque<f64>,
@@ -2392,7 +2056,7 @@ fn graph(ui: &Ui, p: &egui::Painter, o: Pos2, pr: &Progress) -> f32 {
             &[("rate", &crate::model::limit_rate(l as u64))],
         )
     });
-    // i18n: the speed graph's header in a download window's details
+    // i18n: the speed graph's header in a download's details
     header(
         p,
         o,
@@ -2636,7 +2300,7 @@ fn connections(
             ("receiving", &crate::i18n::grouped(receiving as u64)),
         ],
     );
-    // i18n: caption over a download's connections table in its window's details
+    // i18n: caption over a download's connections table in its details
     header(p, o, y, crate::i18n::t("Connections"), &count, muted());
     let rows: Vec<Vec<Cell>> = conns
         .iter()
@@ -2780,50 +2444,6 @@ fn tabs(
         x += w + 20.0;
     }
     chosen
-}
-
-/// A torrent's right column (boards 3, 12): Files, Peers and Trackers over their table, Recheck
-/// files at the tabs' end on Files, each tab's commands under its table; the tables as long as
-/// they can be with their commands under them by `bottom`. The command asked for.
-#[allow(clippy::too_many_arguments)]
-fn torrent_column(
-    pr: &mut Progress,
-    ui: &mut Ui,
-    p: &egui::Painter,
-    o: Pos2,
-    item: &Item,
-    d: Option<&Details>,
-    bottom: f32,
-) -> Action {
-    let tabs_list = [
-        // i18n: tab title: the torrent's files
-        (TTab::Files, crate::i18n::mark("Files")),
-        // i18n: tab title: the other computers sharing the torrent
-        (TTab::Peers, crate::i18n::mark("Peers")),
-        // i18n: tab title: the servers that list the peers
-        (TTab::Trackers, crate::i18n::mark("Trackers")),
-    ];
-    let labels: Vec<&str> = tabs_list.iter().map(|t| t.1).collect();
-    let current = tabs_list.iter().position(|t| t.0 == pr.ttab).unwrap_or(0);
-    if let Some(i) = tabs(ui, p, o, TOP, &labels, current) {
-        pr.ttab = tabs_list[i].0;
-    }
-    let y = TOP + HEAD;
-    let shown = rows_down_to(y, bottom - COMMANDS_H);
-    let under = y + TITLES_H + shown as f32 * ROW_H + 12.0;
-    // In the order they are seen, for Tab: Recheck files at the tabs' end, the table, the
-    // commands under it.
-    let tab = pr.ttab;
-    let recheck = if tab == TTab::Files {
-        recheck_files(pr, ui, o, item, TOP)
-    } else {
-        Action::None
-    };
-    tab_table(pr, tab, ui, p, o, d, y, shown);
-    match torrent_commands(pr, tab, ui, o, item, d, under) {
-        Action::None => recheck,
-        action => action,
-    }
 }
 
 /// `tab`'s table of a torrent at `y`, `shown` rows (a box ticked on Files waits in
@@ -3119,201 +2739,14 @@ fn torrent_commands(
     action
 }
 
-/// The footer: Show details / Hide details with its chevron at the start, the state's buttons
-/// at the end ([`footer`]). What a press asks for.
-fn footer_row(
-    pr: &mut Progress,
-    ui: &mut Ui,
-    p: &egui::Painter,
-    o: Pos2,
-    item: &Item,
-    shown: &Shown,
-    kind: Kind,
-) -> Action {
-    let y = footer_y(pr.details, kind, under_lines(&shown.view));
-    let w = if pr.details { DETAILS_W } else { COMPACT_W };
-    if details_button(ui, p, o, y, pr.details).clicked() {
-        pr.details = !pr.details;
-    }
+// ---- a finished download ----------------------------------------------------------------------
 
-    let phase = shown.phase;
-    let buttons = footer(phase);
-    let widths: Vec<f32> = buttons
-        .iter()
-        .map(|(label, ..)| {
-            (winui::text_width(p, crate::i18n::t(label)) + 28.0)
-                .ceil()
-                .max(73.0)
-        })
-        .collect();
-    let total: f32 = widths.iter().sum::<f32>() + GAP * (widths.len().saturating_sub(1)) as f32;
-    let mut x = w - EDGE - total;
-    let mut pressed = None;
-    for ((label, kind, press), bw) in buttons.iter().zip(&widths) {
-        if winui::button(ui, r(o, x, y, *bw, BUTTON_H), label, *kind, false, None).clicked() {
-            pressed = Some(*press);
-        }
-        x += bw + GAP;
-    }
-    let Some(press) = pressed else {
-        return Action::None;
-    };
-    // A screenshot's state resumes, stops, saves or cancels nothing: the press only ends it
-    // (Close closes the window, the download going on, as always).
-    let sample = pr.sample_look.is_some()
-        || pr.sample_error.is_some()
-        || pr.sample_live.is_some()
-        || pr.sample_merging.is_some()
-        || pr.sample_helper.is_some();
-    match press {
-        Press::Close => Action::Close,
-        _ if sample => {
-            pr.clear_samples();
-            Action::None
-        }
-        Press::Cancel => Action::Cancel,
-        Press::Stop if stop_asks_first(phase, item.resumable, item.torrent.is_some()) => {
-            pr.confirm_stop = true;
-            Action::None
-        }
-        Press::Stop | Press::StopAnyway => {
-            pr.confirm_stop = false;
-            Action::Pause
-        }
-        Press::KeepDownloading => {
-            pr.confirm_stop = false;
-            Action::None
-        }
-        Press::Resume => Action::Resume,
-        Press::Refresh => Action::RefreshAddress,
-        Press::OpenBrowser => {
-            crate::launch::open_page(item.url.as_str());
-            Action::None
-        }
-    }
-}
-
-/// Plan 12's F9: "Show details" / "Hide details" as a link at the footer's start (its text at
-/// the window's edge, 6 of face round it under the pointer), a chevron after it (down: it
-/// opens); its expanded state for screen readers.
-fn details_button(ui: &mut Ui, p: &egui::Painter, o: Pos2, y: f32, open: bool) -> Response {
-    let label = if open {
-        // i18n: button at a download window's footer: hide the details (the window gets narrow again)
-        crate::i18n::t("Hide details")
-    } else {
-        // i18n: button at a download window's footer: show the details (the window widens to the right)
-        crate::i18n::t("Show details")
-    };
-    let text_w = winui::text_width_font(p, face(12.0), label).ceil();
-    let rc = r(o, EDGE - 6.0, y, 6.0 + text_w + 4.0 + 10.0 + 6.0, BUTTON_H);
-    let id = egui::Id::unique(("progress-details", ui.ctx().viewport_id()));
-    let resp = ui.interact(rc, id, Sense::click());
-    winui::focus_on_press(&resp);
-    winui::expose(&resp, egui::Role::Button, label, true, None);
-    resp.ctx
-        .accesskit_node_builder(resp.id, |n| n.set_expanded(open));
-    if resp.hovered() {
-        p.rect_filled(rc, 4.0, crate::theme::colors().button_hot);
-    }
-    let base = o.y + y + 18.0;
-    winui::text_font(p, face(12.0), o.x + EDGE, base, label, secondary());
-    let c = pos2(o.x + EDGE + text_w + 4.0 + 5.0, o.y + y + BUTTON_H / 2.0);
-    let (a, b) = if open { (2.0, -2.0) } else { (-2.0, 2.0) };
-    p.line(
-        vec![c + vec2(-3.0, a), c + vec2(0.0, b), c + vec2(3.0, a)],
-        Stroke::new(1.4, secondary()),
-    );
-    winui::show_focus(ui, &resp, rc);
-    resp
-}
-
-/// The window, just widened (Details), moved left as far as it must to stay inside its screen's
-/// work area ([`widened_left`]).
-pub(super) fn keep_on_screen(title: &str) {
-    let Some(([left, top, right, bottom], _)) = crate::win32::window_rect(title) else {
-        return;
-    };
-    let screens = crate::win32::screens();
-    let monitors: Vec<[i32; 4]> = screens.iter().map(|(m, _)| *m).collect();
-    let Some(on) = screen_for([left, top, right, bottom], &monitors) else {
-        return;
-    };
-    let work = screens[on].1;
-    let x = widened_left(left, right - left, work[0], work[2]);
-    if x != left {
-        crate::win32::move_window(title, x, top);
-    }
-}
-
-/// The screen a window ([left, top, right, bottom], screen pixels) is on: the one it overlaps
-/// most, else the nearest; None without screens.
-pub fn screen_for(window: [i32; 4], screens: &[[i32; 4]]) -> Option<usize> {
-    let overlap = |s: &[i32; 4]| {
-        let w = (window[2].min(s[2]) - window[0].max(s[0])).max(0) as i64;
-        let h = (window[3].min(s[3]) - window[1].max(s[1])).max(0) as i64;
-        w * h
-    };
-    // How far the window's centre is from the screen (0 inside it).
-    let distance = |s: &[i32; 4]| {
-        let (cx, cy) = (
-            (window[0] + window[2]) as i64 / 2,
-            (window[1] + window[3]) as i64 / 2,
-        );
-        let dx = (s[0] as i64 - cx).max(cx - s[2] as i64).max(0);
-        let dy = (s[1] as i64 - cy).max(cy - s[3] as i64).max(0);
-        dx * dx + dy * dy
-    };
-    let most = (0..screens.len()).max_by_key(|&i| overlap(&screens[i]))?;
-    if overlap(&screens[most]) > 0 {
-        return Some(most);
-    }
-    (0..screens.len()).min_by_key(|&i| distance(&screens[i]))
-}
-
-/// Where a window `width` wide whose left edge is at `left` goes so it stays inside a work area
-/// from `work_left` to `work_right` (screen pixels): where it is when it fits, else as far left
-/// as it must, never past the work area's left edge.
-pub fn widened_left(left: i32, width: i32, work_left: i32, work_right: i32) -> i32 {
-    if left + width <= work_right {
-        left
-    } else {
-        (work_right - width).max(work_left)
-    }
-}
-
-// ---- the Done window (plan 13d, boards 5, 7, 13, 14) -----------------------------------------
-//
-// The progress window's layout language (dialogs.rs's `Complete` keeps what it does): the name
-// row, "Done" with the size, the strip whole, the number of files, the facts (Saved to, Main
-// file), "Don't show this window again", the footer.
-
-/// The Done window's width (the compact progress window's) and its edges.
-pub const DONE_W: f32 = COMPACT_W;
-pub const DONE_EDGE: f32 = EDGE;
-/// The name row's room in it.
-pub const NAME_W: f32 = LEFT_W;
-/// The footer's buttons' height.
-pub const DONE_BUTTON_H: f32 = BUTTON_H;
-/// A facts row, and a line under Saved to (why the file can't open, a notice).
-const DONE_ROW: f32 = 16.0;
+/// A line under its strip (why the file can't open, a notice).
 const DONE_LINE: f32 = 20.0;
 
-/// The top of the Done window's facts for a download of `files` files: under the "N files" line,
-/// or in its place when there is none (one file).
-pub fn done_facts_top(files: usize) -> f32 {
-    if files > 1 {
-        FACTS_Y
-    } else {
-        DETAIL_BASE - 12.0
-    }
-}
-
-/// How many lines each of the Done window's `lines` under Saved to takes, wrapped as
-/// [`done_facts`] draws them (at most two each).
+/// How many lines each of a finished download's `lines` under its strip takes, wrapped as
+/// [`done_lines`] draws them (at most two each).
 pub fn done_line_counts(ctx: &egui::Context, lines: &[String]) -> Vec<usize> {
-    // ponytail: measured with the main viewport's painter (the Done window's isn't made yet);
-    // on a monitor of another scale, a message right at the edge could wrap once more than
-    // measured and crowd the row under it (rare; measure at the Done viewport's scale if seen).
     let p = ctx.layer_painter(egui::LayerId::background());
     lines
         .iter()
@@ -3328,70 +2761,36 @@ pub fn done_line_counts(ctx: &egui::Context, lines: &[String]) -> Vec<usize> {
         .collect()
 }
 
-/// The Done window's places (`top`: [`done_facts_top`]; `main`: a Main file row; `lines`: how
-/// many lines each message under Saved to takes, [`done_line_counts`]): the check box's top,
-/// the footer's, and the body's height.
-pub fn done_layout(top: f32, main: bool, lines: &[usize]) -> (f32, f32, f32) {
-    let rows = 1 + usize::from(main);
-    let under: f32 = lines.iter().map(|n| *n as f32 * DONE_LINE + GAP).sum();
-    let end = top + rows as f32 * (DONE_ROW + GAP) + under - GAP;
-    let check = end + 16.0;
-    let footer = check + DONE_ROW + 16.0;
-    (check, footer, footer + BUTTON_H + BOTTOM)
-}
-
-/// Where a row of buttons ending at the window's right edge puts each, of the widths given
-/// left to right (`joined`: drawn against the one before it, as one split button): each one's
-/// English x.
-pub fn row_from_right(parts: &[(f32, bool)]) -> Vec<f32> {
-    let mut x = DONE_W - EDGE;
-    let mut xs = vec![0.0; parts.len()];
-    for i in (0..parts.len()).rev() {
-        x -= parts[i].0;
-        xs[i] = x;
-        if !parts[i].1 {
-            x -= GAP;
-        }
-    }
-    xs
-}
-
 /// The name row's name and description for screen readers: "{name}, file" (a folder download's
 /// "{name}, folder") and what it does.
-pub fn name_row_text(name: &str, folder: bool, copies: bool) -> (String, String) {
+pub fn name_row_text(name: &str, folder: bool) -> (String, String) {
     let template = if folder {
-        // i18n: the Done window's name row for screen readers: {file} the downloaded folder's name
+        // i18n: a finished download's name in its details, for screen readers: {file} the downloaded folder's name
         crate::i18n::t("{file}, folder")
     } else {
-        // i18n: the Done window's name row for screen readers: {file} the downloaded file's name
+        // i18n: a finished download's name in its details, for screen readers: {file} the downloaded file's name
         crate::i18n::t("{file}, file")
     };
     let label = crate::i18n::fmt(template, &[("file", &crate::i18n::isolate(name))]);
-    let described = if copies {
-        // i18n: the Done window's name row for screen readers: what it does
-        crate::i18n::t("Drag it into a folder or an app, or press Ctrl+C to copy it")
-    } else {
-        // i18n: a finished download's name in its details, for screen readers: what it does
-        crate::i18n::t("Drag it into a folder or an app")
-    };
+    // i18n: a finished download's name in its details, for screen readers: what it does
+    let described = crate::i18n::t("Drag it into a folder or an app");
     (label, described.to_owned())
 }
 
-/// The Done window's name row (board 13): the name; under the pointer or with the keys, the
-/// grip at its start and "Drag out, or Ctrl+C" at its end (`copies`; the dock's only "Drag
-/// out": Ctrl+C copies the address in the list). `width`: the name's room. A Tab stop the file
-/// is dragged out of, or copied from with Ctrl+C (the caller does both). Its response.
+/// A finished download's name row (board 13), in the dock's header: the name; under the pointer or
+/// with the keys, the grip at its start and "Drag out" at its end. `width`: the name's room. A Tab
+/// stop the file is dragged out of (the caller does it). Its response.
 pub(crate) fn name_row(
     ui: &mut Ui,
     o: Pos2,
     width: f32,
-    (name, folder, copies): (&str, bool, bool),
+    (name, folder): (&str, bool),
     id: egui::Id,
 ) -> Response {
     let rc = r(o, 0.0, NAME_BASE - 17.0, EDGE + width, 28.0);
     let resp = ui.interact(rc, id, Sense::click_and_drag());
     winui::focus_on_press(&resp);
-    let (label, described) = name_row_text(name, folder, copies);
+    let (label, described) = name_row_text(name, folder);
     // A group: it is no list's item, and a click does nothing of its own.
     winui::expose(&resp, egui::Role::Group, &label, true, None);
     resp.ctx
@@ -3402,13 +2801,8 @@ pub(crate) fn name_row(
         p.rect_filled(rc, 4.0, crate::theme::colors().button_hot);
         let grip = Rect::from_min_size(pos2(rc.left(), rc.center().y - 6.0), vec2(12.0, 12.0));
         crate::themeicons::paint_graphite_in(ui, &p, "gx-grip", grip, muted());
-        let hint = if copies {
-            // i18n: the Done window's name row, under the pointer or with the keys: what it does
-            crate::i18n::t("Drag out, or Ctrl+C")
-        } else {
-            // i18n: a finished download's name in its details, under the pointer or with the keys: what it does
-            crate::i18n::t("Drag out")
-        };
+        // i18n: a finished download's name in its details, under the pointer or with the keys: what it does
+        let hint = crate::i18n::t("Drag out");
         let at = draw_right(
             &p,
             face(12.0),
@@ -3456,223 +2850,36 @@ fn done_lines(ui: &Ui, p: &egui::Painter, o: Pos2, mut y: f32, lines: &[String])
     y
 }
 
-/// The Done window's facts under its strip (boards 5, 7, 14): Saved to, a link that shows the
-/// download in its folder (`link`: its id); the `lines` under it in the error colour, each read
-/// out at once (why the file can't open, a notice), each wrapped in up to two lines; Main file
-/// when there is one; all from `top` ([`done_facts_top`]). The link's response.
-pub(crate) fn done_facts(
-    ui: &mut Ui,
-    o: Pos2,
-    top: f32,
-    saved: &str,
-    lines: &[String],
-    main: Option<&str>,
-    link: egui::Id,
-) -> Response {
-    let p = ui.painter().clone();
-    let right = o.x + EDGE + LEFT_W;
-    let x = o.x + VALUE_X;
-    let mut y = top;
-    key(&p, o, y, false, crate::i18n::mark("Saved to"));
-    let f = face(13.0);
-    let shown = winui::ellipsize_middle(&p, &f, saved, right - x);
-    let rc = winui::text_font(&p, f, x, o.y + y + 12.0, &shown, ink());
-    let resp = ui.interact(rc.expand2(vec2(0.0, 2.0)), link, Sense::click());
-    winui::focus_on_press(&resp);
-    let spoken = crate::i18n::fmt(
-        // i18n: the Done window's Saved to link for screen readers: {path} the folder
-        crate::i18n::t("Saved to {path}"),
-        &[("path", &crate::i18n::ltr(saved))],
-    );
-    winui::expose(&resp, egui::Role::Link, &spoken, true, None);
-    let under = if resp.hovered() {
-        ink()
-    } else {
-        winui::TEXT_DISABLED()
-    };
-    winui::solid(
-        &p,
-        Rect::from_min_max(
-            pos2(rc.left(), o.y + y + 15.0),
-            pos2(rc.right(), o.y + y + 16.0),
-        ),
-        under,
-    );
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    winui::show_focus(ui, &resp, rc.expand(2.0));
-    // i18n: tooltip of the Done window's Saved to link
-    let tip = crate::i18n::t("Show it in its folder");
-    let resp = if shown != saved {
-        winui::tip(resp, &format!("{saved}\n{tip}")) // not translated: a path and a sentence
-    } else {
-        winui::tip(resp, tip)
-    };
-    y = done_lines(ui, &p, o, y + DONE_ROW + GAP, lines);
-    if let Some(main) = main {
-        // i18n: label in the Done window: the file the download is mostly made of (Open opens it)
-        key(&p, o, y, false, crate::i18n::mark("Main file"));
-        cell(
-            ui,
-            &p,
-            face(13.0),
-            x,
-            o.y + y + 12.0,
-            right,
-            main,
-            secondary(),
-            "done-main",
-        );
-    }
-    resp
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// When done's list maps onto the Done window and the app's when-done choices; Force apps to
-    /// close counts only with Shut down, Sleep or Hibernate; Hang up modem is gone.
+    /// When done's list maps onto the app's when-done choices; Force apps to close counts only
+    /// with Shut down, Sleep or Hibernate; Hang up modem is gone.
     #[test]
     fn when_done_maps_its_choices() {
-        assert_eq!(when_done_of(0, true), (true, None));
-        assert_eq!(when_done_of(1, true), (false, None));
-        let exit = when_done_of(2, true).1.unwrap();
+        assert_eq!(when_done_of(0, true), None);
+        assert_eq!(when_done_of(1, true), None);
+        let exit = when_done_of(2, true).unwrap();
         assert!(exit.exit && exit.turn_off.is_none() && !exit.force && !exit.hang_up);
         for (i, mode) in TurnOff::ALL.into_iter().enumerate() {
-            let (shown, w) = when_done_of(3 + i, true);
-            let w = w.unwrap();
-            assert!(!shown && w.turn_off == Some(mode) && w.force && !w.exit && !w.hang_up);
-            assert!(!when_done_of(3 + i, false).1.unwrap().force);
+            let w = when_done_of(3 + i, true).unwrap();
+            assert!(w.turn_off == Some(mode) && w.force && !w.exit && !w.hang_up);
+            assert!(!when_done_of(3 + i, false).unwrap().force);
         }
         assert_eq!(WHEN_DONE.len(), 6);
         assert_eq!(WHEN_DONE[3..], TurnOff::LABELS);
-        // The first choice follows Options' "Show download complete dialog".
-        assert!(when_done_of(when_done_index(true), false).0);
-        assert!(!when_done_of(when_done_index(false), false).0);
+        // Not chosen by hand: Options' "Show download complete dialog".
+        assert_eq!((when_done_index(true), when_done_index(false)), (0, 1));
     }
 
-    /// The filled-button rule: at most one main action, filled; Stop and Cancel never are.
-    #[test]
-    fn only_a_states_main_action_is_filled() {
-        let phases = [
-            Phase::Running,
-            Phase::Recording,
-            Phase::Saving,
-            Phase::Stopped,
-            Phase::Failed { new_address: true },
-            Phase::Failed { new_address: false },
-            Phase::WebPage,
-            Phase::Waiting,
-            Phase::Finishing,
-            Phase::Checking,
-            Phase::Service,
-            Phase::Sharing,
-            Phase::Done,
-            Phase::CantResume,
-        ];
-        for phase in phases {
-            let row = footer(phase);
-            let filled: Vec<_> = row.iter().filter(|b| b.1 == ButtonKind::Accent).collect();
-            assert!(filled.len() <= 1, "{phase:?}");
-            for (label, kind, _) in &row {
-                if ["Stop", "Cancel", "Stop and save", "Stop anyway"].contains(label) {
-                    assert_ne!(*kind, ButtonKind::Accent, "{phase:?} {label}");
-                }
-            }
-        }
-        let main = |phase| {
-            footer(phase)
-                .into_iter()
-                .find(|b| b.1 == ButtonKind::Accent)
-                .map(|b| b.0)
-        };
-        assert_eq!(main(Phase::Stopped), Some("Resume"));
-        assert_eq!(
-            main(Phase::Failed { new_address: true }),
-            Some("Refresh download address...")
-        );
-        assert_eq!(main(Phase::Failed { new_address: false }), Some("Retry"));
-        assert_eq!(main(Phase::WebPage), Some("Open in browser"));
-        assert_eq!(main(Phase::CantResume), Some("Keep downloading"));
-        assert_eq!(main(Phase::Running), None);
-        // Waiting and finishing: Stop greyed; a finished torrent sharing: Close only.
-        assert_eq!(footer(Phase::Waiting)[0].1, ButtonKind::Disabled);
-        assert_eq!(footer(Phase::Finishing)[0].1, ButtonKind::Disabled);
-        assert_eq!(footer(Phase::Sharing).len(), 1);
-        // Can't resume asks; nothing cancels there.
-        assert!(
-            footer(Phase::CantResume)
-                .iter()
-                .all(|b| b.2 != Press::Cancel)
-        );
-    }
-
-    /// Stop asks first only for a running file download whose server can't resume.
-    #[test]
-    fn stop_asks_first_only_where_it_would_start_over() {
-        assert!(stop_asks_first(Phase::Running, Some(false), false));
-        assert!(!stop_asks_first(Phase::Running, Some(true), false));
-        assert!(!stop_asks_first(Phase::Running, None, false));
-        assert!(
-            !stop_asks_first(Phase::Running, Some(false), true),
-            "a torrent"
-        );
-        assert!(
-            !stop_asks_first(Phase::Recording, Some(false), false),
-            "a live stream saves"
-        );
-    }
-
-    /// Widened to Details, the window stays on its screen: where it is when it fits, moved left
-    /// when it would cross the work area's right edge, never past its left.
-    #[test]
-    fn the_window_stays_on_screen_when_expanded() {
-        assert_eq!(widened_left(100, 760, 0, 1920), 100);
-        assert_eq!(widened_left(1500, 760, 0, 1920), 1160);
-        assert_eq!(widened_left(1160, 760, 0, 1920), 1160, "just fits");
-        // A second screen to the right.
-        assert_eq!(widened_left(3500, 760, 1920, 3840), 3080);
-        // A screen narrower than the window: its left edge.
-        assert_eq!(widened_left(200, 760, 0, 640), 0);
-    }
-
-    /// The screen a widened window keeps to: the one it overlaps most, a secondary one to the
-    /// right or one at negative coordinates on the left too, else the nearest.
-    #[test]
-    fn the_window_keeps_to_its_own_screen() {
-        let primary = [0, 0, 1920, 1080];
-        let right = [1920, 0, 3840, 1080];
-        let left = [-1280, 0, 0, 1024];
-        let screens = [primary, right, left];
-        // On the right screen, its top-left corner just past every screen's top (outside them).
-        assert_eq!(screen_for([3300, -20, 3740, 400], &screens), Some(1));
-        // Mostly on the right one, a little over the primary.
-        assert_eq!(screen_for([1800, 100, 2240, 400], &screens), Some(1));
-        // On the left one, at negative coordinates.
-        assert_eq!(screen_for([-900, 100, -460, 400], &screens), Some(2));
-        // Off every screen: the nearest.
-        assert_eq!(screen_for([4000, 100, 4440, 400], &screens), Some(1));
-        assert_eq!(screen_for([-2000, 100, -1600, 400], &screens), Some(2));
-        assert_eq!(screen_for([0, 0, 10, 10], &[]), None);
-        // Widened there, it moves left inside that screen's work area.
-        let (x, w) = (3300, 760);
-        assert_eq!(widened_left(x, w, right[0], right[2]), 3080);
-    }
-
-    /// A running torrent checking its files is Checking (Stop works), though its snapshot says
+    /// A running torrent checking its files is Checking, though its snapshot says
     /// Verifying as a file being finished does; a stopped one being checked keeps Stopped.
     #[test]
     fn a_running_torrent_checking_is_not_finishing() {
         assert_eq!(
             after_the_bytes(true, false, true, true),
             Some(Phase::Checking)
-        );
-        assert_eq!(
-            footer(Phase::Checking)[0].1,
-            ButtonKind::Normal,
-            "Stop enabled"
         );
         assert_eq!(
             after_the_bytes(true, false, false, true),
@@ -3687,17 +2894,14 @@ mod tests {
     }
 
     /// The state drawn from the download's facts: an error that got a web page is WebPage, a
-    /// running download asked to stop on a server that can't resume is CantResume, a finished
-    /// torrent still shared is Sharing; a step after the bytes and a live stream go first.
+    /// finished torrent still shared is Sharing; a step after the bytes and a live stream go first.
     #[test]
     fn the_phase_follows_the_downloads_facts() {
         let base = PhaseFacts {
             status: Status::Downloading,
-            sample_error: false,
             live: None,
             after: None,
             at_service: false,
-            confirm_stop: false,
             web_page: false,
             new_address: false,
             sharing: false,
@@ -3724,11 +2928,6 @@ mod tests {
             at(Status::Error, base),
             Phase::Failed { new_address: false }
         );
-        let asked = PhaseFacts {
-            confirm_stop: true,
-            ..base
-        };
-        assert_eq!(phase(asked), Phase::CantResume);
         let shared = PhaseFacts {
             sharing: true,
             ..base
@@ -3736,13 +2935,11 @@ mod tests {
         assert_eq!(at(Status::Complete, shared), Phase::Sharing);
         let service = PhaseFacts {
             at_service: true,
-            confirm_stop: true,
             ..base
         };
         assert_eq!(phase(service), Phase::Service);
         let after = PhaseFacts {
             after: Some(Phase::Finishing),
-            confirm_stop: true,
             ..base
         };
         assert_eq!(phase(after), Phase::Finishing);
@@ -3751,47 +2948,16 @@ mod tests {
             ..after
         };
         assert_eq!(phase(live), Phase::Recording);
-        let sample = PhaseFacts {
-            sample_error: true,
-            ..live
-        };
-        assert_eq!(phase(sample), Phase::Failed { new_address: false });
     }
 
-    /// Every state name of plan 13b reads back as its look.
+    /// Every look's name reads back as it.
     #[test]
     fn looks_are_named() {
         for (name, look) in Look::ALL {
             assert_eq!(Look::named(name), Some(look));
         }
         assert_eq!(Look::named("pieces"), None);
-        assert_eq!(Look::named("menu"), None);
-    }
-
-    /// The compact window is 440 wide (board 1: 204 under its title bar), Details 760; a
-    /// torrent's details are taller (its rows), and a state's line makes room for itself there.
-    #[test]
-    fn details_widen_the_window() {
-        assert_eq!(size(false, Kind::File, 0), [COMPACT_W, 204.0]);
-        assert_eq!(size(true, Kind::File, 0)[0], DETAILS_W);
-        assert!(size(true, Kind::Torrent, 0)[1] > size(true, Kind::File, 0)[1]);
-        // A message's lines keep the compact window's height; in Details the facts go under
-        // them (plan 13d): one line or none where they always start, a line lower for two.
-        assert_eq!(size(false, Kind::Torrent, 2), size(false, Kind::File, 0));
-        assert_eq!(facts_top(0), FACTS_Y);
-        assert_eq!(facts_top(1), FACTS_Y);
-        assert_eq!(facts_top(2), FACTS_Y + MESSAGE_LINE);
-        assert_eq!(
-            size(true, Kind::File, 2)[1],
-            size(true, Kind::File, 0)[1] + MESSAGE_LINE
-        );
-        // The right column's tables take the whole rows down to the left column's end, five
-        // at the fewest; it never runs past the left one.
-        assert_eq!(rows_down_to(0.0, TITLES_H + 8.0 * ROW_H + 20.0), 8);
-        assert_eq!(rows_down_to(0.0, 10.0), ROWS_SHOWN);
-        for kind in [Kind::File, Kind::Torrent, Kind::Video] {
-            assert!(right_end(kind) <= facts_end(kind, facts_top(0)), "{kind:?}");
-        }
+        assert_eq!(Look::named("stopped"), None, "its item says it");
     }
 
     /// Plan 13c: the speed graph's sampler starts empty, keeps one reading a second (fed twice
@@ -4083,33 +3249,17 @@ mod tests {
         );
         let failed = state_view(Phase::Failed { new_address: false }, &f);
         assert!(matches!(failed.under, Under::Message { advice: None, .. }));
-        // Details' facts make room for a message's two lines, none for a detail row.
-        assert_eq!(under_lines(&failed), MESSAGE_LINES);
-        assert_eq!(under_lines(&v), MESSAGE_LINES);
         assert_eq!(
             sentence("the server answered 404"),
             "The server answered 404"
         );
         assert_eq!(sentence(""), "");
-        // One Details height in every state: no jump when a message comes.
-        assert_eq!(under_lines(&state_view(Phase::Running, &f)), MESSAGE_LINES);
         // Two lines at most, the rest joined in the last one (cut when drawn).
         let lines = |n: usize| (1..=n).map(|k| format!("l{k}")).collect::<Vec<_>>();
         assert_eq!(at_most(lines(1), 2), ["l1"]);
         assert_eq!(at_most(lines(2), 2), ["l1", "l2"]);
         assert_eq!(at_most(lines(4), 2), ["l1", "l2 l3 l4"]);
         assert_eq!(at_most(Vec::new(), 2), Vec::<String>::new());
-        // A waiting download names its own queue; the screenshot's state of one in no queue
-        // the main queue (board 8); a real one in no queue none.
-        assert_eq!(
-            queue_named(Some("Night"), Some("Main download queue"), true).as_deref(),
-            Some("Night")
-        );
-        assert_eq!(
-            queue_named(None, Some("Main download queue"), true).as_deref(),
-            Some("Main download queue")
-        );
-        assert_eq!(queue_named(None, Some("Main download queue"), false), None);
         // Waiting (board 8): a dash, the queue named, the strip grey.
         let v = state_view(Phase::Waiting, &f);
         assert_eq!(v.reading, Reading::Dash);
@@ -4234,11 +3384,6 @@ mod tests {
             detail(&state_view(Phase::Sharing, &early)),
             ("Sent 0 B".into(), String::new())
         );
-        // Can't resume (board 9): the percent and time left, the question read out.
-        let v = state_view(Phase::CantResume, &f);
-        assert_eq!(v.reading, Reading::Percent(0.41));
-        assert!(!message(&v).1);
-        assert!(message(&v).0.contains("starts over"));
         // The strip says the state too, its parts hidden.
         let said = spoken(&state_view(Phase::Stopped, &f));
         assert!(said.contains("41%"), "{said}");
@@ -4247,19 +3392,19 @@ mod tests {
     }
 
     /// Plan 13d (boards 5, 7): "Done" with the size, the strip whole, the number of files
-    /// (nothing for one); its places from the facts down.
+    /// (nothing for one); its name for screen readers.
     #[test]
-    fn the_done_window_reads_done_with_its_size_and_files() {
+    fn a_finished_download_reads_done_with_its_size_and_files() {
         let v = done_view(734 * 1024 * 1024, 2);
         assert_eq!(v.reading, Reading::Word("Done".into()));
         assert_eq!(v.side, Side::Figure("734.00 MB".into(), None));
         assert!(matches!(v.strip, Some(Strip::Plain { fraction: 1.0, .. })));
         assert_eq!(v.value, Some(1.0), "its strip says 100 (board 5)");
         // The name row for screen readers: a file, or a folder download's folder.
-        let (file, what) = name_row_text("a.iso", false, true);
+        let (file, what) = name_row_text("a.iso", false);
         assert_eq!(craft_i18n::strip_isolates(&file), "a.iso, file");
-        assert!(what.contains("Ctrl+C"));
-        let (folder, _) = name_row_text("Album", true, false);
+        assert!(what.contains("Drag it"));
+        let (folder, _) = name_row_text("Album", true);
         assert_eq!(craft_i18n::strip_isolates(&folder), "Album, folder");
         let count = |v: &StateView| match &v.under {
             Under::Detail(a, _) => craft_i18n::strip_isolates(a),
@@ -4272,32 +3417,5 @@ mod tests {
             craft_i18n::strip_isolates(&spoken(&v)),
             "Done, 734.00 MB, 2 files"
         );
-        // Board 5: Saved to and Main file, the check box, the footer, 268 high with its 20 under
-        // it; a line under Saved to (board 14) makes room for itself, two when it wraps.
-        let top = done_facts_top(2);
-        assert_eq!(top, FACTS_Y);
-        let (check, footer, height) = done_layout(top, true, &[]);
-        assert_eq!(
-            (check, footer),
-            (FACTS_Y + 16.0 + GAP + 16.0 + 16.0, check + 32.0)
-        );
-        assert_eq!(height, footer + BUTTON_H + BOTTOM);
-        assert_eq!(done_layout(top, true, &[1]).2, height + DONE_LINE + GAP);
-        // A reason wrapped in two lines (board 14) makes room for both.
-        assert_eq!(
-            done_layout(top, true, &[2, 1]).2,
-            height + 3.0 * DONE_LINE + 2.0 * GAP
-        );
-        assert_eq!(done_layout(top, false, &[]).2, height - DONE_ROW - GAP);
-        // One file: no "N files" line; the facts take its place.
-        let one = done_facts_top(1);
-        assert_eq!(one + 12.0, DETAIL_BASE);
-        assert_eq!(done_layout(one, true, &[]).2, height - (FACTS_Y - one));
-        // The footer from the right edge, a split button's parts touching.
-        let xs = row_from_right(&[(56.0, false), (30.0, true), (90.0, false), (60.0, false)]);
-        assert_eq!(xs[3], DONE_W - EDGE - 60.0);
-        assert_eq!(xs[2], xs[3] - GAP - 90.0);
-        assert_eq!(xs[1], xs[2] - GAP - 30.0);
-        assert_eq!(xs[0], xs[1] - 56.0, "joined: no gap");
     }
 }

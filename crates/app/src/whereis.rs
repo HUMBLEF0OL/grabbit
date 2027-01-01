@@ -1,5 +1,5 @@
-//! Where a download's server is (#140): one line, shared by Download File Info, the progress
-//! window and Properties. The country's flag and name (`mdm_geo`: DB-IP's offline table, looked up
+//! Where a download's server is (#140): one line, shared by Download File Info, the details
+//! dock and Properties. The country's flag and name (`mdm_geo`: DB-IP's offline table, looked up
 //! on this computer, never asked of anyone), and the round trip the download's own connections
 //! measured (`mdm_engine::Server`), coloured near / medium / far with the word beside it. Its
 //! tooltip: the address, a CDN or a proxy said as such, how the time is measured, and DB-IP's

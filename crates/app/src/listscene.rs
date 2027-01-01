@@ -142,7 +142,7 @@ impl Docked {
 /// What the dock shows of a made-up download besides its item.
 pub struct DockLook {
     pub id: u64,
-    /// The state drawn as a look only (`Progress::show_tab`), where the item's own isn't enough.
+    /// The state drawn as a look only (`Progress::show_look`), where the item's own isn't enough.
     look: Option<&'static str>,
     figures: crate::progress::Figures,
     pub main: Option<crate::views::MainFile>,
@@ -590,7 +590,7 @@ impl Scene {
     pub fn dress(&self, pr: &mut crate::progress::Progress) {
         let docked = self.docked.as_ref().filter(|d| d.id == pr.id);
         if let Some(look) = docked.and_then(|d| d.look) {
-            pr.show_tab(look);
+            pr.show_look(look);
         }
         pr.sample(match docked {
             Some(d) => d.figures.clone(),

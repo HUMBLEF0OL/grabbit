@@ -57,7 +57,7 @@ Strike an item through (or remove it) in the PR that settles it.
   torrents' Zone.Identifier test) fail where Windows' "do not preserve zone information" policy
   is on: give them a policy override (PR 41).
 
-- **A failed merge's reason in the progress window.** Upstream (`6196f9ad`) lays the long reason
+- **A failed merge's reason in the details dock** (the progress window until plan 14d). Upstream (`6196f9ad`) lays the long reason
   (what stays for Resume) out as a paragraph under Error; the fork's Graphite window shows it in
   its one-line error banner, cut with "…" and whole on hover, as every long error. A banner that
   wraps a long reason would show it without hovering (PR 54's screenshot `progress-video-mergefail`).

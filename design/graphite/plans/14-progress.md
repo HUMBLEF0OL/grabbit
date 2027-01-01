@@ -8,7 +8,8 @@ build it" (batch A: 14a, 14b, 14c).
 | 14a The list's model | Code, tests and docs complete, all automated checks pass; audit approved (round 5); merged into `dev` (PR 136) | `docs/14-plan`, commits `5f27da562` and `eecd9b8fe` |
 | 14b The list's look | Code, tests and docs written; audit approved (round 13); merged into `dev` without a PR, its pictures not taken | `ui/14b-list-look`, on `eecd9b8fe` |
 | 14c The details dock | Code, tests and docs complete, all automated checks pass; audit approved (round 14); committed on `dev` without a PR, its pictures not taken | `dev`, on `c4f40659b` |
-| 14d to 14g | Not started (batches B and C) | |
+| 14d The progress and Done windows retired | Done: checks pass, audit approved in round 10; not committed | `ui/14d-windows-retired`, on `5993835de` |
+| 14e to 14g | Not started (rest of batch B, batch C) | |
 
 ## 14a, bullet by bullet
 
@@ -314,6 +315,101 @@ Checks of 14c, run one at a time:
 Not run for 14c: a keyboard and a screen-reader pass by a person; a release build; Interface size
 150 and 200; the PR's pictures.
 
+## 14d, bullet by bullet
+
+Laid down by file, each site by name, then done in this order.
+
+| Plan bullet | Where | Status |
+| --- | --- | --- |
+| No start opens a window; `start`'s `show` stays for 14f's flyout | `app.rs`: `start`, `start_video`, `start_gallery`, `start_torrent`, `start_remote` | Done |
+| No finish opens one; `close_finished` runs at once for every finished id | `app.rs`: `complete_box`, `shows_done_window`, `finished_windows`, `finishing`, `App::complete`, `adopt_early` | Done |
+| The windows' list, painting loop and `/show progress[:<tab>]` | `app.rs`: `App::progress`, `open_window`, `close_window` | Gone; the names are refused |
+| `Progress` minus its window code; its data functions kept by name | `progress.rs` | Done |
+| The window's layout and the Done window's (`DONE_W`, `DONE_EDGE`, `DONE_BUTTON_H`) | `progress_view.rs` | Gone; `done_view` and `name_row` stay for the dock |
+| `dialogs::Complete`, its footer and the notice kind of window | `dialogs.rs` | Gone; `look_done`, `done_targets`, `main_file`, `Opens`, `drag_out`, `dragged_out` stay |
+| Hide to the notification area: `take_hide_asked`, `HIDE_ASKED`, `SC_HIDE_TO_TRAY`, its `WM_SYSCOMMAND` arm, `thin_frame`'s `hide_item` | `win32.rs`, `winui.rs` | Gone, with the `ui-to-tray` icon |
+| `gx-grip` redescribed | `themeicons.rs` | Done |
+| A log line when a download completes | `app.rs`, `tests/minimized_clock.rs` | Done ("download complete: <id>") |
+| Shot scripts | `docs-shots.ps1`, `baseline.ps1`, `shots.toml`, `showcase.ps1`, `upd-win.ps1`, `docs-shots.yml` | Done; they take the dock's scenes |
+| Ledger, ROADMAP, CHANGELOG, PLAN.md, help pages' text | | Done; the pages' pictures and captions stay until 14g, as planned |
+
+Beyond the plan:
+
+- `tools/lab/progress-shots.ps1` is removed, not updated: `/show dock:video`, `dock:torrent` and
+  the other scenes show the same states with made-up downloads, so its yt-dlp, its swarm and
+  their steps in `docs-shots.yml` are not needed.
+- The Escape that cancels a drag out of the dock no longer closes the dock (the Done window had
+  that guard, `win32::dragging_out`; the dock had none).
+- The progress window's Cancel, which stopped a live recording without saving it, has no heir:
+  the dock's Stop saves it, as the list's does.
+- `winui::join_buttons` has no caller until 14e draws the dock's split Open with it; it is kept,
+  marked as unused.
+- `dialogs.rs`' message for a file dragged away says "out of its details".
+
+Until 14f: "Show the Done window" in When done, "Show download complete dialog" and "Show download
+progress dialog when a download starts" in Options keep their names and show nothing; the help
+pages say so.
+
+Tests added or changed: no start and no finish opens a window, by setting, main window hidden or
+not, and caller of `start` (the app's own window pass is run and its windows counted); `/show progress[:<tab>]` refused; an early finish shown in the list, and its When done used
+once; Escape during a drag; a look at a gone file and folder; the Open menu following a moved
+download; the dock's filled button. Removed with their code: the windows' layout, footer, title
+and tray tests.
+
+## Audit of 14d
+
+Each round is a fresh, read-only `claude` CLI run on the whole diff.
+
+Round 1: changes requested, no fault in how the app works, 4 to fix and 5 small ones, all fixed: the
+browser test of the quality menu still waited for a progress window; two help pictures' rings
+would have circled the row's folder button; three help pages' text; `/show progress` still in the
+automation API's description; a torrent's reading without its details, used by the compact window
+alone; a test that could not fail; a helper without a caller; comments, README, the website's text
+and two ROADMAP items that still named the windows.
+
+Round 2: no fault in how the app works; 1 to fix and 4 small ones. The one to fix was checked and is
+not so: it held that the help pictures' rings can't find "Open garden-plans.pdf" for the invisible
+marks round a file's name, but the app leaves those out of what it tells UI Automation, and
+`make.py`'s own look-up finds both buttons in a real capture. The small ones are fixed: the
+progress window's Cancel missing from the CHANGELOG, an unused function not recorded, comments,
+the icon counts in ATTRIBUTION.
+
+Round 3: no fault in how the app works; changes requested for 3 small ones, all fixed: comments whose
+"progress window" or "Download complete" ran over two lines; 14c's ledger line on `App::start`;
+the design folder's copy of the removed icon.
+
+Round 4: no fault in how the app works; changes requested, 1 to fix and 2 small ones, all fixed: the
+test that `/show progress` is refused looked for everything but a window; a help page's line and
+two comments.
+
+Round 5: no fault in how the app works; changes requested for 2 small ones, both fixed: no test saw a
+finished download's When done run from the app's own poll (one now downloads a file from the lab
+server and sees it); a comment's example name in `baseline.ps1`.
+
+Round 6: no fault in how the app works; changes requested for 3 small ones, all fixed: a line of the
+video help page, one of ATTRIBUTION, and gap G4's pictures. Every text file was then searched for
+the windows' names, across line breaks too.
+
+Round 7: no fault in how the app works; changes requested for 3 small ones, all fixed, two of them
+older than 14d: `export_icons.py` refused names only the prototype draws (it skips them now, and its
+run took the 10 icons the app had dropped before out of the design folder too, so the two sets are
+the same); `baseline.ps1` waited for the app's old name; two tests were named after the windows.
+
+Round 8: changes requested for 1 small one, fixed: a comment's "compact block". The search the
+auditor couldn't finish was done by hand: 14d leaves no icon or theme key without a use.
+
+Round 9: changes requested for 1 small one, fixed: a help page put the speed graph beside the
+progress; it is under it. The rest of that section was compared with the dock's picture.
+
+Round 10: **approved**, no findings.
+
+Checks: `cargo fmt --all --check` and clippy (`--workspace --all-targets -D warnings`) clean;
+workspace tests 1547 pass, 0 fail, 35 ignored (the app's 802, the other crates' 745); the ignored
+`minimized_clock`, on the real app, passes; the extension's 86 checks pass.
+
+Not run: `e2e.mjs` in real browsers (its quality-menu case changed), the docs-shots workflow, a
+keyboard and screen-reader pass, a release build. The PR's pictures are still to be taken.
+
 ## Differences from the plan's process
 
 - One branch (`docs/14-plan`) instead of `ui/14a-list-model` in its own worktree; no
@@ -322,8 +418,8 @@ Not run for 14c: a keyboard and a screen-reader pass by a person; a release buil
 
 ## Next steps
 
-1. Batch B (14d, 14e), then batch C (14f, 14g).
-2. One integration build for batch A: workspace tests, clippy, fmt, extension tests.
+1. Batch B's 14e, then batch C (14f, 14g).
+2. One integration build for each batch: workspace tests, clippy, fmt, extension tests.
 3. External audit (the `claude` CLI is installed) on each part's diff; fix all findings in one
    pass; one verification build.
 4. Screenshots light and dark, before and after; PRs per part.

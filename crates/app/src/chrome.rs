@@ -1166,7 +1166,7 @@ fn new_opening(last: u64, pass: u64) -> bool {
 
 /// What an open menu keeps (its open submenu, its keyboard highlight), forgotten as it closes:
 /// the next opening starts afresh. The one place for it: [`popup`] calls it as it closes itself,
-/// and [`forget`] for a menu its caller closes (Download complete's on Tab).
+/// and [`forget`] for a menu its caller closes (a drop-down list's).
 fn forget_open(ctx: &egui::Context, sub_key: egui::Id) {
     ctx.data_mut(|d| {
         d.remove::<usize>(sub_key);
@@ -1436,17 +1436,6 @@ pub fn menu_extent<C>(
     hint: &dyn Fn(&C) -> Option<&'static str>,
 ) -> egui::Vec2 {
     menu_size(ctx, MenuLook::of(kind), entries, hint)
-}
-
-/// How wide [popup] draws `entries` (points): what a caller needs to open it with its right
-/// edge under an opener's (the Done window's split button, plan 13d).
-pub fn popup_width<C>(
-    ctx: &egui::Context,
-    kind: MenuKind,
-    entries: &[MenuEntry<C>],
-    hint: &dyn Fn(&C) -> Option<&'static str>,
-) -> f32 {
-    menu_size(ctx, MenuLook::of(kind), entries, hint).x
 }
 
 /// [popup], with its [`MenuFace`].

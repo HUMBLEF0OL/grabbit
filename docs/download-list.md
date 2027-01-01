@@ -137,7 +137,7 @@ Click a download and its details open under the list, which keeps at least a thi
 
 At the top are the download's name, with a handle to drag a finished file by, and its command: **Stop**, **Resume**, **Retry**, **Refresh download address...**, **Open in browser** or **Stop sharing**. A finished download has **Open** and, under the arrow beside it, **Open with...**; with no one main file, **Open folder** and **Open file** with its largest files. A file moved or deleted since is said, with **Open folder** in its place. Below are how far it is, the speed and the last minute's graph, and beside them:
 
-- **Info** — where it is saved (the button opens the folder), where it comes from (the button copies the address), its server, whether it can resume, its own **Limit**, and **When done**. See [Connections and speed](connections-and-speed.md#the-progress-window).
+- **Info** — where it is saved (the button opens the folder), where it comes from (the button copies the address), its server, whether it can resume, its own **Limit**, and **When done**. See [Connections and speed](connections-and-speed.md#a-downloads-progress).
 - **Connections** — what each connection of a running file is doing.
 - **Files**, **Peers** and **Trackers** — for a torrent. See [Torrents](torrents.md#while-it-downloads).
 

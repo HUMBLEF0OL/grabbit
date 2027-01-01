@@ -9,8 +9,8 @@
 #            ("options:connection"), "@main", "@menu:<show argument>" (a menu, over the main
 #            window), "@download:<lab server path>" (Download File Info, as a browser hands a
 #            download over), "@add:<lab server path>" (the Add window holding that address, never
-#            the clipboard's), "@complete:<path>" (the Done window), "@torrent" (Add torrent for
-#            tools/lab/Open Movie Night.torrent); "a+b" runs /show a first ("theme:graphite+@main").
+#            the clipboard's), "@torrent" (Add torrent for tools/lab/Open Movie Night.torrent);
+#            "a+b" runs /show a first ("theme:graphite+@main", "dock:running+@main").
 #            Shots with the same take share one capture.
 #   from     instead of take: a picture already in the repository (the browser's, made by
 #            tools/readme/browser-shots.mjs), and from_dark its night version if there is one
@@ -135,7 +135,7 @@ caption = "Click a download link in the browser: Download file info opens in Gra
 id = "catch-progress"
 page = "browser-integration.md"
 under = "What it takes"
-take = "progress"
+take = "dock:running+@main"
 alt = "The progress window of a download coming in over several connections"
 caption = "Download now: the progress window shows it coming in."
 
@@ -143,8 +143,8 @@ caption = "Download now: the progress window shows it coming in."
 id = "catch-complete"
 page = "browser-integration.md"
 under = "What it takes"
-take = "@complete:gen/2M/release-notes-2026.pdf"
-ring = ["Open"]
+take = "dock:done+@main"
+ring = ["Open garden-plans.pdf"]
 alt = "The Done window, with Open and its arrow, Open folder and Close"
 caption = "Done: Open the file, or Open folder."
 
@@ -467,7 +467,7 @@ caption = "Check the folder, then Download now."
 id = "first-progress"
 page = "guide-first-download.md"
 under = "Steps"
-take = "progress"
+take = "dock:running+@main"
 alt = "The progress window: how far it is, the time left, a strip of the file's parts and the speed"
 caption = "The progress window shows it coming in."
 
@@ -475,8 +475,8 @@ caption = "The progress window shows it coming in."
 id = "first-complete"
 page = "guide-first-download.md"
 under = "Steps"
-take = "@complete:gen/2M/release-notes-2026.pdf"
-ring = ["Open", "Open folder"]
+take = "dock:done+@main"
+ring = ["Open garden-plans.pdf", "Open folder"]
 alt = "The Done window with Open and Open folder"
 caption = "Done: Open the file, or Open folder."
 

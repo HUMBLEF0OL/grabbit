@@ -79,7 +79,7 @@
 | Open source | **Yes** (GPL) | No |
 <!-- compare:end -->
 
-Nothing new to learn: the toolbar, the categories, the list of downloads, the progress window and
+Nothing new to learn: the toolbar, the list of downloads, each one's progress and
 the browser button are where you expect them. Measured on the same computer, same files, both
 programs at their default settings ([how we measured](#the-benchmark-in-detail)).
 
@@ -119,7 +119,7 @@ one:
     <td><img src="docs/images/add-torrent.webp" alt="Add torrent"><br><sub><b>Torrents and magnet links</b>: pick the files you want, skip the rest.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/progress-torrent.webp" alt="A torrent's progress window"><br><sub><b>A torrent's progress</b>: its pieces light up in the strip; Show details for its files, peers and trackers.</sub></td>
+    <td><img src="docs/images/progress-torrent.webp" alt="A torrent's progress window"><br><sub><b>A torrent's progress</b>: its pieces light up in the strip, with its files, peers and trackers beside it.</sub></td>
     <td><img src="docs/images/progress-video.webp" alt="A video's progress window"><br><sub><b>A video's progress</b>: speed and time left while yt-dlp brings it in.</sub></td>
   </tr>
   <tr>
@@ -266,7 +266,6 @@ pieces fit.
 | `node tools/readme/build.mjs` | This page's pictures and comparison table, from the benchmark data |
 | `tools\lab\docs-shots.ps1` | The screenshots, from a separate test instance (`/show <window>` opens each window), off the screen |
 | `python tools/shots/make.py` | The help pages' pictures, from one list (`tools/shots/shots.toml`): shot, cropped, annotated, lossless WebP; `make.py check` keeps them in step |
-| `tools\lab\progress-shots.ps1` | The progress window of a video (yt-dlp) and of a torrent, from a swarm on this computer (`cargo run -p grabbit-torrent --example swarm`) |
 | `python tools/website/build.py --serve` | humblef0ol.github.io/grabbit into `target/site` (help pages from `docs/`, news from the CHANGELOG, FAQ and legal pages from `website/content/`), served on http://127.0.0.1:8765/grabbit/; GitHub Pages publishes it (`pages.yml`) |
 | `python tools/readme/social.py` | The repository's social preview card (`docs/images/social-preview.png`) |
 | `MDM_FIT_AUDIT=<file>` | Lists every text that doesn't fit its window or runs over another |
