@@ -113,9 +113,10 @@ A phase is ticked when its PR is merged into `dev` on origin (00, Paperwork).
 - [x] 11 Options in the main window (complete: 11a PR 79, 11b1 PR 80, 11b2 PR 81, merged
       2026-11-19; 11c Appearance not wanted; the moved windows' help pictures retaken in the
       closing PR)
-- [ ] 14a The list's model (plan 14: views, Type menu, sort, Display options, row menus, the
-      selection bar; written, not merged)
-- [ ] 14b The list's look
+- [x] 14a The list's model (plan 14: views, Type menu, sort, Display options, row menus, the
+      selection bar; merged, PR 136)
+- [x] 14b The list's look (the ring glyph, rows, header, Display options, selection bar, Stop's
+      question, empty views, `/show list:<scene>`; merged into `dev` without a PR)
 - [ ] 14c The details dock
 - [ ] 14d The progress and Done windows retired
 - [ ] 14e The dock's look

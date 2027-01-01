@@ -10,7 +10,10 @@
 #
 # Pictures: <Out>\<theme>\<state>[-dark].png. States: plain (the list), empty (a first start),
 # menu-0 .. menu-4 (Tasks, File, Downloads, View, Help), context (a download's right-click menu),
-# and with -Extra the list's blank space's menu (blank). Plan 14a took out the Categories tree's
+# and with -Extra the list's blank space's menu (blank) and the list's boards with made-up
+# downloads (/show list:<scene>, plan 14b): list-main, list-many, list-torrents, list-empty,
+# list-nomatch, list-nothing, list-onlyfinished, list-options, list-menu, list-confirm,
+# list-narrow (last: it makes the window narrower). Plan 14a took out the Categories tree's
 # and the column filters' states (nocats, wide, node, queue, columns, filter, filtered). The toolbar's
 # drop-down menus have no /show: only chrome.rs's layout_tests check their place.
 param(
@@ -34,7 +37,9 @@ if (Test-Path $Work) { throw "$Work exists: give -Work a folder that doesn't (th
 $Themes = @($Themes | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $States = @($States | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $all = @("plain", "menu-0", "menu-1", "menu-2", "menu-3", "menu-4", "context", "empty")
-if ($Extra) { $all += @("blank") }
+# An unknown size's arc turns while it is drawn: these pictures may differ by it.
+$scenes = @("main", "many", "torrents", "empty", "nomatch", "nothing", "onlyfinished", "options", "menu", "confirm", "narrow")
+if ($Extra) { $all += @("blank") + @($scenes | ForEach-Object { "list-$_" }) }
 if ($States.Count) {
   $unknown = @($States | Where-Object { $all -notcontains $_ })
   if ($unknown.Count) { throw "no such state (or one of -Extra's without -Extra): $($unknown -join ', ')" }
@@ -136,8 +141,8 @@ function Run-App([bool]$dark, [bool]$empty, [string]$more, [scriptblock]$body) {
 }
 
 # cap-own.ps1 until two pictures in a row are the same (nothing still painting), up to 10 s;
-# throws when none comes or it never settles.
-function Capture([int]$procId, [string]$title, [string]$file) {
+# throws when none comes or it never settles (`moving`: something in it always does, 2 s will do).
+function Capture([int]$procId, [string]$title, [string]$file, [bool]$moving) {
   $by = if ($title) { @{ Title = [WildcardPattern]::Escape($title) } } else { @{} }
   Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
   $prev = $null
@@ -146,6 +151,7 @@ function Capture([int]$procId, [string]$title, [string]$file) {
     try { & (Join-Path $lab "cap-own.ps1") -ProcessId $procId @by -Out $file | Out-Null } catch { continue }
     $hash = (Get-FileHash $file -Algorithm SHA256).Hash
     if ($hash -eq $prev) { return }
+    if ($moving -and $try -ge 3) { return }
     $prev = $hash
   }
   if (-not (Test-Path $file)) { throw "$(Split-Path -Leaf $file): no picture" }
@@ -162,6 +168,7 @@ $how = @{
   "context" = @(@("context", "context"), $true)
   "blank" = @(@("context:blank"), $true)
 }
+foreach ($s in $scenes) { $how["list-$s"] = @(@("list:$s"), ($s -eq "menu")) }
 $modes = if ($Mode) { @($Mode) } else { @("light", "dark") }
 foreach ($m in $modes) {
   $dark = $m -eq "dark"
@@ -190,7 +197,7 @@ foreach ($m in $modes) {
           Start-Sleep -Milliseconds 800
           $file = Join-Path $dir "$s$suffix.png"
           $title = if ($composed) { "" } else { $main }
-          Capture $app.Id $title $file
+          Capture $app.Id $title $file ($s -like "list-*")
           "  $t\$s$suffix.png"
           Close-Menus $app.Id
           Start-Sleep -Milliseconds 800

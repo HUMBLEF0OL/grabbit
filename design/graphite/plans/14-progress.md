@@ -5,8 +5,8 @@ build it" (batch A: 14a, 14b, 14c).
 
 | Part | Status | Where |
 | --- | --- | --- |
-| 14a The list's model | Code, tests and docs complete, all automated checks pass; audit approved (round 5); its own PR to `dev`, ahead of 14b and 14c | `docs/14-plan`, commits `5f27da562` and `eecd9b8fe` |
-| 14b The list's look | Not started | |
+| 14a The list's model | Code, tests and docs complete, all automated checks pass; audit approved (round 5); merged into `dev` (PR 136) | `docs/14-plan`, commits `5f27da562` and `eecd9b8fe` |
+| 14b The list's look | Code, tests and docs written; audit approved (round 13); merged into `dev` without a PR, its pictures not taken | `ui/14b-list-look`, on `eecd9b8fe` |
 | 14c The details dock | Not started | |
 | 14d to 14g | Not started (batches B and C) | |
 
@@ -120,6 +120,84 @@ For 14b: with a file gone, the row menu shows Enter beside the greyed Open, not 
 folder, which Enter runs; a failed row reads "Error  Error: <reason>" while the plain state word is drawn beside
 the note.
 
+## 14b, bullet by bullet
+
+| Plan bullet | Status |
+| --- | --- |
+| The ring glyph, a painter of its own | Done (`glyph.rs`); an unknown size's arc turns only while it is drawn and Windows wants animations |
+| Rows 38 / 30, notes, columns, groups with a rule, hover commands as icons, More | Done (`list.rs`); rows have their own places now (the rules), the list scrolls by points |
+| Header (tabs, Type, pill, Display options), selection bar, empty views | Done (`listbars.rs`); Display options is a popover, no menu |
+| Row menu right-aligned at its row, flips over it; Type under its button, the bar's queues over theirs | Done (`chrome::place_at`) |
+| Can't-resume confirm at the Stop pressed | Done; still a window while Options' page has the list's place |
+| Menu reasons ("Stop it first"), Delete in red, menus named, Enter beside what Enter does | Done (`chrome::MenuFace`) |
+| Accessibility: grid, rows with a value, commands named with their download, tabs, status, dialog | Done, tested on the AccessKit tree |
+| `/show list:<scene>` | Done (`listscene.rs`), all eleven; the made-up rows are only drawn: no command that changes anything runs, nothing of a scene is saved |
+| Docs, ROADMAP, CHANGELOG, `themeicons.rs` | Done |
+| Shot tooling | `main_shots.ps1 -Extra` takes `list-<scene>` |
+
+Beyond the plan: beside a wide Details pane (until 14c) Time left folds below 540 points, Transfer
+rate below 440, and below 360 a row keeps only More; a value column is as wide as its longest
+value, so "Nov 19, 2025" isn't cut.
+
+## Audit of 14b
+
+Each round is a fresh, read-only `claude` CLI run on the whole diff.
+
+Round 1: changes requested, no blocker, 6 to fix and 3 small ones, all fixed: a scene's rows could
+go into a real queue; `list:narrow` changed the saved window size; the keys didn't go back to
+Display options after the mouse; Display options ran past a low window; Stop's question opened at
+the row when Stop was the bar's; the tabs said "pressed", not "selected"; a greyed item's key was
+read as its reason; a scene's end moved the focus; stale comments.
+
+Round 2: changes requested, 1 to fix and 3 small ones, all fixed: when the download asked about
+ended before the answer, the others that were to stop went on; the narrow scene shown twice kept
+its own size as the user's; Display options stayed open behind Options' page; Add to queue never
+said its menu is open.
+
+Round 3: changes requested, 2 to fix and 2 small ones, all fixed: an arrow key could leave an open
+popover for the paste field; closing Stop's question always gave the list the keys; the narrow
+scene lost a maximized window; placeholders in this file.
+
+Round 4: one small defect, fixed: Display options' button could reopen its popover after the
+window's width had moved it.
+
+Round 5: two small ones, both fixed: a debrid torrent's ring didn't show the service's progress;
+a screen reader's click could open a menu or Display options beside Stop's question.
+
+Round 6: three small ones, all fixed: the search's dropdown could stay open beside Display options
+the same way; a stopped download of unknown size had the value 0 % for screen readers; a test's
+comment on the wrong test.
+
+Round 7: 1 to fix and a small one, both fixed: a drag on the selection bar started a selection box
+in the list under it, and the row under it was lit; a date could still be cut, the month with the
+most letters not being the widest.
+
+Round 8: two small ones, both fixed: the selection bar came up over the row Shift+Down had just
+gone to; Interface size's 100% had its key read as part of its name.
+
+Round 9: one, from round 8's fix, fixed: that scroll also ran while a selection box was dragged
+over the last rows, which flickered.
+
+Round 10: **approved**, nothing to fix in 14b. It named an older defect, fixed as well: a
+right-click at the very end of the list that ended the selection bar could close its own menu.
+
+Round 11, on that last fix: changes requested, both fixed: the click that closed the menu could land
+on another row, the list moving back under it (now the list never moves back by itself: the bar's
+room goes as the user scrolls out of it); 14a's row in this file was out of date.
+
+Round 12: one small one, from the same rule, fixed: with its room still there, the bar could come
+up over the row just picked.
+
+Round 13: **approved**, nothing to fix.
+
+Run on the finished code: workspace tests (1565 pass, 0 fail, 35 ignored), clippy with warnings
+denied, fmt, the extension's tests (86 pass); pictures looked at in dark and light, at 100, 150 and
+200 %. Not run for 14b: a keyboard and a screen-reader pass by a person; the PR's pictures.
+
+Measured beside the audits: a frame with 5,000 rows takes 60 ms in an unoptimized build (3 ms with
+100), not timed in a release build; Graphite's text and error inks are at least 4.5:1 on the list,
+menus and the selected row (the row's inks are raised to that where they are drawn).
+
 ## Differences from the plan's process
 
 - One branch (`docs/14-plan`) instead of `ui/14a-list-model` in its own worktree; no
@@ -128,8 +206,7 @@ the note.
 
 ## Next steps
 
-1. Write 14b (glyph, rows 38/30, header, Sort toolbar, selection bar look, confirm at the Stop,
-   accessibility, `/show list:<scene>`) and 14c (the dock) on top of 14a.
+1. Write 14c (the dock) on top of 14a and 14b.
 2. One integration build for batch A: workspace tests, clippy, fmt, extension tests.
 3. External audit (the `claude` CLI is installed) on each part's diff; fix all findings in one
    pass; one verification build.

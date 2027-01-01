@@ -761,10 +761,9 @@ use crate::winui::{fill, px};
 
 // ---- shell icons ---------------------------------------------------------------------------
 
-/// What a 16 × 16 icon shows: a file type (by extension) or a folder.
+/// What an icon shows: a file type (by extension) or one of the theme's.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum IconKey {
-    Ext(String),
     /// 32 × 32 (Download File Info).
     ExtLarge(String),
     /// The theme icon set's icon for a need (`crate::themeicons`), else Graphite's.
@@ -803,7 +802,7 @@ impl ShellIcons {
             IconKey::Graphite(need) => {
                 crate::themeicons::paint_graphite(ui, painter, need, rc, true);
             }
-            IconKey::Ext(e) | IconKey::ExtLarge(e) => {
+            IconKey::ExtLarge(e) => {
                 // The key holds the extension alone (empty when there is none).
                 let name = if e.is_empty() {
                     "file".to_string()
@@ -1489,7 +1488,105 @@ pub fn popup<C: Clone>(
     entries: &[MenuEntry<C>],
     hint: &dyn Fn(&C) -> Option<&'static str>,
 ) -> PopupResult<C> {
-    popup_with_icons(ctx, kind, id, pos, entries, hint, &|_, _| None)
+    let face = MenuFace {
+        hint,
+        icon: &|_, _| None,
+        hint_is: &|_| HintIs::Key,
+        danger: &|_| false,
+        name: "",
+    };
+    popup_with_icons(ctx, kind, id, pos, entries, &face)
+}
+
+/// What a menu item's hint, at its end, is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HintIs {
+    /// The key that runs it.
+    Key,
+    /// How many there are of it: part of its name.
+    Count,
+    /// Why it is greyed: its description.
+    Reason,
+}
+
+impl HintIs {
+    /// The hint `said` on the node of the item named `name`.
+    fn tell(self, n: &mut egui::accesskit::Node, name: &str, said: String) {
+        match self {
+            HintIs::Key => n.set_keyboard_shortcut(said),
+            HintIs::Count => n.set_label(format!("{name}, {said}")),
+            HintIs::Reason => n.set_description(said),
+        }
+    }
+}
+
+/// What a menu shows beside its labels, asked of each item's command.
+pub struct MenuFace<'a, C> {
+    /// At the item's end: its key, or a radio item's count.
+    pub hint: &'a dyn Fn(&C) -> Option<&'static str>,
+    /// What its hint is, which screen readers are told apart.
+    pub hint_is: &'a dyn Fn(&C) -> HintIs,
+    /// The icon a Graphite menu draws at the item's start, from its command and its label (a
+    /// submenu's comes from its label, [`menu_icon`]).
+    pub icon: &'a dyn Fn(&C, &str) -> Option<&'static str>,
+    /// The item deletes: its label in the error colour.
+    pub danger: &'a dyn Fn(&C) -> bool,
+    /// The menu's name for screen readers ("Actions for a.zip").
+    pub name: &'a str,
+}
+
+/// Where a menu of `size` opens at `anchor` (both on this window, in points): under it, or over
+/// it where the screen has no room below (`over`: over it first); from its leading edge, or to
+/// its trailing one (`end`). The menu never covers the anchor, unless the screen has room on
+/// neither side.
+pub fn place_at(
+    ctx: &egui::Context,
+    anchor: Rect,
+    size: egui::Vec2,
+    end: bool,
+    over: bool,
+) -> Pos2 {
+    let origin = ctx
+        .input(|i| i.viewport().inner_rect)
+        .map_or(Pos2::ZERO, |r| r.min)
+        .to_vec2();
+    let screen =
+        crate::scale::work_area(ctx, anchor.center() + origin).map(|area| area.translate(-origin));
+    beside(anchor, size, end != winui::rtl(), over, screen)
+}
+
+/// [`place_at`] with the anchor's right edge (`right`) or its left, on `screen`.
+fn beside(anchor: Rect, size: egui::Vec2, right: bool, over: bool, screen: Option<Rect>) -> Pos2 {
+    let x = if right {
+        anchor.right() - size.x
+    } else {
+        anchor.left()
+    };
+    let (under, above) = (anchor.bottom(), anchor.top() - size.y);
+    let Some(screen) = screen else {
+        return pos2(x, if over { above } else { under });
+    };
+    let fits = |y: f32| y >= screen.top() && y + size.y <= screen.bottom();
+    let y = match over {
+        true if fits(above) || !fits(under) => above,
+        false if !fits(under) && fits(above) => above,
+        _ => under,
+    };
+    let clamp = |v: f32, lo: f32, hi: f32| v.min(hi).max(lo);
+    pos2(
+        clamp(x, screen.left(), screen.right() - size.x),
+        clamp(y, screen.top(), screen.bottom() - size.y),
+    )
+}
+
+/// How large a menu of `entries` is drawn (points), for [`place_at`].
+pub fn menu_extent<C>(
+    ctx: &egui::Context,
+    kind: MenuKind,
+    entries: &[MenuEntry<C>],
+    hint: &dyn Fn(&C) -> Option<&'static str>,
+) -> egui::Vec2 {
+    menu_size(ctx, MenuLook::of(kind), entries, hint)
 }
 
 /// How wide [popup] draws `entries` (points): what a caller needs to open it with its right
@@ -1503,17 +1600,14 @@ pub fn popup_width<C>(
     menu_size(ctx, MenuLook::of(kind), entries, hint).x
 }
 
-/// [popup], with the icon a Graphite menu draws at each item's start: `icon` gives it for an
-/// item from its command and its label (a submenu's from its label, [menu_icon]).
-#[allow(clippy::too_many_arguments)]
+/// [popup], with its [`MenuFace`].
 pub fn popup_with_icons<C: Clone>(
     ctx: &egui::Context,
     kind: MenuKind,
     id: &str,
     pos: Pos2,
     entries: &[MenuEntry<C>],
-    hint: &dyn Fn(&C) -> Option<&'static str>,
-    icon: &dyn Fn(&C, &str) -> Option<&'static str>,
+    face: &MenuFace<C>,
 ) -> PopupResult<C> {
     let sub_key = egui::Id::unique(("popup-sub", id));
     // The control that has the keys while the menu is open (a drop-down list, a text box): the
@@ -1577,8 +1671,7 @@ pub fn popup_with_icons<C: Clone>(
         sub_key,
         &mut result,
         0,
-        hint,
-        icon,
+        face,
     );
     if let Some(c) = result {
         forget_open(ctx, sub_key);
@@ -2035,9 +2128,9 @@ fn popup_level<C: Clone>(
     sub_key: egui::Id,
     result: &mut Option<C>,
     depth: usize,
-    hint: &dyn Fn(&C) -> Option<&'static str>,
-    icon: &dyn Fn(&C, &str) -> Option<&'static str>,
+    face: &MenuFace<C>,
 ) {
+    let (hint, icon) = (face.hint, face.icon);
     let look = MenuLook::of(kind);
     let g = look.graphite;
     let size = menu_size(ctx, look, entries, hint);
@@ -2139,7 +2232,8 @@ fn popup_level<C: Clone>(
             egui::Id::unique(("menu-node", id, depth)),
             egui::Sense::hover(),
         );
-        winui::expose(&menu_node, egui::Role::Menu, "", true, None);
+        let name = if depth == 0 { face.name } else { "" };
+        winui::expose(&menu_node, egui::Role::Menu, name, true, None);
         let items_ui = ui.new_child(egui::UiBuilder::new().accessibility_parent(menu_node.id));
         let mut y = o.y + look.pad;
         // Graphite's rows are 6 taller: what is centred in a row moves down by half of it.
@@ -2216,10 +2310,16 @@ fn popup_level<C: Clone>(
                     POPUP_ITEM(),
                 );
             }
-            let color = if enabled {
-                TEXT()
-            } else {
+            let danger = match e {
+                MenuEntry::Item(_, c, ..) | MenuEntry::Radio(_, c, ..) => (face.danger)(c),
+                _ => false,
+            };
+            let color = if !enabled {
                 TEXT_DISABLED_MENU()
+            } else if danger {
+                winui::ERROR()
+            } else {
+                TEXT()
             };
             // Bullets, check marks and arrows (light mode: dark cores, not pure black).
             let glyph = if enabled {
@@ -2250,6 +2350,15 @@ fn popup_level<C: Clone>(
                 _ => (egui::Role::MenuItem, None),
             };
             winui::expose(&item, role, &t, enabled, on);
+            if let Some(k) = keys {
+                let is = match e {
+                    MenuEntry::Item(_, c, ..) | MenuEntry::Radio(_, c, ..) => (face.hint_is)(c),
+                    _ => HintIs::Key,
+                };
+                let said = key_label(k);
+                ui.ctx()
+                    .accesskit_node_builder(item.id, |n| is.tell(n, &t, said));
+            }
             if let MenuEntry::Sub(..) = e {
                 let open = open_sub == Some(i);
                 ui.ctx().accesskit_node_builder(item.id, |n| {
@@ -2314,16 +2423,29 @@ fn popup_level<C: Clone>(
                 fill(&painter, x0, baseline + 2.0, x1, baseline + 2.0, color);
             }
             // Graphite: the item's icon at its start (16, the icon column 14..30), where it
-            // has one and no check mark takes the column.
-            let marked = checked || matches!(e, MenuEntry::Radio(..));
-            if g && !marked
-                && let Some(need) = match e {
-                    MenuEntry::Item(l, c, ..) | MenuEntry::Radio(l, c, ..) => icon(c, l),
-                    MenuEntry::Sub(l, ..) => menu_icon(l),
-                    MenuEntry::Sep => None,
+            // has one and no check mark takes the column. A radio item with an icon keeps it:
+            // the chosen one is ringed, its icon in the accent (the list's Type menu).
+            let need = match e {
+                MenuEntry::Item(l, c, ..) if !checked => icon(c, l),
+                MenuEntry::Radio(l, c, ..) => icon(c, l),
+                MenuEntry::Sub(l, ..) => menu_icon(l),
+                _ => None,
+            }
+            .filter(|_| g);
+            if let Some(need) = need {
+                if checked {
+                    painter.rect_stroke(
+                        slot,
+                        crate::theme::metrics().menu_item_radius,
+                        Stroke::new(1.0, crate::theme::colors().accent),
+                        egui::StrokeKind::Inside,
+                    );
                 }
-            {
-                let ink = if enabled {
+                let ink = if checked {
+                    crate::theme::colors().accent
+                } else if danger {
+                    color
+                } else if enabled {
                     crate::theme::colors().text_secondary
                 } else {
                     TEXT_DISABLED_MENU()
@@ -2347,7 +2469,8 @@ fn popup_level<C: Clone>(
                 if rtl { x + w - 33.0 } else { x }
             };
             let gy = y + dy;
-            if checked && matches!(e, MenuEntry::Radio(..)) {
+            let ticked = checked && need.is_none();
+            if ticked && matches!(e, MenuEntry::Radio(..)) {
                 // Measured 4×4 bullet at rel x 15..18, slot rows 9..12 (ink over #2c).
                 const BULLET: [[u8; 4]; 4] = [
                     [0x54, 0xca, 0xd7, 0x54],
@@ -2367,7 +2490,7 @@ fn popup_level<C: Clone>(
                         );
                     }
                 }
-            } else if checked {
+            } else if ticked {
                 painter.line(
                     vec![
                         pos2(gx(o.x + 12.5), gy + 11.5),
@@ -2471,8 +2594,7 @@ fn popup_level<C: Clone>(
             sub_key,
             result,
             depth + 1,
-            hint,
-            icon,
+            face,
         );
     }
 }
@@ -3196,9 +3318,14 @@ mod tests {
                     sub_key,
                     &mut result,
                     0,
-                    &|_| None,
-                    // 05b's menu icons: none here (the test is about the pointer, not the look).
-                    &|_, _| None,
+                    // No keys, no icons: the test is about the pointer, not the look.
+                    &super::MenuFace {
+                        hint: &|_| None,
+                        icon: &|_, _| None,
+                        hint_is: &|_| super::HintIs::Key,
+                        danger: &|_| false,
+                        name: "",
+                    },
                 );
             });
             out.textures_delta.clear();
@@ -3277,8 +3404,13 @@ mod tests {
                         sub_key,
                         &mut result,
                         0,
-                        &|_| None,
-                        &|_, _| None, // the fork's menu icons (plan 05b): none in this test
+                        &super::MenuFace {
+                            hint: &|_| None,
+                            icon: &|_, _| None,
+                            hint_is: &|_| super::HintIs::Key,
+                            danger: &|_| false,
+                            name: "",
+                        },
                     );
                     if result.is_some() {
                         chosen = result;

@@ -13,7 +13,7 @@ use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 
 use crate::adddlg::AddWindow;
 use crate::chrome::{
-    self, IconKey, MenuBarEvent, MenuEntry, MenuKind, PopupResult, ShellIcons, ToolbarEvent,
+    self, MenuBarEvent, MenuEntry, MenuKind, PopupResult, ShellIcons, ToolbarEvent,
 };
 use crate::dialogs::{self, Complete, FileInfo, Outcome, Start};
 use crate::icons::Icon;
@@ -47,10 +47,37 @@ enum Pending {
     Video(Box<crate::videodlg::VideoAdd>, bool),
 }
 
-/// The list pane's header band (its view tabs, Type, the pill, Display options) and the
-/// selection bar's height (plan 14a, drawn plainly until 14b).
-const LIST_HEADER_H: f32 = 40.0;
-const BAR_H: f32 = 40.0;
+/// The list pane's header band (its view tabs, Type, the pill, Display options).
+const LIST_HEADER_H: f32 = crate::listbars::HEADER_H;
+
+/// Where a popup menu opens, on screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MenuAt {
+    /// At a point (a right-click on blank space, a toolbar arrow).
+    Point(Pos2),
+    /// Under a button, from its leading edge.
+    Under(egui::Rect),
+    /// Over a button of the selection bar.
+    Over(egui::Rect),
+    /// At a row, to its trailing edge: under it, or over it where the screen ends.
+    Row(egui::Rect),
+}
+
+/// Stop asked about downloads whose server can't resume, until it is answered.
+struct StopAsk {
+    /// The ones that can't resume, and the others (stopped either way).
+    ask: Vec<u64>,
+    rest: Vec<u64>,
+    text: String,
+    /// It was for a selection of several: asked at the selection bar's Stop, else at its row's.
+    at_bar: bool,
+    /// The stop that had the keys: they go back to it.
+    from: crate::panes::Stop,
+    /// The question at the Stop pressed, in the list (plan 14b)...
+    at: crate::listbars::Popover,
+    /// ...or a window, while Options' page is in the list's place.
+    window: dialogs::Confirm,
+}
 
 /// How long a passing note stays in the status strip (plan 12a, E3).
 const STRIP_NOTE: Duration = Duration::from_secs(6);
@@ -557,6 +584,28 @@ fn place_to_take(item: &Item, items: &[Item]) -> Option<PathBuf> {
 }
 
 impl Cmd {
+    /// It changes what the list or the window shows, no download, queue or file: what a scene
+    /// (`/show list:`) still answers.
+    fn only_looks(&self) -> bool {
+        matches!(
+            self,
+            Cmd::SetView(_)
+                | Cmd::SetType(_)
+                | Cmd::SortBy(_)
+                | Cmd::Density(_)
+                | Cmd::ToggleListColumn(_)
+                | Cmd::ToggleShowFinished
+                | Cmd::ShowEverything
+                | Cmd::ClearSearch
+                | Cmd::ClearSelection
+                | Cmd::SelectAll
+                | Cmd::ToggleMode
+                | Cmd::Theme(_)
+                | Cmd::InterfaceSize(_)
+                | Cmd::Exit
+        )
+    }
+
     /// The icon a Graphite menu draws at this command's item (plan 05b, the mockup's menus), by
     /// what it does; `label` names a greyed placeholder's (no command: [`chrome::menu_icon`]).
     fn menu_icon(&self, label: &str) -> Option<&'static str> {
@@ -639,10 +688,8 @@ impl Cmd {
 enum Popup {
     /// List right-click on a row, or on blank space (None).
     Item(Option<u64>),
-    /// The list's Type menu, its Display options (plan 14a), and the selection bar's Add to
-    /// queue.
+    /// The list's Type menu, and the selection bar's Add to queue.
     Type,
-    Display,
     BarQueues,
     /// The Start Queue (true) / Stop Queue drop-down arrows.
     QueueDrop(bool),
@@ -650,6 +697,52 @@ enum Popup {
     AddDrop,
     /// Right-click on the drop target.
     DropTarget,
+}
+
+/// What an empty list says (`listbars::Empty`), and its buttons' commands.
+struct EmptyMessage {
+    first: bool,
+    title: String,
+    why: Option<&'static str>,
+    buttons: Vec<(&'static str, Cmd)>,
+}
+
+/// What a popup menu says beside its items.
+#[derive(Default)]
+struct MenuFacts {
+    /// Its name for screen readers.
+    name: String,
+    /// The Type menu's counts.
+    types: Option<[usize; 4]>,
+    /// Why Delete is greyed, in its key's place.
+    undeletable: Option<&'static str>,
+    /// Enter opens the folder: the finished download has no main file to open.
+    enter_opens_folder: bool,
+}
+
+impl MenuFacts {
+    /// What [`Self::hint`] gives for `c`.
+    fn hint_is(&self, c: &Cmd) -> chrome::HintIs {
+        match c {
+            Cmd::SetType(_) => chrome::HintIs::Count,
+            Cmd::Remove | Cmd::RemoveWithFiles if self.undeletable.is_some() => {
+                chrome::HintIs::Reason
+            }
+            _ => chrome::HintIs::Key,
+        }
+    }
+
+    fn hint(&self, c: &Cmd) -> Option<&'static str> {
+        match c {
+            Cmd::SetType(t) => self
+                .types
+                .map(|n| chrome::label(&crate::i18n::integer(n[t.index()] as u64))),
+            Cmd::Remove | Cmd::RemoveWithFiles if self.undeletable.is_some() => self.undeletable,
+            Cmd::Open if self.enter_opens_folder => None,
+            Cmd::OpenFolder if self.enter_opens_folder => Cmd::Open.hint(),
+            c => c.hint(),
+        }
+    }
 }
 
 /// Hidden to the tray, the window's memory is given back 2 s after it hid (its last frames done),
@@ -750,7 +843,17 @@ pub struct App {
     )>,
     /// Stop on downloads whose server can't resume asks first (Keep downloading, Stop anyway):
     /// the downloads to stop anyway, the ones to stop either way, and the question.
-    confirm_stop: Option<(Vec<u64>, Vec<u64>, dialogs::Confirm)>,
+    confirm_stop: Option<StopAsk>,
+    /// Display options is open.
+    display: Option<crate::listbars::Popover>,
+    /// The selection bar's buttons as last drawn, with their commands (on screen).
+    bar_places: Vec<(Cmd, egui::Rect)>,
+    /// The Display options button (on screen): a press on it isn't outside its popover.
+    display_at: egui::Rect,
+    /// A scene's row menu opens once its row is drawn.
+    scene_menu: bool,
+    /// Made-up downloads the list shows in place of the real ones (`/show list:<scene>`).
+    scene: Option<crate::listscene::Scene>,
     /// The selection bar's focused command (its roving Tab stop) and the empty state's.
     bar_focus: usize,
     /// The toolbar's button and the title bar's menu that have the keys at their F6 stops.
@@ -771,6 +874,8 @@ pub struct App {
     a11y_lang: &'static str,
     /// Maximized as last seen (the saved size is the restored window's, not the screen's).
     maximized: Option<bool>,
+    /// The pass the window's place and size are the user's from again, after a narrow scene.
+    layout_from: u64,
     /// The Add window (the toolbar's Add, Ctrl+N, a drop, the paste bar's several links).
     add_url: Option<AddWindow>,
     /// Video and gallery pages added while their window was open, waiting their turn, and
@@ -1036,7 +1141,7 @@ pub struct App {
     alt_down: bool,
     alt_alone: bool,
     /// The open context / drop-down menu, and its top-left.
-    popup: Option<(Popup, Pos2, u64)>,
+    popup: Option<(Popup, MenuAt, u64)>,
     /// Counts menu opens: each open is a new menu window, even at the same place.
     popup_serial: u64,
 
@@ -1563,14 +1668,6 @@ impl LeftoverSearch {
     }
 }
 
-/// The icon for a file name's extension (empty: none).
-fn file_icon(name: &str) -> IconKey {
-    match name.rsplit_once('.') {
-        Some((_, ext)) if !ext.is_empty() => IconKey::Ext(ext.to_ascii_lowercase()),
-        _ => IconKey::Ext(String::new()),
-    }
-}
-
 impl App {
     /// For a run without a window (#157): downloads go to `downloads` when given (a server's
     /// share), and nothing waits for an answer from someone at the computer.
@@ -1717,12 +1814,18 @@ impl App {
             main_files: HashMap::new(),
             main_looks: Vec::new(),
             confirm_stop: None,
+            display: None,
+            bar_places: Vec::new(),
+            display_at: egui::Rect::NOTHING,
+            scene_menu: false,
+            scene: None,
             bar_focus: 0,
             toolbar_focus: 0,
             title_focus: 0,
             empty_focus: 0,
             list_width: 1240.0,
             maximized: None,
+            layout_from: 0,
             a11y_lang: "",
             ui_ctx: ctx.clone(),
 
@@ -1963,144 +2066,94 @@ impl App {
     fn chosen(&self, target: Option<u64>) -> Vec<&Item> {
         self.targets(target)
             .into_iter()
-            .filter_map(|id| self.items.iter().find(|i| i.id == id))
+            .filter_map(|id| self.listed_items().find(|i| i.id == id))
             .collect()
     }
 
-    /// What an empty list shows (plan 14a, in precedence): the first start, a search that
-    /// hides every row of the view, Show finished hiding them all, or nothing in this view and
-    /// type. Its title, the reason, its buttons (label, command) and the tile's glyph.
-    fn empty_message(&self) -> (String, &'static str, Vec<(&'static str, Cmd)>, &'static str) {
+    /// What an empty list shows (plan 14, in precedence): the first start, a search that hides
+    /// every row of the view, Show finished hiding them all, or nothing in this view and type.
+    fn empty_message(&self) -> EmptyMessage {
         let before_find = self.find.active() && !self.view_ids().is_empty();
         let finished_hidden = !self.settings.show_finished && {
             let (view, ty) = (self.shown_view(), self.settings.type_filter);
-            self.items.iter().any(|i| {
+            self.listed_items().any(|i| {
                 let s = self.state(i);
                 s == State::Complete && views::listed(view, ty, true, views::kind_of(i), s)
             })
         };
-        let empty = views::empty(!self.items.is_empty(), before_find, finished_hidden);
-        let ty = self.settings.type_filter;
+        let any = self.listed_items().next().is_some();
+        let empty = views::empty(any, before_find, finished_hidden);
+        let title = views::empty_title(empty, self.settings.type_filter);
+        let first = empty == views::Empty::FirstStart;
         match empty {
-            views::Empty::FirstStart => (
-                views::empty_title(empty, ty),
+            views::Empty::FirstStart => EmptyMessage {
+                first,
+                title,
                 // i18n: in the empty download list at the first start, under its title
-                "Paste a link anywhere in this window, drop one here, or click a download in your browser with the Grabbit extension on.",
-                vec![
-                    // i18n: button in the empty download list: adds the copied link (Ctrl+V)
-                    ("Paste a link  Ctrl+V", Cmd::AddFromClipboard),
+                why: Some(
+                    "Paste a link anywhere in this window, drop one here, or click a download in your browser with the Grabbit extension on.",
+                ),
+                buttons: vec![
+                    // i18n: button in the empty download list: adds the copied link (Ctrl+V, beside it)
+                    ("Paste a link", Cmd::AddFromClipboard),
                     // i18n: button in the empty download list: opens Options → Browser extension
                     ("Get the browser extension", Cmd::GetExtension),
                 ],
-                "gx-download",
-            ),
-            views::Empty::NoMatch => (
-                crate::i18n::fmt(
+            },
+            views::Empty::NoMatch => EmptyMessage {
+                first,
+                title: crate::i18n::fmt(
                     // i18n: title in the empty download list when the search finds nothing; {text} is what was typed in Find
                     crate::i18n::t("No downloads match \u{201c}{text}\u{201d}"),
                     &[("text", &crate::i18n::isolate(self.find.text.trim()))],
                 ),
                 // i18n: in the empty download list, under its title
-                "The search hides every download in this view.",
+                why: Some("The search hides every download in this view."),
                 // i18n: button in the empty download list: empties the Find field
-                vec![("Clear search", Cmd::ClearSearch)],
-                "gx-search",
-            ),
-            views::Empty::OnlyFinished => (
-                views::empty_title(empty, ty),
-                // i18n: in the empty download list when only finished downloads are here and Show finished downloads is off
-                "Show finished downloads is off in Display options.",
+                buttons: vec![("Clear search", Cmd::ClearSearch)],
+            },
+            views::Empty::OnlyFinished => EmptyMessage {
+                first,
+                title,
+                why: None,
                 // i18n: button in the empty download list: turns Show finished downloads on
-                vec![("Show finished downloads", Cmd::ToggleShowFinished)],
-                "gx-download",
-            ),
-            views::Empty::Nothing => (
-                views::empty_title(empty, ty),
-                // i18n: in the empty download list when this view has no downloads
-                "No download of this view is in the list.",
+                buttons: vec![("Show finished downloads", Cmd::ToggleShowFinished)],
+            },
+            views::Empty::Nothing => EmptyMessage {
+                first,
+                title,
+                why: None,
                 // i18n: button in the empty download list: the All view and All types
-                vec![("Show everything", Cmd::ShowEverything)],
-                "gx-download",
-            ),
+                buttons: vec![("Show everything", Cmd::ShowEverything)],
+            },
         }
     }
 
-    /// An empty list's state, centred in its rows' area `body` (English): a tile, the title,
-    /// the reason and its buttons; `keys`: the list's Tab stop holds them (Left / Right move,
-    /// Enter or Space press). The command of a button pressed.
+    /// An empty list's state, centred in its rows' area `body` (English): its title, the reason
+    /// and its buttons (listbars::empty); `keys`: the list's Tab stop holds them (Left / Right
+    /// move, Enter or Space press). The command of a button pressed.
     fn empty_state(&mut self, ui: &mut Ui, body: egui::Rect, keys: bool) -> Option<Cmd> {
-        let p = ui.painter().clone();
-        let (title, why, buttons, need) = self.empty_message();
-        let why = crate::i18n::t(why);
-        let title_font = egui::FontId::new(16.0, egui::FontFamily::Name("tahoma-bold".into()));
-        let reason_font = egui::FontId::proportional(crate::theme::metrics().font_body);
-        let width = |f: &egui::FontId, s: &str| winui::text_width_font(&p, f.clone(), s).ceil();
-        let block_h = 56.0 + 12.0 + 22.0 + 8.0 + 18.0 + 12.0 + 28.0;
-        let top = (body.center().y - block_h / 2.0)
-            .max(body.top() + 16.0)
-            .round();
-        let cx = body.center().x;
-        let tile =
-            egui::Rect::from_min_size(pos2((cx - 28.0).round(), top), egui::vec2(56.0, 56.0));
-        let c = crate::theme::colors();
-        winui::icon_tile(ui, winui::rect(tile), need, c.text_secondary, 14.0);
-        let y = tile.bottom() + 12.0 + 17.0;
-        let tw = width(&title_font, &title);
-        winui::text_font(
-            &p,
-            title_font,
-            (cx - tw / 2.0).round(),
-            y,
-            &title,
-            winui::TEXT(),
-        );
-        let y = y + 8.0 + 17.0;
-        let ww = width(&reason_font, why);
-        winui::text_font(
-            &p,
-            reason_font,
-            (cx - ww / 2.0).round(),
-            y,
-            why,
-            c.text_secondary,
-        );
-        let y = y + 14.0;
-        self.empty_focus = self.empty_focus.min(buttons.len().saturating_sub(1));
-        let widths: Vec<f32> = buttons
-            .iter()
-            .map(|(l, _)| winui::button_fit_width(&p, l, 120.0, 320.0))
-            .collect();
-        let total: f32 = widths.iter().sum::<f32>() + 8.0 * (widths.len() as f32 - 1.0);
-        let mut x = (cx - total / 2.0).round();
-        let mut pressed = None;
-        for (k, ((label, cmd), w)) in buttons.iter().zip(widths).enumerate() {
-            let rc = egui::Rect::from_min_size(pos2(x, y), egui::vec2(w, 28.0));
-            let ring = keys && self.empty_focus == k;
-            if winui::button(
-                ui,
-                winui::rect(rc),
-                label,
-                winui::ButtonKind::Normal,
-                ring,
-                None,
-            )
-            .clicked()
-            {
-                pressed = Some(*cmd);
-            }
-            x += w + 8.0;
-        }
+        let e = self.empty_message();
+        self.empty_focus = self.empty_focus.min(e.buttons.len().saturating_sub(1));
+        let buttons: Vec<_> = e.buttons.iter().map(|(l, c)| (*l, c.hint())).collect();
+        let shown = crate::listbars::Empty {
+            first: e.first,
+            title: &e.title,
+            why: e.why,
+            buttons: &buttons,
+        };
+        let focus = keys.then_some(self.empty_focus);
+        let mut pressed = crate::listbars::empty(ui, body, &shown, focus);
         if keys && !buttons.is_empty() {
+            self.empty_focus = bar_step(ui, self.empty_focus, buttons.len());
             let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-            if key(egui::Key::ArrowRight) || key(egui::Key::ArrowLeft) {
-                self.empty_focus = (self.empty_focus + 1) % buttons.len();
-            }
             if key(egui::Key::Enter) || key(egui::Key::Space) {
-                pressed = Some(buttons[self.empty_focus].1);
+                pressed = Some(self.empty_focus);
             }
         }
-        pressed
+        pressed.map(|k| e.buttons[k].1)
     }
+
     /// The strip under the list: how many downloads are shown and selected, how many run and
     /// how fast in all (beyond IDM, which has no status bar), and at its end the light/dark
     /// button (1.0.1): true when it was clicked.
@@ -2235,12 +2288,36 @@ impl App {
 
     /// The rows the list draws ([`Self::shown_ids`]) with their cells.
     fn list_rows(&self) -> (Vec<u64>, Vec<list::Row>) {
+        self.list_rows_in(self.shown_view())
+    }
+
+    /// [`Self::list_rows`] in `view`, the one shown (a frame works it out once): All's groups
+    /// each after a rule.
+    fn list_rows_in(&self, view: View) -> (Vec<u64>, Vec<list::Row>) {
         let running = self.running();
-        self.view_items()
+        let mut group = None;
+        self.view_items_in(view)
             .into_iter()
             .filter(|(it, _)| !self.find.active() || self.find.matches(it))
-            .map(|(it, state)| (it.id, self.row(it, state, running)))
+            .map(|(it, state)| {
+                let mut row = self.row(it, state, running);
+                let g = (view == View::All).then(|| views::group(state));
+                row.rule_before = group.is_some_and(|last| last != g);
+                group = Some(g);
+                (it.id, row)
+            })
             .unzip()
+    }
+
+    /// The downloads the list is about: the app's, or a scene's made-up ones.
+    fn listed_items(&self) -> impl Iterator<Item = &Item> {
+        let made_up = self.scene.as_ref().map(|s| s.items());
+        let real = if made_up.is_some() {
+            &[]
+        } else {
+            self.items.as_slice()
+        };
+        real.iter().chain(made_up.into_iter().flatten())
     }
 
     /// Is `i` a finished torrent the session shares now (its phase Finished, as the row menu's
@@ -2267,6 +2344,10 @@ impl App {
     /// Start (`on`) or Stop sharing changes `i` now: it is the other way, and no action on it
     /// is under way.
     fn can_share(&self, i: &Item, on: bool) -> bool {
+        // A scene's (`/show list:`): drawn as a sharing torrent's are.
+        if self.scene.is_some() {
+            return !on && self.state(i) == State::Sharing;
+        }
         (if on {
             self.unshared(i)
         } else {
@@ -2279,14 +2360,188 @@ impl App {
 
     /// `i`'s state as the list shows it (plan 14's state table).
     fn state(&self, i: &Item) -> State {
+        if let Some(now) = self.scene.as_ref().and_then(|s| s.now(i.id)) {
+            return now.state;
+        }
         views::state_of(i, self.is_sharing(i))
+    }
+
+    /// Does `i` run now?
+    fn runs(&self, i: &Item) -> bool {
+        match self.scene.as_ref().and_then(|s| s.now(i.id)) {
+            Some(now) => matches!(now.state, State::Downloading | State::Checking),
+            None => i.live.is_some(),
+        }
+    }
+
+    /// The settings as saved: the user's own choices for the list while a scene shows it with
+    /// others.
+    fn settings_to_save(&self) -> std::borrow::Cow<'_, Settings> {
+        let Some(scene) = &self.scene else {
+            return std::borrow::Cow::Borrowed(&self.settings);
+        };
+        let mut s = self.settings.clone();
+        s.saved_view = scene.kept.view;
+        s.type_filter = scene.kept.kind;
+        s.show_finished = scene.kept.show_finished;
+        s.list_sort = scene.kept.sort;
+        s.row_density = scene.kept.density;
+        s.list_columns = scene.kept.columns;
+        std::borrow::Cow::Owned(s)
+    }
+
+    /// `/show list:<scene>`: the list with made-up downloads (listscene.rs).
+    fn show_scene(&mut self, board: crate::listscene::Board, ctx: &egui::Context) {
+        use crate::listscene::{self, Board, Kept, Scene};
+        // The narrow scene's own window may still be there: the user's size is the one it kept.
+        let kept = self.scene.as_ref().map(|s| (s.kept.size, s.kept.maximized));
+        let (size, maximized) = match kept {
+            Some((Some(size), maximized)) => (size, maximized),
+            _ if self.maximized == Some(true) => {
+                let normal = self
+                    .settings
+                    .window
+                    .map(|[_, _, w, h]| egui::vec2(w as f32, h as f32) / ctx.zoom_factor());
+                (normal.unwrap_or(ctx.content_rect().size()), true)
+            }
+            _ => (ctx.content_rect().size(), false),
+        };
+        self.end_scene(ctx);
+        let kept = Kept {
+            view: self.settings.saved_view,
+            kind: self.settings.type_filter,
+            show_finished: self.settings.show_finished,
+            sort: self.settings.list_sort,
+            density: self.settings.row_density,
+            columns: self.settings.list_columns,
+            find: std::mem::take(&mut self.find.text),
+            selection: self.selection.clone(),
+            scroll: self.list.scroll,
+            dock: self.dock.take(),
+            size: (board == Board::Narrow).then_some(size),
+            maximized,
+        };
+        let scene = Scene::new(board, kept);
+        self.settings.saved_view = View::All;
+        self.settings.type_filter = match board {
+            Board::Torrents => TypeFilter::Torrent,
+            Board::Nothing => TypeFilter::Video,
+            _ => TypeFilter::All,
+        };
+        self.settings.show_finished = board != Board::OnlyFinished;
+        if board == Board::NoMatch {
+            self.find.text = "quarterly".to_owned();
+        }
+        let rows: Vec<u64> = listscene::selected(board)
+            .iter()
+            .filter_map(|name| scene.id(name))
+            .collect();
+        let asks = scene.id(listscene::CANT_RESUME);
+        self.scene = Some(scene);
+        self.selection.set_all(&rows);
+        self.list.scroll = 0.0;
+        self.list.set_keys(!rows.is_empty());
+        if board == Board::Narrow {
+            let size = egui::vec2(860.0, size.y);
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        }
+        match board {
+            Board::Options => self.display = Some(Default::default()),
+            Board::Menu => self.scene_menu = true,
+            Board::Confirm => {
+                self.confirm_stop = asks.map(|id| self.stop_ask(vec![id], Vec::new(), false))
+            }
+            _ => {}
+        }
+        ctx.request_repaint();
+    }
+
+    /// Stop's question about `ask`, which can't resume; `rest` can. `at_bar`: Stop was for
+    /// a selection of several.
+    fn stop_ask(&self, ask: Vec<u64>, rest: Vec<u64>, at_bar: bool) -> StopAsk {
+        let names: Vec<&Item> = ask
+            .iter()
+            .filter_map(|id| self.listed_items().find(|i| i.id == *id))
+            .collect();
+        let text = match names.as_slice() {
+            [one] => crate::i18n::fmt(
+                // i18n: Stop on a download whose server can't resume; {name} is the download
+                crate::i18n::t(
+                    "The server of {name} can't resume it: stopped now, it starts over from the beginning next time.",
+                ),
+                &[("name", &crate::i18n::isolate(&one.file_name))],
+            ),
+            _ => crate::i18n::tn(
+                ask.len() as u64,
+                "{n} of them can't resume: stopped now, it starts over from the beginning next time.",
+                "{n} of them can't resume: stopped now, they start over from the beginning next time.",
+            ),
+        };
+        let question = dialogs::Confirm::new(
+            // i18n: window title: Stop on a download that can't resume
+            crate::i18n::mark("Can't resume"),
+            text.clone(),
+        )
+        .answers(
+            // i18n: button after Stop on a download its server can't resume: stop it all the same
+            crate::i18n::mark("Stop anyway"),
+            // i18n: button after Stop on a download its server can't resume: go on downloading
+            crate::i18n::mark("Keep downloading"),
+        );
+        StopAsk {
+            ask,
+            rest,
+            text,
+            at_bar,
+            from: self.list_stop,
+            at: Default::default(),
+            window: question,
+        }
+    }
+
+    /// The user's own list again, after a scene.
+    fn end_scene(&mut self, ctx: &egui::Context) {
+        let Some(scene) = self.scene.take() else {
+            return;
+        };
+        let kept = scene.kept;
+        self.settings.saved_view = kept.view;
+        self.settings.type_filter = kept.kind;
+        self.settings.show_finished = kept.show_finished;
+        self.settings.list_sort = kept.sort;
+        self.settings.row_density = kept.density;
+        self.settings.list_columns = kept.columns;
+        self.find.text = kept.find;
+        self.selection = kept.selection;
+        self.list_view = (self.shown_view(), kept.kind);
+        self.list.scroll = kept.scroll;
+        if let Some(size) = kept.size {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            if kept.maximized {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
+            // Until the window is that size again it isn't the user's.
+            self.layout_from = ctx.cumulative_pass_nr() + 3;
+        }
+        self.dock = kept.dock;
+        self.popup = None;
+        self.display = None;
+        self.confirm_stop = None;
+        self.scene_menu = false;
+    }
+
+    /// `i`'s transfer rate and seconds left as its row shows them.
+    fn pace(&self, i: &Item, state: State) -> (Option<f64>, Option<f64>) {
+        match self.scene.as_ref().and_then(|s| s.now(i.id)) {
+            Some(now) => (now.rate, now.left),
+            None => (views::shown_rate(i, state), views::seconds_left(i)),
+        }
     }
 
     /// The header's counts this frame (views::counts: one pass).
     fn counts(&self) -> views::Counts {
         views::counts(
-            self.items
-                .iter()
+            self.listed_items()
                 .map(|i| (views::kind_of(i), self.state(i))),
             self.settings.type_filter,
             self.settings.show_finished,
@@ -2477,7 +2732,8 @@ impl App {
 
     /// One download's row in the list, in `state`.
     fn row(&self, it: &Item, state: State, running: usize) -> list::Row {
-        let rate = views::shown_rate(it, state).map(|r| {
+        let (rate, left) = self.pace(it, state);
+        let rate = rate.map(|r| {
             if state == State::Sharing {
                 crate::i18n::fmt(
                     // i18n: a sharing torrent's transfer rate: what it sends, "310 KB/s up"
@@ -2498,7 +2754,7 @@ impl App {
         let cells = [
             it.file_name.clone(),
             rate.unwrap_or_default(),
-            views::seconds_left(it).map_or(String::new(), views::short_duration),
+            left.map_or(String::new(), views::short_duration),
             it.size.map_or(String::new(), model::size_list),
             added,
         ];
@@ -2506,21 +2762,30 @@ impl App {
         let docked = false; // 14c: the dock's own row drops its primary.
         let commands = views::hover_commands(state, main, docked)
             .into_iter()
-            .map(|c| crate::i18n::t(c.label()).to_owned())
+            .map(|c| list::Command {
+                icon: c.icon(),
+                label: crate::i18n::t(c.label()).to_owned(),
+            })
             .collect();
+        let extracting = self.extracts.extracting(it.id);
         let receiving = it.live.is_some() && !it.past_last_byte();
         list::Row {
-            icon: file_icon(&it.file_name),
+            glyph: if extracting {
+                crate::glyph::Glyph::Running(None)
+            } else {
+                crate::glyph::Glyph::of(state, it.ring_share())
+            },
             spoken: self.spoken(it, state, &cells),
             cells,
-            state: if self.extracts.extracting(it.id) {
+            note: if extracting {
                 // i18n: a download's state: its archive is being extracted (#37)
                 crate::i18n::t("Extracting...").to_owned()
             } else {
-                crate::i18n::t(state.word()).to_owned()
+                self.note(it, state)
             },
-            note: self.note(it, state),
+            note_stays: extracting || state.is_error(),
             error: state.is_error(),
+            rule_before: false,
             commands,
             // The limit holding it back (upstream issue 1191), in the Transfer rate cell's tip.
             rate_tip: receiving
@@ -2563,17 +2828,21 @@ impl App {
     /// Show finished applied, sorted by the sort in use (All in its groups; each key worked out
     /// once, not at every comparison).
     fn view_items(&self) -> Vec<(&Item, State)> {
-        let (view, ty, show_finished) = (
-            self.shown_view(),
-            self.settings.type_filter,
-            self.settings.show_finished,
-        );
+        self.view_items_in(self.shown_view())
+    }
+
+    fn view_items_in(&self, view: View) -> Vec<(&Item, State)> {
+        let (ty, show_finished) = (self.settings.type_filter, self.settings.show_finished);
         let mut rows: Vec<(State, views::SortKey, &Item)> = self
-            .items
-            .iter()
+            .listed_items()
             .map(|i| (self.state(i), i))
             .filter(|(s, i)| views::listed(view, ty, show_finished, views::kind_of(i), *s))
-            .map(|(s, i)| (s, views::sort_key(i, s), i))
+            .map(|(s, i)| {
+                let (rate, time_left) = self.pace(i, s);
+                let mut key = views::sort_key(i, s);
+                (key.rate, key.time_left) = (rate, time_left);
+                (s, key, i)
+            })
             .collect();
         views::sort_rows(&mut rows, view, self.sort_in_use());
         rows.into_iter().map(|(s, _, i)| (i, s)).collect()
@@ -3156,8 +3425,21 @@ impl App {
         ) {
             self.close_settings_page();
         }
+        // A scene stays for the look's own names (its pictures in either mode, at each size);
+        // any other shows the user's downloads again.
+        if !matches!(window, "list" | "mode" | "theme" | "zoom" | "size") {
+            self.end_scene(ctx);
+        }
         match window {
             "downloads" => {}
+            // The list's boards with made-up downloads (plan 14b's pictures).
+            "list" => {
+                if let Some(board) = crate::listscene::Board::named(tab) {
+                    self.open_menu = None;
+                    self.popup = None;
+                    self.show_scene(board, ctx);
+                }
+            }
             "addurl" => self.run(Cmd::AddUrl, None, ctx),
             // The Add window holding the text after `add:` instead of the clipboard's links (the
             // screenshots': `add:https://downloads.example/a.zip`), so a picture never shows
@@ -4287,7 +4569,7 @@ impl App {
     /// Stop's can't-resume question answered: Stop anyway stops all of them, Keep downloading
     /// (Escape too) only the others.
     fn stop_answered(&mut self, anyway: bool) {
-        let Some((ask, rest, _)) = self.confirm_stop.take() else {
+        let Some(StopAsk { ask, rest, .. }) = self.confirm_stop.take() else {
             return;
         };
         let asked = ask.into_iter().filter(|_| anyway);
@@ -5085,6 +5367,8 @@ impl App {
     /// while Show finished is off and it finished), then selected alone, its dock opened.
     /// Called after its start or its queue: a new download is Waiting until then.
     fn reveal(&mut self, id: u64) {
+        let ctx = self.ui_ctx.clone();
+        self.end_scene(&ctx);
         let Some(it) = self.items.iter().find(|i| i.id == id) else {
             return;
         };
@@ -7407,6 +7691,11 @@ impl App {
     fn run(&mut self, cmd: Cmd, target: Option<u64>, ctx: &egui::Context) {
         // The log a crash report quotes: what was asked for (commands carry no addresses).
         tracing::info!("command {cmd:?}");
+        // A scene is only looked at: its rows aren't downloads, and the user's own ones, out of
+        // sight, aren't to be stopped or deleted from it.
+        if self.scene.is_some() && !cmd.only_looks() {
+            return;
+        }
         // A hover command acts on its own row only, also inside a selection (plan 14a).
         let many = if std::mem::take(&mut self.one_row) {
             target.into_iter().collect()
@@ -7433,8 +7722,8 @@ impl App {
             Cmd::AddFromClipboard => self.clip_paste = crate::clipboard::Prefill::ask(),
             Cmd::Exit => self.quit(ctx),
             Cmd::Stop => {
-                // A server that can't resume: asked first, at the Stop pressed (plan 14a; 14b
-                // draws it there). Stop anyway stops them all, Keep downloading only the others.
+                // A server that can't resume: asked first, at the Stop pressed. Stop anyway stops
+                // them all, Keep downloading only the others.
                 let running: Vec<&Item> = many
                     .iter()
                     .filter_map(|id| self.items.iter().find(|i| i.id == *id && i.live.is_some()))
@@ -7447,33 +7736,11 @@ impl App {
                         self.stop_by_hand(id);
                     }
                 } else {
-                    let text = match ask.as_slice() {
-                        [one] => crate::i18n::fmt(
-                            // i18n: Stop on a download whose server can't resume; {name} is the download
-                            crate::i18n::t(
-                                "The server of {name} can't resume it: stopped now, it starts over from the beginning next time.",
-                            ),
-                            &[("name", &crate::i18n::isolate(&one.file_name))],
-                        ),
-                        _ => crate::i18n::tn(
-                            ask.len() as u64,
-                            "{n} of them can't resume: stopped now, it starts over from the beginning next time.",
-                            "{n} of them can't resume: stopped now, they start over from the beginning next time.",
-                        ),
-                    };
                     let ask: Vec<u64> = ask.iter().map(|i| i.id).collect();
-                    let question = dialogs::Confirm::new(
-                        // i18n: window title: Stop on a download that can't resume
-                        crate::i18n::mark("Can't resume"),
-                        text,
-                    )
-                    .answers(
-                        // i18n: button after Stop on a download its server can't resume: stop it all the same
-                        crate::i18n::mark("Stop anyway"),
-                        // i18n: button after Stop on a download its server can't resume: go on downloading
-                        crate::i18n::mark("Keep downloading"),
-                    );
-                    self.confirm_stop = Some((ask, rest, question));
+                    self.close_popovers();
+                    self.popup = None;
+                    self.open_menu = None;
+                    self.confirm_stop = Some(self.stop_ask(ask, rest, many.len() > 1));
                 }
             }
             Cmd::Remove => self.ask_delete(many, false),
@@ -8023,10 +8290,12 @@ impl App {
         if self.dirty && self.last_save.elapsed() > Duration::from_secs(1) {
             // Written on the saver's thread (store::Saver); refused at once when the list
             // couldn't be read at start.
-            if let Err(e) = self
-                .saver
-                .save(self.next_id, &self.items, &self.settings, &self.queues)
-            {
+            if let Err(e) = self.saver.save(
+                self.next_id,
+                &self.items,
+                &self.settings_to_save(),
+                &self.queues,
+            ) {
                 self.report_save(Err(e.to_string()));
             }
             self.dirty = false;
@@ -8089,9 +8358,9 @@ impl App {
         use MenuEntry::{Item as I, Sep, Sub};
         let sel = self.selected_item();
         let picked = self.chosen(None);
-        let running = picked.iter().any(|i| i.live.is_some());
+        let running = picked.iter().any(|i| self.runs(i));
         let resumable = picked.iter().any(|i| i.can_start());
-        let deletable = picked.iter().any(|i| i.live.is_none());
+        let deletable = picked.iter().any(|i| !self.runs(i));
         let can_stop_all = self.can_stop_all();
         match index {
             0 => vec![
@@ -8573,7 +8842,6 @@ impl App {
     fn popup_entries(&self, kind: Popup) -> (Vec<MenuEntry<Cmd>>, Option<u64>) {
         match kind {
             Popup::Type => (self.type_entries(), None),
-            Popup::Display => (self.display_entries(), None),
             Popup::BarQueues => {
                 let mut free = self.chosen(None);
                 free.retain(|i| !self.in_queue(i));
@@ -8634,7 +8902,7 @@ impl App {
         } else {
             Vec::new()
         };
-        let any_idle = chosen.iter().any(|i| i.live.is_none());
+        let any_idle = chosen.iter().any(|i| !self.runs(i));
         let share = |on: bool| chosen.iter().any(|i| self.can_share(i, on));
         let movable = chosen.iter().any(|i| can_move(i));
         let extractable = chosen.iter().any(|i| {
@@ -8892,7 +9160,7 @@ impl App {
             .map(|i| {
                 let state = self.state(i);
                 views::Picked {
-                    running: i.live.is_some(),
+                    running: self.runs(i),
                     can_start: i.can_start(),
                     sharing: state == State::Sharing,
                     in_queue: self.in_queue(i),
@@ -8903,23 +9171,13 @@ impl App {
             .collect()
     }
 
-    /// The Type menu: its four radio items, each with its count in every view (before the type
-    /// applies).
+    /// The Type menu: its four radio items ([`MenuFacts::hint`] gives each its count).
     fn type_entries(&self) -> Vec<MenuEntry<Cmd>> {
-        let counts = self.counts();
         TypeFilter::ALL
             .iter()
             .map(|t| {
-                let label = crate::i18n::fmt(
-                    // i18n: a Type menu item and its count, "Videos (3)"
-                    crate::i18n::t("{type} ({n})"),
-                    &[
-                        ("type", crate::i18n::t(t.label())),
-                        ("n", &crate::i18n::integer(counts.types[t.index()] as u64)),
-                    ],
-                );
                 MenuEntry::Radio(
-                    crate::chrome::label(&label.replace('&', "&&")),
+                    t.label(),
                     Cmd::SetType(*t),
                     true,
                     self.settings.type_filter == *t,
@@ -8928,85 +9186,38 @@ impl App {
             .collect()
     }
 
-    /// Display options (plan 14a, drawn plainly until 14b): Rows, the Columns (one folded by
-    /// the width says so, greyed), Show finished downloads.
-    fn display_entries(&self) -> Vec<MenuEntry<Cmd>> {
-        use MenuEntry::{Item as I, Radio, Sep};
-        let d = self.settings.row_density;
-        let c = self.settings.list_columns;
-        let fold = views::folded(self.list_width);
-        vec![
-            // i18n: Display options → Row height: rows with room
-            Radio(
-                "Comfortable rows",
-                Cmd::Density(views::Density::Comfortable),
-                true,
-                d == views::Density::Comfortable,
-            ),
-            // i18n: Display options → Row height: rows close together
-            Radio(
-                "Compact rows",
-                Cmd::Density(views::Density::Compact),
-                true,
-                d == views::Density::Compact,
-            ),
-            Sep,
-            // i18n: Display options → Columns: shown while the download moves
-            I(
-                "Transfer rate (while moving)",
-                Cmd::ToggleListColumn(list::RATE),
-                true,
-                c.rate,
-            ),
-            I(
-                "Time left (while moving)",
-                Cmd::ToggleListColumn(list::LEFT),
-                true,
-                c.time_left,
-            ),
-            if fold {
-                // i18n: Display options → Columns: the column folds away in a narrow window
-                I(
-                    "Size (hidden at this width)",
-                    Cmd::ToggleListColumn(list::SIZE),
-                    false,
-                    c.size,
-                )
-            } else {
-                I("Size", Cmd::ToggleListColumn(list::SIZE), true, c.size)
-            },
-            if fold {
-                I(
-                    "Added (hidden at this width)",
-                    Cmd::ToggleListColumn(list::ADDED),
-                    false,
-                    c.added,
-                )
-            } else {
-                // i18n: Display options → Columns: when the download was added, a date or a time
-                I(
-                    "Added (date or time)",
-                    Cmd::ToggleListColumn(list::ADDED),
-                    true,
-                    c.added,
-                )
-            },
-            Sep,
-            // i18n: Display options: off keeps All to work in progress
-            I(
-                "Show finished downloads",
-                Cmd::ToggleShowFinished,
-                true,
-                self.settings.show_finished,
-            ),
-        ]
-    }
-
     // ---- painting --------------------------------------------------------------------------
 
     fn open_popup(&mut self, kind: Popup, at: Pos2) {
+        self.open_popup_at(kind, MenuAt::Point(at));
+    }
+
+    /// Display options, the search's dropdown and Stop's question closed, as another menu or popover opens (one is open
+    /// at a time; a screen reader's click has no press to close them). The question's answer is
+    /// Keep downloading.
+    fn close_popovers(&mut self) {
+        let ctx = self.ui_ctx.clone();
+        self.close_popover(&ctx, self.display);
+        self.display = None;
+        self.find_bar.open = false;
+        self.close_popover(&ctx, self.confirm_stop.as_ref().map(|a| a.at));
+        self.stop_answered(false);
+    }
+
+    /// Opens a popup menu; what else was open closes.
+    fn open_popup_at(&mut self, kind: Popup, at: MenuAt) {
+        self.close_popovers();
+        self.open_menu = None;
         self.popup_serial += 1;
         self.popup = Some((kind, at, self.popup_serial));
+    }
+
+    /// Something floats over the list with the keys: a menu, Display options, Stop's question.
+    fn floating(&self) -> bool {
+        self.popup.is_some()
+            || self.open_menu.is_some()
+            || self.display.is_some()
+            || self.confirm_stop.is_some()
     }
 
     /// Whether the main window's title bar is ours this frame (Windows: a style theme's, #45):
@@ -9121,6 +9332,7 @@ impl App {
         chosen: &mut Option<(Cmd, Option<u64>)>,
     ) {
         if let Some(rc) = field {
+            let was_open = self.find_bar.open;
             match crate::find::field(ui, rc, key, &mut self.find_bar, &mut self.find) {
                 Some(crate::find::Event::Next) => *chosen = Some((Cmd::FindNext, None)),
                 Some(crate::find::Event::Previous) => *chosen = Some((Cmd::FindPrevious, None)),
@@ -9129,6 +9341,12 @@ impl App {
                     self.list.set_keys(true);
                 }
                 None => {}
+            }
+            if self.find_bar.open && !was_open {
+                self.close_popovers();
+                self.popup = None;
+                self.open_menu = None;
+                self.find_bar.open = true;
             }
             // A click in the field takes the keys from the list (its selection goes grey).
             if ui.ctx().memory(|m| m.has_focus(crate::find::field_id())) {
@@ -9143,6 +9361,14 @@ impl App {
         }
     }
 
+    /// The list's popover that is open.
+    fn popover(&self) -> Option<crate::listbars::Popover> {
+        let asked = self.confirm_stop.as_ref().map(|a| a.at);
+        asked
+            .filter(|_| self.settings_page.is_none())
+            .or(self.display)
+    }
+
     /// What the Tab rotation reads this frame (`panes::tab_keys`).
     fn tab_state(&self) -> crate::panes::TabState {
         crate::panes::TabState {
@@ -9150,9 +9376,9 @@ impl App {
             bar: self.selection.ids().len() > 1,
             stop: self.list_stop,
             menu_open: self.popup.is_some() || self.open_menu.is_some(),
-            // The search's dropdown goes round its controls.
-            filter_open: self.find_bar.open,
-            filter_ends: self.find_bar.ends,
+            // The search's dropdown, Display options and Stop's question go round their controls.
+            filter_open: self.find_bar.open || self.popover().is_some(),
+            filter_ends: self.popover().map_or(self.find_bar.ends, |p| p.ends),
         }
     }
 
@@ -9167,8 +9393,7 @@ impl App {
     fn bar_has_keys(&self, ctx: &egui::Context, stop: crate::panes::Stop) -> bool {
         self.list_stop == stop
             && self.settings_page.is_none()
-            && self.popup.is_none()
-            && self.open_menu.is_none()
+            && !self.floating()
             && ctx.memory(|m| m.focused().is_none())
     }
 
@@ -9265,24 +9490,25 @@ impl App {
         }
     }
 
-    /// The list pane's header (plan 14a, drawn plainly until 14b) in `pane`'s top band: the view
-    /// tabs with their counts (one Tab stop: Left / Right go to the next tab and show it), the
-    /// Type button (its menu), the pill and Display options. `free`: no menu is open and no
-    /// widget has the keys. A command it asks for.
+    /// The list pane's header in `pane`'s top band (`listbars::header`): the view tabs with
+    /// their counts (one Tab stop: Left / Right go to the next tab and show it), the Type button
+    /// (its menu), the pill and Display options. `free`: nothing floats and no widget has the
+    /// keys. A command it asks for.
     fn list_header(
         &mut self,
         ui: &mut Ui,
         pane: egui::Rect,
+        counts: &views::Counts,
+        view: View,
         free: bool,
     ) -> Option<(Cmd, Option<u64>)> {
+        use crate::listbars::HeaderEvent;
         use crate::panes::Stop;
-        let p = ui.painter().clone();
-        let c = crate::theme::colors();
         let band = egui::Rect::from_min_size(pane.min, egui::vec2(pane.width(), LIST_HEADER_H));
-        p.rect_filled(winui::rect(band), 0.0, c.panel);
-        let counts = self.counts();
-        let tabs = views::tabs(&counts);
-        let view = views::shown_view(self.settings.saved_view, &counts);
+        let tabs: Vec<(View, usize)> = views::tabs(counts)
+            .into_iter()
+            .map(|v| (v, counts.tabs[v.index()]))
+            .collect();
         let narrow = views::folded(pane.width());
         let mut out = None;
         // The header's keys while it has them.
@@ -9292,7 +9518,7 @@ impl App {
         } else {
             (egui::Key::ArrowRight, egui::Key::ArrowLeft)
         };
-        let at = tabs.iter().position(|v| *v == view).unwrap_or(0);
+        let at = tabs.iter().position(|(v, _)| *v == view).unwrap_or(0);
         if free && self.list_stop == Stop::Header {
             let to = if key(ui, next) {
                 Some((at + 1).min(tabs.len() - 1))
@@ -9306,300 +9532,239 @@ impl App {
                 None
             };
             if let Some(to) = to.filter(|to| *to != at) {
-                out = Some((Cmd::SetView(tabs[to]), None));
+                out = Some((Cmd::SetView(tabs[to].0), None));
             }
         }
-        let font = winui::segoe();
-        let y = band.top() + 6.0;
-        let bh = LIST_HEADER_H - 12.0;
-        // At the right: Display options, then the pill, then Type, from the trailing end.
-        let display_label = crate::i18n::t("Display options");
-        let display_w = winui::button_fit_width(&p, display_label, 110.0, 200.0);
-        let display = egui::Rect::from_min_size(
-            pos2(band.right() - 8.0 - display_w, y),
-            egui::vec2(display_w, bh),
-        );
         let running: Vec<(f64, Option<f64>)> = self
-            .items
-            .iter()
-            .filter(|i| i.live.is_some() && i.status == Status::Downloading)
+            .listed_items()
+            .filter(|i| i.status == Status::Downloading && self.runs(i))
             .map(|i| {
-                let rate = views::shown_rate(i, self.state(i)).unwrap_or(0.0);
-                (rate, views::seconds_left(i))
+                let (rate, left) = self.pace(i, self.state(i));
+                (rate.unwrap_or(0.0), left)
             })
             .collect();
         let pill = views::pill(&running, narrow);
-        let pill_w = winui::text_width_font(&p, font.clone(), &pill.text).ceil() + 20.0;
-        let pill_rc = egui::Rect::from_min_size(
-            pos2(display.left() - 8.0 - pill_w, y),
-            egui::vec2(pill_w, bh),
+        let on_button = free && matches!(self.list_stop, Stop::Type | Stop::Display);
+        let press = on_button && (key(ui, egui::Key::Enter) || key(ui, egui::Key::Space));
+        let keys_in_use = winui::keyboard_in_use(ui.ctx());
+        // Every frame: a press on it isn't one outside its popover, wherever the width puts it.
+        let (display_at, ev) = crate::listbars::header(
+            ui,
+            band,
+            &crate::listbars::Header {
+                tabs: &tabs,
+                view,
+                kind: self.settings.type_filter,
+                pill: &pill,
+                narrow,
+                keys: (free && keys_in_use).then_some(self.list_stop),
+                press: press.then_some(self.list_stop),
+                type_open: matches!(self.popup, Some((Popup::Type, ..))),
+                display_open: self.display.is_some(),
+            },
         );
-        let ty = self.settings.type_filter;
-        let type_label = if narrow {
-            crate::i18n::t("Type").to_owned()
-        } else {
-            crate::i18n::fmt(
-                // i18n: the list's Type button: {type} is the type shown, "All types", "Videos"
-                crate::i18n::t("Type: {type}"),
-                &[("type", crate::i18n::t(ty.label()))],
-            )
-        };
-        let type_w = winui::button_fit_width(&p, &type_label, 90.0, 220.0);
-        let type_rc = egui::Rect::from_min_size(
-            pos2(pill_rc.left() - 8.0 - type_w, y),
-            egui::vec2(type_w, bh),
-        );
-        // The tabs, from the leading edge to the Type button; scrolled sideways (no scroll
-        // bar) so the selected one stays in view.
-        let labels: Vec<String> = tabs
-            .iter()
-            .map(|v| {
-                let n = counts.tabs[v.index()] as u64;
-                format!("{} {}", crate::i18n::t(v.label()), crate::i18n::integer(n))
-            })
-            .collect();
-        let widths: Vec<f32> = labels
-            .iter()
-            .map(|l| winui::button_fit_width(&p, l, 56.0, 180.0))
-            .collect();
-        let room = (type_rc.left() - 8.0 - (band.left() + 8.0)).max(0.0);
-        let starts: Vec<f32> = widths
-            .iter()
-            .scan(0.0, |x, w| {
-                let s = *x;
-                *x += w + 4.0;
-                Some(s)
-            })
-            .collect();
-        let sel_end =
-            starts.get(at).copied().unwrap_or(0.0) + widths.get(at).copied().unwrap_or(0.0);
-        let shift = (sel_end - room).max(0.0);
-        let clip = winui::rect(egui::Rect::from_min_max(
-            pos2(band.left() + 8.0, band.top()),
-            pos2(band.left() + 8.0 + room, band.bottom()),
-        ));
-        let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(clip));
-        tabs_ui.set_clip_rect(clip.intersect(ui.clip_rect()));
-        for (k, v) in tabs.iter().enumerate() {
-            let rc = egui::Rect::from_min_size(
-                pos2(band.left() + 8.0 + starts[k] - shift, y),
-                egui::vec2(widths[k], bh),
-            );
-            let on = *v == view;
-            let ring = on && self.list_stop == Stop::Header;
-            let kind = if on {
-                winui::ButtonKind::Default
-            } else {
-                winui::ButtonKind::Normal
-            };
-            let b = winui::button(&mut tabs_ui, winui::rect(rc), &labels[k], kind, ring, None);
-            // i18n: a view tab to screen readers: "Errors, 3 downloads"
-            let name = crate::i18n::fmt(
-                crate::i18n::t("{view}, {count}"),
-                &[
-                    ("view", crate::i18n::t(v.label())),
-                    (
-                        "count",
-                        &crate::i18n::tn(
-                            counts.tabs[v.index()] as u64,
-                            "{n} download",
-                            "{n} downloads",
-                        ),
-                    ),
-                ],
-            );
-            ui.ctx().accesskit_node_builder(b.id, |n| {
-                n.set_role(egui::Role::Tab);
-                n.set_label(name);
-                n.set_selected(on);
-            });
-            if b.clicked() {
-                out = Some((Cmd::SetView(*v), None));
+        self.display_at = display_at;
+        match ev {
+            Some(HeaderEvent::Tab(v)) => {
                 self.list_stop = Stop::Header;
+                out = Some((Cmd::SetView(v), None));
             }
-        }
-        let (type_ring, display_ring) = (
-            self.list_stop == Stop::Type,
-            self.list_stop == Stop::Display,
-        );
-        let type_kind = if ty == TypeFilter::All {
-            winui::ButtonKind::Normal
-        } else {
-            winui::ButtonKind::Default
-        };
-        let tb = winui::button(
-            ui,
-            winui::rect(type_rc),
-            &type_label,
-            type_kind,
-            type_ring,
-            None,
-        );
-        let type_name = crate::i18n::fmt(
-            crate::i18n::t("Type: {type}"),
-            &[("type", crate::i18n::t(ty.label()))],
-        );
-        ui.ctx()
-            .accesskit_node_builder(tb.id, |n| n.set_label(type_name));
-        let open_type = tb.clicked()
-            || (free && type_ring && (key(ui, egui::Key::Enter) || key(ui, egui::Key::Space)));
-        if open_type {
-            self.list_stop = Stop::Type;
-            self.open_popup(Popup::Type, winui::rect(type_rc).left_bottom());
-        }
-        // The pill: what runs, its sentence for screen readers and on hover (not a Tab stop).
-        let pr = ui.interact(
-            winui::rect(pill_rc),
-            egui::Id::unique("list-pill"),
-            egui::Sense::hover(),
-        );
-        winui::expose(&pr, egui::Role::Status, &pill.tip, true, None);
-        winui::text_font(
-            &p,
-            font,
-            pill_rc.left() + 10.0,
-            y + bh / 2.0 + 4.0,
-            &pill.text,
-            c.text_secondary,
-        );
-        pr.on_hover_text(pill.tip.clone());
-        let db = winui::button(
-            ui,
-            winui::rect(display),
-            display_label,
-            winui::ButtonKind::Normal,
-            display_ring,
-            None,
-        );
-        let open_display = db.clicked()
-            || (free && display_ring && (key(ui, egui::Key::Enter) || key(ui, egui::Key::Space)));
-        if open_display {
-            self.list_stop = Stop::Display;
-            self.open_popup(Popup::Display, winui::rect(display).left_bottom());
+            Some(HeaderEvent::Type(rc)) => {
+                self.list_stop = Stop::Type;
+                self.open_popup_at(Popup::Type, MenuAt::Under(rc));
+            }
+            Some(HeaderEvent::Display) => {
+                self.list_stop = Stop::Display;
+                // Its own press closes it, as a menu's title does.
+                let opens = self.display.is_none();
+                self.close_popovers();
+                self.display = opens.then(Default::default);
+                self.popup = None;
+                self.open_menu = None;
+            }
+            None => {}
         }
         out
     }
 
-    /// The selection bar (plan 14a, drawn plainly until 14b) in `rc`, two or more rows
-    /// selected: "N selected", then what the rows allow together (views::bar_cmds), Delete
-    /// (the idle ones; greyed "Stop them first" while all of them run) and Clear the selection.
-    /// One Tab stop: Left / Right move, Enter or Space press.
+    /// The selection bar floating over the bottom of `area`, two or more rows selected
+    /// (`listbars::selection_bar`): "N selected", then what the rows allow together
+    /// (views::bar_cmds), Delete (the idle ones; greyed "Stop them first" while all of them run)
+    /// and Clear the selection. One Tab stop: Left / Right move, Enter or Space press.
     fn selection_bar(
         &mut self,
         ui: &mut Ui,
-        rc: egui::Rect,
+        area: egui::Rect,
         free: bool,
     ) -> Option<(Cmd, Option<u64>)> {
-        let p = ui.painter().clone();
-        let c = crate::theme::colors();
-        p.rect_filled(winui::rect(rc), 0.0, c.panel);
-        winui::fill_l(
-            &p,
-            rc.left(),
-            rc.top(),
-            rc.right() - 1.0,
-            rc.top(),
-            c.menubar_line,
-        );
+        use crate::listbars::BarButton;
         let chosen = self.chosen(None);
-        let n = chosen.len() as u64;
-        let cmds = views::bar_cmds(&self.picked(&chosen));
-        let mut buttons: Vec<(&'static str, Cmd, bool)> = Vec::new();
-        if cmds.stop {
-            buttons.push(("Stop", Cmd::Stop, true));
+        let n = chosen.len();
+        let queues_open = matches!(self.popup, Some((Popup::BarQueues, ..)));
+        let can = views::bar_cmds(&self.picked(&chosen));
+        let mut cmds: Vec<Cmd> = Vec::new();
+        let mut buttons: Vec<BarButton> = Vec::new();
+        let mut add = |cmd: Cmd, icon, label, on| {
+            cmds.push(cmd);
+            buttons.push(BarButton {
+                icon,
+                label,
+                on,
+                tip: None,
+                danger: false,
+                menu: None,
+            });
+        };
+        if can.stop {
+            add(Cmd::Stop, "tb-stop", "Stop", true);
         }
-        if cmds.resume {
-            buttons.push(("Resume", Cmd::Resume, true));
+        if can.resume {
+            add(Cmd::Resume, "tb-resume", "Resume", true);
         }
-        if cmds.stop_sharing {
+        if can.stop_sharing {
             let on = chosen.iter().any(|i| self.can_share(i, false));
-            buttons.push(("Stop sharing", Cmd::TorrentSharing(false), on));
+            let cmd = Cmd::TorrentSharing(false);
+            add(cmd, "tb-stop", "Stop sharing", on);
         }
-        if cmds.remove_from_queue {
-            buttons.push(("Remove from queue", Cmd::RemoveFromQueue, true));
+        if can.remove_from_queue {
+            let cmd = Cmd::RemoveFromQueue;
+            add(cmd, "cat-queues", "Remove from queue", true);
         }
-        if cmds.add_to_queue {
+        if can.add_to_queue {
             // i18n: the selection bar: a menu of the queues the selected downloads can go to
-            buttons.push(("Add to queue...", Cmd::None, true));
+            add(Cmd::None, "cat-queues", "Add to queue...", true);
         }
-        buttons.push(("Delete", Cmd::Remove, cmds.delete));
+        add(Cmd::Remove, "tb-delete", "Delete", can.delete);
         // i18n: the selection bar's last button: nothing selected any more
-        buttons.push(("Clear the selection", Cmd::ClearSelection, true));
+        let clear = Cmd::ClearSelection;
+        add(clear, "ui-close", "Clear the selection", true);
+        for (cmd, b) in cmds.iter().zip(&mut buttons) {
+            b.menu = (*cmd == Cmd::None).then_some(queues_open);
+            b.danger = *cmd == Cmd::Remove;
+            if b.danger {
+                b.tip = Some(if b.on {
+                    // i18n: the selection bar's Delete: what it deletes
+                    crate::i18n::mark("Deletes the ones not downloading")
+                } else {
+                    // i18n: why Delete is greyed: every selected download runs
+                    crate::i18n::mark("Stop them first")
+                });
+            }
+        }
         self.bar_focus = self.bar_focus.min(buttons.len() - 1);
         let keys = free && self.list_stop == crate::panes::Stop::Bar;
-        let font = winui::segoe();
-        let y = rc.top() + 6.0;
-        let bh = BAR_H - 12.0;
-        let label = crate::i18n::tn(n, "{n} selected", "{n} selected");
-        let drawn = winui::text_font(
-            &p,
-            font,
-            rc.left() + 12.0,
-            y + bh / 2.0 + 4.0,
-            &label,
-            winui::TEXT(),
-        );
-        let mut x = winui::rect(drawn).right().max(rc.left() + 12.0) + 16.0;
-        if winui::rtl() {
-            x = rc.left() + 12.0 + winui::text_width_font(&p, winui::segoe(), &label).ceil() + 16.0;
-        }
-        let bar_id = egui::Id::unique("selection-bar");
-        let br = ui.interact(winui::rect(rc), bar_id, egui::Sense::hover());
-        // i18n: the selection bar, to screen readers: a toolbar of commands for the selected downloads
-        winui::expose(
-            &br,
-            egui::Role::Toolbar,
-            crate::i18n::t("Selected downloads"),
-            true,
-            None,
-        );
-        let mut out = None;
         let mut pressed = None;
-        for (k, (label, cmd, on)) in buttons.iter().enumerate() {
-            let w = winui::button_fit_width(&p, label, 64.0, 200.0);
-            let b_rc = egui::Rect::from_min_size(pos2(x, y), egui::vec2(w, bh));
-            let kind = if *on {
-                winui::ButtonKind::Normal
-            } else {
-                winui::ButtonKind::Disabled
-            };
-            let b = winui::button(
-                ui,
-                winui::rect(b_rc),
-                label,
-                kind,
-                keys && self.bar_focus == k,
-                None,
-            );
-            if *cmd == Cmd::Remove {
-                let tip = if *on {
-                    // i18n: the selection bar's Delete: what it deletes
-                    crate::i18n::t("Deletes the ones not downloading")
-                } else {
-                    crate::i18n::t("Stop them first")
-                };
-                b.clone().on_hover_text(tip);
-            }
-            if b.clicked() && *on {
-                pressed = Some((k, winui::rect(b_rc).left_top()));
-            }
-            x += w + 6.0;
-        }
         if keys {
             self.bar_focus = bar_step(ui, self.bar_focus, buttons.len());
             let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-            if (key(egui::Key::Enter) || key(egui::Key::Space)) && buttons[self.bar_focus].2 {
-                pressed = Some((self.bar_focus, winui::rect(rc).left_top()));
+            if (key(egui::Key::Enter) || key(egui::Key::Space)) && buttons[self.bar_focus].on {
+                pressed = Some(self.bar_focus);
             }
         }
-        if let Some((k, at)) = pressed {
-            self.list_stop = crate::panes::Stop::Bar;
-            match buttons[k].1 {
-                Cmd::None => self.open_popup(Popup::BarQueues, at),
-                cmd => out = Some((cmd, None)),
+        let ring = (keys && winui::keyboard_in_use(ui.ctx())).then_some(self.bar_focus);
+        let bar = crate::listbars::selection_bar(ui, area, n, &buttons, ring);
+        self.list.covered.push(bar.rc);
+        self.bar_places = cmds
+            .iter()
+            .copied()
+            .zip(bar.buttons.iter().copied())
+            .collect();
+        let k = pressed.or(bar.pressed)?;
+        self.list_stop = crate::panes::Stop::Bar;
+        self.bar_focus = k;
+        match cmds[k] {
+            Cmd::None => {
+                self.open_popup_at(Popup::BarQueues, MenuAt::Over(bar.buttons[k]));
+                None
+            }
+            cmd => Some((cmd, None)),
+        }
+    }
+
+    /// Display options while they are open, over the list in `pane`.
+    fn display_popover(&mut self, ctx: &egui::Context, pane: egui::Rect) -> Option<Cmd> {
+        use crate::listbars::{Display, DisplayCmd, display_options};
+        let now = Display {
+            density: self.settings.row_density,
+            columns: self.settings.list_columns,
+            room: views::room_for(pane.width()),
+            show_finished: self.settings.show_finished,
+        };
+        let opener = self.display_at;
+        let (cmd, close) = display_options(ctx, self.display.as_mut()?, opener, pane, now);
+        self.list
+            .covered
+            .extend(self.display.and_then(|pop| pop.rc));
+        if let Some(how) = close {
+            self.close_popover(ctx, self.display);
+            self.display = None;
+            if how == crate::listbars::Close::Back {
+                self.list_stop = crate::panes::Stop::Display;
+                self.list.set_keys(false);
             }
         }
-        out
+        cmd.map(|c| match c {
+            DisplayCmd::Density(d) => Cmd::Density(d),
+            DisplayCmd::Column(slot) => Cmd::ToggleListColumn(slot),
+            DisplayCmd::ShowFinished => Cmd::ToggleShowFinished,
+        })
+    }
+
+    /// egui's focus off a popover's controls as it closes: the stop that opened it has the keys.
+    fn close_popover(&self, ctx: &egui::Context, pop: Option<crate::listbars::Popover>) {
+        if let Some(keys) = pop.and_then(|p| p.keys) {
+            ctx.memory_mut(|m| m.surrender_focus(keys));
+        }
+    }
+
+    /// The can't-resume question at the Stop that was pressed: its row's, the selection bar's,
+    /// or the middle of the list for a row out of sight. Gone when nothing it asks about runs
+    /// any more.
+    fn stop_question(
+        &mut self,
+        ctx: &egui::Context,
+        pane: egui::Rect,
+        ids: &[u64],
+        rows: &[list::Row],
+    ) {
+        let Some(mut asked) = self.confirm_stop.take() else {
+            return;
+        };
+        let runs = |id: &u64| self.listed_items().any(|i| i.id == *id && self.runs(i));
+        if !asked.ask.iter().any(runs) {
+            self.close_popover(ctx, Some(asked.at));
+            // The others were to stop whatever the answer.
+            self.confirm_stop = Some(asked);
+            self.stop_answered(false);
+            return;
+        }
+        let one = (!asked.at_bar).then(|| asked.ask[0]);
+        let stop = match one {
+            Some(id) => ids.iter().position(|x| *x == id).and_then(|k| {
+                let n = rows[k].commands.len();
+                self.list.first_command(k, n).map(winui::rect)
+            }),
+            None => self
+                .bar_places
+                .iter()
+                .find(|(c, _)| *c == Cmd::Stop)
+                .map(|(_, rc)| *rc),
+        };
+        let stop = stop.unwrap_or_else(|| {
+            egui::Rect::from_center_size(winui::rect(pane).center(), egui::Vec2::ZERO)
+        });
+        let answer = crate::listbars::cant_resume(ctx, &mut asked.at, stop, pane, &asked.text);
+        let pop = asked.at;
+        self.list.covered.extend(pop.rc);
+        self.confirm_stop = Some(asked);
+        if let Some((anyway, how)) = answer {
+            self.close_popover(ctx, Some(pop));
+            if let (crate::listbars::Close::Back, Some(asked)) = (how, &self.confirm_stop) {
+                self.list_stop = asked.from;
+                self.list.set_keys(asked.from == crate::panes::Stop::List);
+            }
+            self.stop_answered(anyway);
+        }
     }
 
     fn paint(&mut self, ui: &mut Ui) {
@@ -9645,7 +9810,12 @@ impl App {
             on_paste,
             self.paste.text.is_empty(),
         );
-        if self.open_menu.is_none() && self.popup.is_none() && !typing {
+        // Options' page has the list's place: what was open over the list isn't there.
+        if self.settings_page.is_some() && self.display.is_some() {
+            self.close_popover(&ctx, self.display);
+            self.display = None;
+        }
+        if !self.floating() && !typing {
             let labels: Vec<String> = chrome::menus()
                 .iter()
                 .map(|(l, ..)| chrome::menu_letter(l))
@@ -9782,6 +9952,8 @@ impl App {
         // Left or Right in an open menu moved on: the stop is at that menu when it shuts.
         if let Some(i) = self.open_menu {
             self.title_focus = i;
+            self.close_popovers();
+            self.popup = None;
         }
         // A menu opened by Left or Right is drawn in the same pass as the one it replaces (a
         // second turn): on X11 the bar's menus share one window (chrome::menu_viewport), which
@@ -9801,36 +9973,38 @@ impl App {
                 title.bottom()
             };
             let at = pos2(winui::mx(title.left()), bottom - 1.0);
-            let event = match chrome::popup_with_icons(
-                &ctx,
-                MenuKind::Bar,
-                &format!("menu-{i}"),
-                at,
-                &entries,
-                &|c: &Cmd| c.hint(),
-                &|c: &Cmd, l: &str| c.menu_icon(l),
-            ) {
-                PopupResult::Open => None,
-                PopupResult::Neighbor(d) => {
-                    let n = chrome::menus().len() as i32;
-                    let j = (i as i32 + d).rem_euclid(n) as usize;
-                    chrome::start_keyboard(&ctx, &format!("menu-{j}"));
-                    Some(MenuBarEvent::Open(j))
-                }
-                PopupResult::Chosen(c) => {
-                    chosen = Some((c, None));
-                    Some(MenuBarEvent::Chosen)
-                }
-                PopupResult::Dismissed => {
-                    // Shut by a press on a title: its click (on release) is `menu_bar`'s. Not
-                    // by Escape with the pointer merely resting on the bar.
-                    let press =
-                        ui.input(|x| x.pointer.press_origin().filter(|_| x.pointer.any_pressed()));
-                    let press_on_title =
-                        press.is_some_and(|at| chrome::menubar_title_at(&titles, at).is_some());
-                    Some(MenuBarEvent::Dismissed { press_on_title })
-                }
+            let face = chrome::MenuFace {
+                hint: &|c: &Cmd| c.hint(),
+                icon: &|c: &Cmd, l: &str| c.menu_icon(l),
+                hint_is: &|_| chrome::HintIs::Key,
+                danger: &|_| false,
+                name: "",
             };
+            let id = format!("menu-{i}");
+            let event =
+                match chrome::popup_with_icons(&ctx, MenuKind::Bar, &id, at, &entries, &face) {
+                    PopupResult::Open => None,
+                    PopupResult::Neighbor(d) => {
+                        let n = chrome::menus().len() as i32;
+                        let j = (i as i32 + d).rem_euclid(n) as usize;
+                        chrome::start_keyboard(&ctx, &format!("menu-{j}"));
+                        Some(MenuBarEvent::Open(j))
+                    }
+                    PopupResult::Chosen(c) => {
+                        chosen = Some((c, None));
+                        Some(MenuBarEvent::Chosen)
+                    }
+                    PopupResult::Dismissed => {
+                        // Shut by a press on a title: its click (on release) is `menu_bar`'s. Not
+                        // by Escape with the pointer merely resting on the bar.
+                        let press = ui.input(|x| {
+                            x.pointer.press_origin().filter(|_| x.pointer.any_pressed())
+                        });
+                        let press_on_title =
+                            press.is_some_and(|at| chrome::menubar_title_at(&titles, at).is_some());
+                        Some(MenuBarEvent::Dismissed { press_on_title })
+                    }
+                };
             let neighbor = matches!(event, Some(MenuBarEvent::Open(_)));
             if let Some(event) = event {
                 self.open_menu = chrome::menubar_next(self.open_menu, event);
@@ -9842,9 +10016,9 @@ impl App {
 
         // Toolbar — full labels (IDM truncates "Delete Co...", "Start Qu...": user decision).
         let picked = self.chosen(None);
-        let running = picked.iter().any(|i| i.live.is_some());
+        let running = picked.iter().any(|i| self.runs(i));
         let resumable = picked.iter().any(|i| i.can_start());
-        let deletable = picked.iter().any(|i| i.live.is_none());
+        let deletable = picked.iter().any(|i| !self.runs(i));
         let can_stop_all = self.can_stop_all();
         let any_complete = self.items.iter().any(|i| i.status == Status::Complete);
         let buttons = [
@@ -9908,8 +10082,8 @@ impl App {
         // OK sends it, at the end of the frame as every other route.
         let mut pasted: Option<crate::addkind::Bar> = None;
         if self.settings.show_paste_bar {
-            // An open menu's keys are the menu's (the list's rule).
-            self.paste.menu_open = self.popup.is_some() || self.open_menu.is_some();
+            // An open menu's keys are the menu's, a popover's its own (the list's rule).
+            self.paste.menu_open = self.floating();
             let history = &self.settings.url_history;
             match crate::panes::paste_bar(ui, &layout, o, w, &mut self.paste, history) {
                 Some(crate::panes::PasteEvent::Submit) => {
@@ -9965,10 +10139,10 @@ impl App {
             pos2(o.x + layout.list_end(w), o.y + layout.list_bottom(h)),
         );
         self.list_width = pane.width();
-        let free = self.popup.is_none()
-            && self.open_menu.is_none()
-            && ctx.memory(|m| m.focused().is_none());
-        let header_cmd = self.list_header(ui, pane, free);
+        let free = !self.floating() && ctx.memory(|m| m.focused().is_none());
+        let counts = self.counts();
+        let view = views::shown_view(self.settings.saved_view, &counts);
+        let header_cmd = self.list_header(ui, pane, &counts, view, free);
         if header_cmd.is_some() {
             chosen = header_cmd;
         }
@@ -9977,7 +10151,7 @@ impl App {
         self.list.shown = views::shown_columns(self.settings.list_columns, pane.width());
         self.list.sort = self.sort_in_use();
         self.list.row_h = list::row_height(self.settings.row_density);
-        let (ids, rows) = self.list_rows();
+        let (ids, rows) = self.list_rows_in(view);
         // The selection is always within the rows shown: a row hidden by Find, the view, the
         // type, Show finished or a change of state leaves it, its menu closes, and the dock
         // closes when it was its row.
@@ -9998,18 +10172,36 @@ impl App {
             self.list_stop = crate::panes::Stop::List;
             self.list.set_keys(true);
         }
-        let bar_h = if bar { BAR_H } else { 0.0 };
-        let outer = egui::Rect::from_min_max(
-            pos2(pane.left(), pane.top() + LIST_HEADER_H),
-            pos2(pane.right(), pane.bottom() - bar_h),
-        );
-        self.list.menu_open = self.popup.is_some() || self.open_menu.is_some();
+        // Not while a selection box is dragged: a scroll would move the box's rows, and so the
+        // bar, back and forth. Once it is let go. And the bar's room outlives the bar until the
+        // user scrolls out of it: the click that ended the bar, the next one and a menu just
+        // opened are on rows that mustn't move.
+        let room = if self.list.boxing() || (!bar && self.list.past_end()) {
+            self.list.room
+        } else if bar {
+            crate::listbars::BAR_ROOM
+        } else {
+            list::END_ROOM
+        };
+        // The bar comes up over the row the keys just went to: the list scrolls it clear.
+        let bar_up = bar && !self.list.boxing();
+        if bar_up
+            && !self.list.bar_up
+            && let Some(row) = focus.filter(|k| self.list.row_rect(*k).is_some())
+        {
+            self.list.scroll_to = Some(row);
+        }
+        self.list.bar_up = bar_up;
+        self.list.room = room;
+        let outer =
+            egui::Rect::from_min_max(pos2(pane.left(), pane.top() + LIST_HEADER_H), pane.max);
+        self.list.menu_open = self.floating();
         self.list.menu_row = match self.popup {
             Some((Popup::Item(Some(id)), ..)) => ids.iter().position(|x| *x == id),
             _ => None,
         };
         // Another view or type shows from its top (its rows aren't the last one's).
-        let now = (self.shown_view(), self.settings.type_filter);
+        let now = (view, self.settings.type_filter);
         if self.list_view != now {
             self.list.scroll = 0.0;
             self.list_view = now;
@@ -10023,16 +10215,10 @@ impl App {
                 .map_or(String::new(), |it| it.log_lines(12))
         };
         self.list.sort_keys = self.list_stop == crate::panes::Stop::Sort;
-        let r = list::show(
-            ui,
-            outer,
-            &mut self.list,
-            &rows,
-            &selected,
-            focus,
-            &mut self.icons,
-            &tip,
-        );
+        let r = list::show(ui, outer, &mut self.list, &rows, &selected, focus, &tip);
+        // What floats over it is drawn after it: its places are this frame's from here.
+        self.list.covered.clear();
+        self.bar_places.clear();
         if self.list.has_keys() {
             self.list_stop = crate::panes::Stop::List;
         }
@@ -10107,10 +10293,23 @@ impl App {
             }
         }
         if bar {
-            let rc = egui::Rect::from_min_max(pos2(pane.left(), pane.bottom() - BAR_H), pane.max);
-            if let Some(c) = self.selection_bar(ui, rc, free) {
+            let area = r.body.unwrap_or(outer);
+            if let Some(c) = self.selection_bar(ui, area, free) {
                 chosen = Some(c);
             }
+        }
+        if let Some(c) = self.display_popover(&ctx, pane) {
+            chosen = Some((c, None));
+        }
+        self.stop_question(&ctx, pane, &ids, &rows);
+        if std::mem::take(&mut self.scene_menu)
+            && let Some(id) = self.selection.one()
+            && let Some(rc) = ids
+                .iter()
+                .position(|x| *x == id)
+                .and_then(|k| self.list.row_rect(k))
+        {
+            self.open_popup_at(Popup::Item(Some(id)), MenuAt::Row(winui::rect(rc)));
         }
         // Escape (no menu open, nothing focused): the dock, then the selection (plan 14's Keys).
         if free
@@ -10129,13 +10328,17 @@ impl App {
         if self.status_strip(ui, &layout, o, w, h, ids.len()) {
             chosen = Some((Cmd::ToggleMode, None));
         }
-        if let Some((i, pos)) = r.context {
-            self.open_popup(Popup::Item(i.map(|i| ids[i])), pos);
+        if let Some((i, at)) = r.context {
+            let to = match i {
+                Some(_) => MenuAt::Row(at),
+                None => MenuAt::Point(at.min),
+            };
+            self.open_popup_at(Popup::Item(i.map(|i| ids[i])), to);
         }
         self.popup_menu(&ctx, &mut chosen);
         // The main window's shortcut keys (Ctrl+F, F3, Ctrl+N, Ctrl+M / F2, Delete,
         // Shift+Delete, Ctrl+C), with no menu or popup open.
-        if chosen.is_none() && self.popup.is_none() && self.open_menu.is_none() {
+        if chosen.is_none() && !self.floating() {
             let focused = ctx.memory(|m| m.focused().is_some());
             chosen = ctx
                 .input_mut(|i| shortcut_cmd(i, focused))
@@ -10145,7 +10348,7 @@ impl App {
         // text in the paste bar and gives it the keys; Enter or its button adds it (D13).
         // Several links, or the bar hidden: the Add window lists them.
         let focused = ctx.memory(|m| m.focused().is_some());
-        let busy = chosen.is_some() || self.popup.is_some() || self.open_menu.is_some();
+        let busy = chosen.is_some() || self.floating();
         if let Some(clip) =
             ctx.input(|i| crate::panes::ctrl_v(true, focused, busy, &i.events).map(str::to_owned))
         {
@@ -10170,21 +10373,78 @@ impl App {
         }
     }
 
+    /// What the open popup menu `kind` says beside its items, and its name.
+    fn popup_facts(&self, kind: Popup) -> MenuFacts {
+        let mut facts = MenuFacts::default();
+        match kind {
+            Popup::Type => {
+                // i18n: the list's Type menu, to screen readers
+                facts.name = crate::i18n::t("Type").to_owned();
+                facts.types = Some(self.counts().types);
+            }
+            Popup::Item(Some(id)) => {
+                let chosen = self.chosen(Some(id));
+                facts.name = match chosen.as_slice() {
+                    [one] => crate::i18n::fmt(
+                        // i18n: a row's menu, to screen readers; {name} is the download
+                        crate::i18n::t("Actions for {name}"),
+                        &[("name", &crate::i18n::isolate(&one.file_name))],
+                    ),
+                    _ => crate::i18n::tn(
+                        chosen.len() as u64,
+                        "Actions for {n} download",
+                        "Actions for {n} downloads",
+                    ),
+                };
+                if chosen.iter().all(|i| self.runs(i)) {
+                    facts.undeletable = Some(match chosen.len() {
+                        // i18n: why Delete is greyed in a running download's menu
+                        1 => crate::i18n::t("Stop it first"),
+                        _ => crate::i18n::t("Stop them first"),
+                    });
+                }
+                // Enter does what the finished row's first item does.
+                facts.enter_opens_folder = matches!(
+                    chosen.as_slice(),
+                    [one] if self.state(one) == State::Complete
+                        && views::primary(State::Complete, self.main_files.get(&one.id))
+                            == views::RowCmd::OpenFolder
+                );
+            }
+            _ => {}
+        }
+        facts
+    }
+
     /// The context menu open (`self.popup`), if any: what was chosen in it goes to `chosen`.
     fn popup_menu(&mut self, ctx: &egui::Context, chosen: &mut Option<(Cmd, Option<u64>)>) {
-        if let Some((kind, pos, serial)) = self.popup {
+        if let Some((kind, at, serial)) = self.popup {
             let (entries, target) = self.popup_entries(kind);
-            // Display options' items have no icons: only check marks.
-            let plain = matches!(kind, Popup::Display);
-            match chrome::popup_with_icons(
-                ctx,
-                MenuKind::Context,
-                &format!("popup-{serial}"),
-                pos,
-                &entries,
-                &|c: &Cmd| c.hint(),
-                &|c: &Cmd, l: &str| if plain { None } else { c.menu_icon(l) },
-            ) {
+            let facts = self.popup_facts(kind);
+            let hint = |c: &Cmd| facts.hint(c);
+            let size = || chrome::menu_extent(ctx, MenuKind::Context, &entries, &hint);
+            let place = |rc, end, over| chrome::place_at(ctx, rc, size(), end, over);
+            let pos = match at {
+                MenuAt::Point(p) => p,
+                MenuAt::Under(rc) => place(rc, false, false),
+                MenuAt::Over(rc) => place(rc, false, true),
+                MenuAt::Row(rc) => place(rc, true, false),
+            };
+            // A menu's corner is its leading one: the right one in a right-to-left interface.
+            let pos = match at {
+                MenuAt::Point(_) => pos,
+                _ if winui::rtl() => pos + egui::vec2(size().x, 0.0),
+                _ => pos,
+            };
+            let face = chrome::MenuFace {
+                hint: &hint,
+                icon: &|c: &Cmd, l: &str| c.menu_icon(l),
+                hint_is: &|c: &Cmd| facts.hint_is(c),
+                danger: &|c: &Cmd| matches!(c, Cmd::Remove | Cmd::RemoveWithFiles),
+                name: &facts.name,
+            };
+            let id = format!("popup-{serial}");
+            match chrome::popup_with_icons(ctx, MenuKind::Context, &id, pos, &entries, &face) {
                 PopupResult::Open | PopupResult::Neighbor(_) => {}
                 PopupResult::Chosen(c) => {
                     *chosen = Some((c, target));
@@ -10779,7 +11039,9 @@ impl App {
             let v = i.viewport();
             (v.outer_rect, v.inner_rect, v.maximized, v.minimized)
         });
-        if minimized == Some(true) {
+        // A scene's narrow window isn't the user's.
+        let ours = self.scene.is_some() || ctx.cumulative_pass_nr() < self.layout_from;
+        if minimized == Some(true) || ours {
             return;
         }
         if let Some(m) = maximized {
@@ -11542,8 +11804,11 @@ impl App {
                 }
             }
         }
-        if let Some((_, _, d)) = &mut self.confirm_stop {
-            match d.show(ctx) {
+        // In the list it is asked at its Stop (`stop_question`).
+        if self.settings_page.is_some()
+            && let Some(asked) = &mut self.confirm_stop
+        {
+            match asked.window.show(ctx) {
                 Outcome::Open => {}
                 Outcome::Closed => self.stop_answered(false),
                 Outcome::Done(()) => self.stop_answered(true),
@@ -12460,10 +12725,12 @@ impl App {
             tracing::warn!("rss: the feeds weren't written in time");
         }
         // The last state, after what the saver has in hand.
-        if let Err(e) = self
-            .saver
-            .save(self.next_id, &self.items, &self.settings, &self.queues)
-        {
+        if let Err(e) = self.saver.save(
+            self.next_id,
+            &self.items,
+            &self.settings_to_save(),
+            &self.queues,
+        ) {
             tracing::warn!("the list wasn't saved: {e}");
         } else if !self.saver.flush_until(deadline) {
             tracing::warn!("the list wasn't written in time (the disk held it)");
@@ -14258,13 +14525,13 @@ mod states_routes_tests {
     fn the_empty_states_in_precedence() {
         let cmds = |app: &App| {
             app.empty_message()
-                .2
+                .buttons
                 .iter()
                 .map(|b| b.1)
                 .collect::<Vec<_>>()
         };
         let first = super::route_new_url_tests::app(Vec::new());
-        assert_eq!(first.empty_message().0, "No downloads yet");
+        assert_eq!(first.empty_message().title, "No downloads yet");
         assert_eq!(
             cmds(&first),
             [Cmd::AddFromClipboard, Cmd::GetExtension],
@@ -14272,14 +14539,14 @@ mod states_routes_tests {
         );
         let mut app = super::route_new_url_tests::app(vec![item(1, "a.zip")]);
         app.find.text = "nothing".into();
-        let (title, _, buttons, need) = app.empty_message();
-        assert!(title.contains("nothing"), "{title}");
-        assert_eq!((buttons[0].1, need), (Cmd::ClearSearch, "gx-search"));
+        let said = app.empty_message();
+        assert!(said.title.contains("nothing"), "{}", said.title);
+        assert_eq!(cmds(&app), [Cmd::ClearSearch]);
         // A view with no downloads: there is nothing for the search to hide.
         app.settings.saved_view = View::Finished;
         assert_eq!(cmds(&app), [Cmd::ShowEverything], "an empty view, searched");
         app.settings.type_filter = TypeFilter::Video;
-        assert_eq!(app.empty_message().0, "Nothing here among videos");
+        assert_eq!(app.empty_message().title, "Nothing here among videos");
         let ctx = egui::Context::default();
         app.run(Cmd::ShowEverything, None, &ctx);
         assert_eq!(
@@ -14294,7 +14561,7 @@ mod states_routes_tests {
         let mut app = super::route_new_url_tests::app(vec![done]);
         app.settings.show_finished = false;
         assert!(app.shown_ids().is_empty());
-        assert_eq!(app.empty_message().0, "Only finished downloads");
+        assert_eq!(app.empty_message().title, "Only finished downloads");
         assert_eq!(cmds(&app), [Cmd::ToggleShowFinished]);
         app.settings.saved_view = View::Finished;
         assert_eq!(app.shown_ids(), [2], "Finished still lists them");
@@ -14878,10 +15145,11 @@ mod old_keys_tests {
             let mut cells: [String; crate::list::COLS] = Default::default();
             cells[0] = name.into();
             crate::list::Row {
-                icon: crate::chrome::IconKey::Themed("ft-generic"),
+                glyph: crate::glyph::Glyph::Stopped(Some(0.5)),
                 cells,
-                state: "Stopped".into(),
                 note: String::new(),
+                note_stays: false,
+                rule_before: false,
                 error: false,
                 rate_tip: None,
                 commands: Vec::new(),
@@ -14923,7 +15191,6 @@ mod old_keys_tests {
                         &rows,
                         &[true, false],
                         Some(0),
-                        &mut crate::chrome::ShellIcons,
                         &|_| String::new(),
                     );
                     if n == 1 {
@@ -15060,7 +15327,6 @@ mod access_key_tests {
             Popup::DropTarget,
             Popup::Item(None),
             Popup::Type,
-            Popup::Display,
             Popup::BarQueues,
         ];
         popups.extend([1, 2, 3].map(|id| Popup::Item(Some(id))));
@@ -16603,6 +16869,7 @@ mod row_rules_tests {
         a: std::mem::ManuallyDrop<App>,
         ctx: egui::Context,
         now: f64,
+        width: f32,
     }
 
     impl Win {
@@ -16618,6 +16885,7 @@ mod row_rules_tests {
                 a,
                 ctx: egui::Context::default(),
                 now: 0.0,
+                width: 1240.0,
             };
             w.frame(vec![], Modifiers::NONE);
             w
@@ -16629,7 +16897,7 @@ mod row_rules_tests {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     Pos2::ZERO,
-                    egui::vec2(1240.0, 700.0),
+                    egui::vec2(self.width, 700.0),
                 )),
                 time: Some(self.now),
                 events: held.chain(events).collect(),
@@ -16670,12 +16938,18 @@ mod row_rules_tests {
 
         /// A place in the middle of row `id` as the list shows it, away from its commands.
         fn row(&mut self, id: u64) -> Pos2 {
-            let layout =
-                chrome::Layout::current(false).with_panes(self.a.settings.show_paste_bar, None);
             let k = self.a.shown_ids().iter().position(|x| *x == id).unwrap();
-            let row_h = self.a.list.row_h;
-            let top = layout.panes_top() + LIST_HEADER_H + list::header_h();
-            pos2(layout.tree_left + 60.0, top + (k as f32 + 0.5) * row_h)
+            let rc = self.a.list.row_rect(k).expect("in view");
+            pos2(rc.left() + 60.0, rc.center().y)
+        }
+
+        /// Each scene's frames draw: as `/show list:<name>`, then another name ends it.
+        fn scene(&mut self, name: &str) {
+            let ctx = self.ctx.clone();
+            self.a.show_named(&format!("list:{name}"), &ctx);
+            for _ in 0..3 {
+                self.frame(vec![], Modifiers::NONE);
+            }
         }
 
         fn click_row(&mut self, id: u64, button: PointerButton, modifiers: Modifiers) {
@@ -16690,6 +16964,550 @@ mod row_rules_tests {
             item(2, "b.zip", Status::Stopped),
             item(3, "c.zip", Status::Stopped),
         ]
+    }
+
+    /// `/show list:<scene>` (plan 14b): every scene draws with its own rows, writes nothing of
+    /// its view or type into the saved settings, and leaves the user's list as it was.
+    #[test]
+    fn the_scenes_draw_and_leave_the_users_list_alone() {
+        let mut w = Win::new(three());
+        w.a.settings.saved_view = View::Active;
+        w.a.selection.set(2);
+        w.key(Key::ArrowDown, Modifiers::SHIFT);
+        assert_eq!(w.a.selection.focus(), Some(3));
+        let before = (w.a.shown_ids(), w.a.settings.clone());
+        let queues: Vec<_> = w.a.queues.iter().map(|q| q.items.clone()).collect();
+        for name in [
+            "main",
+            "many",
+            "torrents",
+            "empty",
+            "nomatch",
+            "narrow",
+            "options",
+            "menu",
+            "confirm",
+            "nothing",
+            "onlyfinished",
+        ] {
+            w.scene(name);
+            let shown = w.a.shown_ids();
+            let none = matches!(name, "empty" | "nomatch" | "nothing" | "onlyfinished");
+            assert_eq!(shown.is_empty(), none, "{name}");
+            assert!(shown.iter().all(|id| *id > 3), "{name}: made up");
+            assert_eq!(w.a.items.len(), 3, "{name}: never the app's own");
+            let saved = w.a.settings_to_save();
+            assert_eq!(saved.saved_view, View::Active, "{name}");
+            assert_eq!(saved.type_filter, TypeFilter::All, "{name}");
+            assert!(saved.show_finished, "{name}");
+            let picked = w.a.selection.ids().len();
+            let want = match name {
+                "main" => 3,
+                "torrents" => 2,
+                "menu" | "confirm" => 1,
+                _ => 0,
+            };
+            assert_eq!(picked, want, "{name}");
+            assert_eq!(w.a.display.is_some(), name == "options", "{name}");
+            assert_eq!(w.a.confirm_stop.is_some(), name == "confirm", "{name}");
+            let menu = matches!(w.a.popup, Some((Popup::Item(Some(_)), MenuAt::Row(_), _)));
+            assert_eq!(menu, name == "menu", "{name}");
+            // Its commands reach neither its rows nor the user's.
+            let ctx = w.ctx.clone();
+            w.a.popup = None;
+            w.a.run(Cmd::SelectAll, None, &ctx);
+            for cmd in [
+                Cmd::AddToQueue(0),
+                Cmd::StopAll,
+                Cmd::DeleteCompleted,
+                Cmd::Remove,
+            ] {
+                w.a.run(cmd, None, &ctx);
+            }
+            w.a.run(Cmd::Density(views::Density::Compact), None, &ctx);
+            assert_eq!(w.a.settings_to_save().row_density, before.1.row_density);
+            let now: Vec<_> = w.a.queues.iter().map(|q| q.items.clone()).collect();
+            assert_eq!((now, w.a.items.len()), (queues.clone(), 3), "{name}");
+        }
+        let ctx = w.ctx.clone();
+        w.a.show_named("downloads", &ctx);
+        assert!(w.a.scene.is_none() && w.a.find.text.is_empty());
+        assert_eq!(w.a.selection.ids(), [2, 3]);
+        assert_eq!(w.a.selection.focus(), Some(3), "the focus too");
+        assert_eq!((w.a.shown_ids(), w.a.settings.clone()), before);
+    }
+
+    /// Stop's question at its Stop: Escape and a press elsewhere keep the download going, Tab
+    /// stays in it, and it goes once nothing it asks about runs.
+    #[test]
+    fn stops_question_floats_at_the_stop_and_escape_keeps_it_going() {
+        let mut w = Win::new(three());
+        w.scene("confirm");
+        let ends = w.a.confirm_stop.as_ref().unwrap().at.ends.expect("drawn");
+        let focused = |w: &Win| w.ctx.memory(|m| m.focused());
+        assert_eq!(focused(&w), Some(ends.0), "Keep downloading has the keys");
+        w.key(Key::Tab, Modifiers::NONE);
+        assert_eq!(focused(&w), Some(ends.1), "Stop anyway");
+        w.key(Key::Tab, Modifiers::NONE);
+        assert_eq!(focused(&w), Some(ends.0), "round");
+        w.key(Key::Escape, Modifiers::NONE);
+        assert!(w.a.confirm_stop.is_none());
+        assert_eq!(focused(&w), None);
+        assert_eq!(w.a.selection.ids().len(), 1, "Escape was the question's");
+        // Arrows go between its two answers and no further, from its first frame on.
+        w.scene("confirm");
+        let ends = w.a.confirm_stop.as_ref().unwrap().at.ends.expect("drawn");
+        for (key, to) in [
+            (Key::ArrowUp, ends.0),
+            (Key::ArrowRight, ends.1),
+            (Key::ArrowDown, ends.1),
+            (Key::ArrowLeft, ends.0),
+        ] {
+            for _ in 0..2 {
+                w.key(key, Modifiers::NONE);
+            }
+            w.frame(vec![], Modifiers::NONE);
+            assert_eq!(focused(&w), Some(to), "{key:?}");
+        }
+        // Opened from the selection bar, Escape gives the bar its keys back; a press on a view
+        // tab, the tabs theirs.
+        for press in [false, true] {
+            w.scene("main");
+            w.a.list_stop = crate::panes::Stop::Bar;
+            w.a.list.set_keys(false);
+            let id = crate::listscene::CANT_RESUME;
+            let asks = w.a.scene.as_ref().unwrap().id(id).unwrap();
+            w.a.confirm_stop = Some(w.a.stop_ask(vec![asks], Vec::new(), true));
+            w.frame(vec![], Modifiers::NONE);
+            w.frame(vec![], Modifiers::NONE);
+            let stop = if press {
+                // Active, over the heads over the first row.
+                let top = w.a.list.row_rect(0).expect("drawn").top();
+                let tab = pos2(108.0, top - 60.0);
+                w.click(tab, PointerButton::Primary, Modifiers::NONE);
+                crate::panes::Stop::Header
+            } else {
+                w.key(Key::Escape, Modifiers::NONE);
+                crate::panes::Stop::Bar
+            };
+            w.frame(vec![], Modifiers::NONE);
+            assert!(w.a.confirm_stop.is_none());
+            assert_eq!((w.a.list_stop, w.a.list.has_keys()), (stop, false));
+            assert_eq!(w.a.settings.saved_view == View::Active, press);
+        }
+        // For a selection of several it is at the bar's Stop, though one row alone is asked about.
+        w.scene("main");
+        let asks =
+            w.a.scene
+                .as_ref()
+                .unwrap()
+                .id(crate::listscene::CANT_RESUME)
+                .unwrap();
+        w.a.confirm_stop = Some(w.a.stop_ask(vec![asks], Vec::new(), true));
+        w.frame(vec![], Modifiers::NONE);
+        w.frame(vec![], Modifiers::NONE);
+        let q = w.a.confirm_stop.as_ref().unwrap().at.rc.expect("drawn");
+        let stop =
+            w.a.bar_places
+                .iter()
+                .find(|(c, _)| *c == Cmd::Stop)
+                .unwrap()
+                .1;
+        assert!(
+            q.bottom() <= stop.top() && stop.top() - q.bottom() < 10.0,
+            "{q:?} {stop:?}"
+        );
+        // A press elsewhere is Keep downloading too.
+        w.scene("confirm");
+        w.click(pos2(300.0, 660.0), PointerButton::Primary, Modifiers::NONE);
+        assert!(w.a.confirm_stop.is_none());
+        // None of them runs any more: there is nothing to ask.
+        w.scene("confirm");
+        w.a.confirm_stop.as_mut().unwrap().ask = vec![1];
+        w.frame(vec![], Modifiers::NONE);
+        assert!(w.a.confirm_stop.is_none());
+    }
+
+    /// A screen reader's click has no press that closes the question: what it opens does, as
+    /// Keep downloading.
+    #[test]
+    fn what_opens_closes_stops_question() {
+        let mut w = Win::new(three());
+        w.ctx.enable_accesskit();
+        let click = |w: &mut Win, name: &str| {
+            let click = Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::Click,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                target_node: egui::Id::unique(name).accesskit_id(),
+                data: None,
+            });
+            w.frame(vec![click], Modifiers::NONE);
+            w.frame(vec![], Modifiers::NONE);
+        };
+        for name in ["list-display", "list-type", "find-funnel"] {
+            w.scene("confirm");
+            assert!(w.a.confirm_stop.is_some());
+            click(&mut w, name);
+            assert_eq!(w.a.find_bar.open, name == "find-funnel");
+            assert!(w.a.confirm_stop.is_none(), "{name}");
+            assert_eq!(w.a.display.is_some(), name == "list-display");
+            assert_eq!(w.a.popup.is_some(), name == "list-type");
+        }
+        // Display options and the search's dropdown, in both orders.
+        for (name, other) in [
+            ("list-display", "find-funnel"),
+            ("find-funnel", "list-display"),
+        ] {
+            w.a.close_popovers();
+            click(&mut w, name);
+            click(&mut w, other);
+            let open = (w.a.display.is_some(), w.a.find_bar.open);
+            assert_eq!(open, (other == "list-display", other == "find-funnel"));
+        }
+        w.scene("confirm");
+        w.a.open_menu = Some(0);
+        w.frame(vec![], Modifiers::NONE);
+        assert!(w.a.confirm_stop.is_none(), "the menu bar");
+    }
+
+    /// The download asked about ends before the answer: the ones that were to stop whatever the
+    /// answer still do.
+    #[test]
+    fn a_question_that_goes_away_still_stops_the_others() {
+        let dir = std::env::temp_dir().join("grabbit-stop-the-others");
+        let mut items = three();
+        items[1].dest = dir.join("b.zip");
+        let mut w = Win::new(items);
+        w.a.start(2, Show::None);
+        assert!(w.a.item(2).unwrap().live.is_some());
+        w.a.confirm_stop = Some(w.a.stop_ask(vec![1], vec![2], true));
+        w.frame(vec![], Modifiers::NONE);
+        assert!(w.a.confirm_stop.is_none());
+        assert!(w.a.stopped_by_hand.contains(&2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The narrow scene shown twice: the window's size that comes back is the user's, not the
+    /// first one's.
+    #[test]
+    fn the_narrow_scene_twice_keeps_the_users_size() {
+        let mut w = Win::new(three());
+        w.scene("narrow");
+        let users = Some(egui::vec2(1000.0, 600.0));
+        w.a.scene.as_mut().unwrap().kept.size = users;
+        w.scene("narrow");
+        assert_eq!(w.a.scene.as_ref().unwrap().kept.size, users);
+        // Maximized: the size under that, then maximized again.
+        let ctx = w.ctx.clone();
+        w.a.show_named("downloads", &ctx);
+        w.a.maximized = Some(true);
+        w.a.settings.window = Some([10, 10, 900, 500]);
+        w.scene("narrow");
+        let kept = &w.a.scene.as_ref().unwrap().kept;
+        assert_eq!(
+            (kept.size, kept.maximized),
+            (Some(egui::vec2(900.0, 500.0)), true)
+        );
+        w.a.show_named("downloads", &ctx);
+        assert!(
+            w.a.layout_from > ctx.cumulative_pass_nr(),
+            "not saved on its way back"
+        );
+    }
+
+    /// Display options: Enter on its stop opens it, its choices apply at once and keep it open,
+    /// Escape closes it and its button has the keys again; opening a menu closes it.
+    #[test]
+    fn display_options_open_from_the_keyboard_and_close_with_escape() {
+        let mut w = Win::new(three());
+        w.a.list_stop = crate::panes::Stop::Display;
+        w.a.list.set_keys(false);
+        w.key(Key::Enter, Modifiers::NONE);
+        let first = w.a.display.expect("open").ends.expect("drawn").0;
+        assert_eq!(w.ctx.memory(|m| m.focused()), Some(first));
+        assert_eq!(w.a.settings.row_density, views::Density::Comfortable);
+        w.key(Key::Tab, Modifiers::NONE);
+        w.key(Key::Space, Modifiers::NONE);
+        assert_eq!(w.a.settings.row_density, views::Density::Compact);
+        assert!(w.a.display.is_some());
+        // An arrow goes to the next control, and never out to the paste field over it.
+        let keys = |w: &Win| w.ctx.memory(|m| m.focused());
+        for _ in 0..3 {
+            w.key(Key::ArrowUp, Modifiers::NONE);
+        }
+        assert_eq!(keys(&w), Some(first));
+        let last = w.a.display.unwrap().ends.unwrap().1;
+        for _ in 0..9 {
+            w.key(Key::ArrowDown, Modifiers::NONE);
+        }
+        assert_eq!(keys(&w), Some(last));
+        // Keys of the list and the window wait.
+        w.a.selection.set(1);
+        w.key(Key::A, Modifiers::COMMAND);
+        assert_eq!(w.a.selection.ids(), [1]);
+        w.key(Key::Escape, Modifiers::NONE);
+        assert!(w.a.display.is_none());
+        assert_eq!(w.a.list_stop, crate::panes::Stop::Display);
+        assert_eq!(w.ctx.memory(|m| m.focused()), None);
+        assert_eq!(w.a.selection.ids(), [1], "Escape was the popover's");
+        // The same after the mouse: a press in it isn't the list's, which has the keys only once
+        // it is pressed itself.
+        w.key(Key::Enter, Modifiers::NONE);
+        let rc = w.a.display.expect("open").rc.expect("drawn");
+        w.click(rc.center(), PointerButton::Primary, Modifiers::NONE);
+        assert!(w.a.display.is_some());
+        w.key(Key::Escape, Modifiers::NONE);
+        assert_eq!(w.a.list_stop, crate::panes::Stop::Display, "after a click");
+        w.key(Key::Enter, Modifiers::NONE);
+        assert!(w.a.display.is_some(), "its button has the keys");
+        w.click_row(2, PointerButton::Primary, Modifiers::NONE);
+        assert!(w.a.display.is_none());
+        assert_eq!(w.a.list_stop, crate::panes::Stop::List, "a row was pressed");
+        w.a.list_stop = crate::panes::Stop::Display;
+        w.a.list.set_keys(false);
+        w.key(Key::Enter, Modifiers::NONE);
+        assert!(w.a.display.is_some());
+        w.a.open_popup_at(Popup::Type, MenuAt::Point(Pos2::ZERO));
+        assert!(w.a.display.is_none());
+        // Options' page over the list: it closes, and the menus have their keys.
+        w.a.popup = None;
+        w.a.display = Some(Default::default());
+        let ctx = w.ctx.clone();
+        w.a.run(Cmd::Options, None, &ctx);
+        w.frame(vec![], Modifiers::NONE);
+        assert!(w.a.display.is_none() && !w.a.floating());
+    }
+
+    /// Display options' own button closes its popover, also where the window's width moved it
+    /// since it opened, and in a scene that opened it.
+    #[test]
+    fn display_options_button_closes_it_wherever_it_is() {
+        let mut w = Win::new(three());
+        let press = |w: &mut Win| {
+            let at = w.a.display_at.center();
+            w.click(at, PointerButton::Primary, Modifiers::NONE);
+            w.frame(vec![], Modifiers::NONE);
+        };
+        press(&mut w);
+        assert!(w.a.display.is_some());
+        let before = w.a.display_at;
+        w.width = 1000.0;
+        w.frame(vec![], Modifiers::NONE);
+        assert!(!w.a.display_at.intersects(before), "it moved");
+        press(&mut w);
+        assert!(w.a.display.is_none());
+        w.scene("options");
+        assert!(w.a.display.is_some());
+        press(&mut w);
+        assert!(w.a.display.is_none());
+    }
+
+    /// A press on the floating selection bar is the bar's: no row under it is picked, and no
+    /// selection box starts.
+    #[test]
+    fn the_selection_bar_keeps_its_presses_from_the_rows() {
+        let mut w = Win::new(
+            (1..=40)
+                .map(|i| item(i, &format!("{i:02}.zip"), Status::Stopped))
+                .collect(),
+        );
+        w.a.selection.set_all(&[1, 2]);
+        w.frame(vec![], Modifiers::NONE);
+        w.frame(vec![], Modifiers::NONE);
+        let (_, stop) = w.a.bar_places[0];
+        let gap = pos2(stop.left() - 20.0, stop.center().y);
+        w.click(gap, PointerButton::Primary, Modifiers::NONE);
+        assert_eq!(w.a.selection.ids(), [1, 2]);
+        // Nor does a drag on it start a selection box, over blank space or not.
+        for rows in [40, 3] {
+            w.a.items.truncate(rows);
+            w.frame(vec![], Modifiers::NONE);
+            w.frame(vec![], Modifiers::NONE);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let to = gap + egui::vec2(0.0, -40.0);
+            w.now += 2.0;
+            w.frame(vec![Event::PointerMoved(gap)], Modifiers::NONE);
+            w.frame(vec![button(gap, true)], Modifiers::NONE);
+            w.frame(vec![Event::PointerMoved(to)], Modifiers::NONE);
+            w.frame(vec![Event::PointerMoved(to)], Modifiers::NONE);
+            assert_eq!(w.a.selection.ids(), [1, 2], "{rows} rows, dragging");
+            w.frame(vec![button(to, false)], Modifiers::NONE);
+            assert_eq!(w.a.selection.ids(), [1, 2], "{rows} rows");
+        }
+    }
+
+    /// Shift+Down from the last row in view: the bar that comes up doesn't cover the new one.
+    #[test]
+    fn the_bar_comes_up_clear_of_the_row_with_the_keys() {
+        let mut w = Win::new(
+            (1..=40)
+                .map(|i| item(i, &format!("{i:02}.zip"), Status::Stopped))
+                .collect(),
+        );
+        w.a.list.scroll_to = Some(20);
+        w.frame(vec![], Modifiers::NONE);
+        w.a.selection.set(21);
+        w.a.list.set_keys(true);
+        w.key(Key::ArrowDown, Modifiers::SHIFT);
+        assert_eq!(w.a.selection.ids(), [21, 22]);
+        w.frame(vec![], Modifiers::NONE);
+        let (_, stop) = w.a.bar_places[0];
+        let row = w.a.list.row_rect(21).expect("in view");
+        assert!(row.bottom() < stop.top(), "{row:?} above {stop:?}");
+    }
+
+    /// A selection box over the last rows keeps them while it is dragged, the bar up or not; let
+    /// go, the list scrolls the last one clear of the bar.
+    #[test]
+    fn a_selection_box_over_the_last_rows_is_steady() {
+        // As many rows as leave the last one under the bar's place, blank space below it.
+        let w = Win::new(three());
+        let (bottom, first) = (w.a.list.body_bottom(), w.a.list.row_rect(0).unwrap());
+        let n = ((bottom - 20.0 - first.top()) / first.height()).floor() as u64;
+        let mut w = Win::new(
+            (1..=n)
+                .map(|i| item(i, &format!("{i:02}.zip"), Status::Stopped))
+                .collect(),
+        );
+        let rc = |w: &Win, k: u64| w.a.list.row_rect(k as usize).expect("in view");
+        let last = rc(&w, n - 1);
+        let from = pos2(600.0, last.bottom() + 8.0);
+        let to = pos2(600.0, last.top() - 10.0);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        w.now += 2.0;
+        w.frame(vec![Event::PointerMoved(from)], Modifiers::NONE);
+        w.frame(vec![button(from, true)], Modifiers::NONE);
+        w.frame(vec![Event::PointerMoved(to)], Modifiers::NONE);
+        for k in 0..8 {
+            let to = to + egui::vec2((k % 2) as f32, 0.0);
+            w.frame(vec![Event::PointerMoved(to)], Modifiers::NONE);
+            assert!(w.a.list.boxing());
+            assert_eq!(w.a.selection.ids(), [n - 1, n], "move {k}");
+            assert_eq!(w.a.list.scroll, 0.0, "move {k}");
+        }
+        w.frame(vec![button(to, false)], Modifiers::NONE);
+        for _ in 0..3 {
+            w.frame(vec![], Modifiers::NONE);
+            assert_eq!(w.a.selection.ids(), [n - 1, n], "let go");
+        }
+        let (_, stop) = w.a.bar_places[0];
+        assert!(rc(&w, n - 1).bottom() < stop.top());
+    }
+
+    /// A right-click at the list's very end that ends the selection bar keeps its menu, and the
+    /// clicks after it are on the rows they were made on; the bar's room goes as the list
+    /// scrolls away.
+    #[test]
+    fn a_menu_at_the_end_of_the_list_stays_open() {
+        let mut w = Win::new(
+            (1..=40)
+                .map(|i| item(i, &format!("{i:02}.zip"), Status::Stopped))
+                .collect(),
+        );
+        w.a.selection.set_all(&[1, 2]);
+        w.frame(vec![], Modifiers::NONE);
+        w.a.list.scroll_to = Some(39);
+        w.frame(vec![], Modifiers::NONE);
+        w.a.list.scroll = 1e6;
+        w.frame(vec![], Modifiers::NONE);
+        let end = w.a.list.scroll;
+        w.click_row(38, PointerButton::Secondary, Modifiers::NONE);
+        for _ in 0..3 {
+            w.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(w.a.selection.ids(), [38]);
+        assert!(w.a.popup.is_some());
+        assert_eq!(w.a.list.scroll, end);
+        // The press that closes the menu is the list's too: on the row it was made on.
+        let at = w.row(40);
+        w.click(at, PointerButton::Primary, Modifiers::NONE);
+        assert_eq!(w.a.selection.ids(), [40]);
+        w.click(at, PointerButton::Primary, Modifiers::NONE);
+        assert_eq!((w.a.selection.ids(), w.a.list.scroll), (&[40][..], end));
+        // The bar comes up again while its room is still there: clear of the row all the same.
+        w.click_row(39, PointerButton::Primary, Modifiers::NONE);
+        w.a.list.scroll = end - 38.0;
+        w.frame(vec![], Modifiers::NONE);
+        w.click_row(40, PointerButton::Primary, Modifiers::COMMAND);
+        w.frame(vec![], Modifiers::NONE);
+        assert_eq!(w.a.selection.ids(), [39, 40]);
+        let (_, stop) = w.a.bar_places[0];
+        let row = w.a.list.row_rect(39).expect("in view");
+        assert!(row.bottom() < stop.top(), "{row:?} above {stop:?}");
+        w.click_row(39, PointerButton::Primary, Modifiers::NONE);
+        // Scrolled up and to the end again: the end is the last row's.
+        w.a.list.scroll = end - 200.0;
+        w.frame(vec![], Modifiers::NONE);
+        w.frame(vec![], Modifiers::NONE);
+        w.a.list.scroll = 1e6;
+        w.frame(vec![], Modifiers::NONE);
+        w.frame(vec![], Modifiers::NONE);
+        let last = w.a.list.row_rect(39).expect("in view");
+        assert_eq!(w.a.list.body_bottom() - last.bottom(), list::END_ROOM);
+    }
+
+    /// The list scrolls its last row above the selection bar.
+    #[test]
+    fn the_last_row_has_room_above_the_selection_bar() {
+        let mut w = Win::new(
+            (1..=40)
+                .map(|i| item(i, &format!("{i:02}.zip"), Status::Stopped))
+                .collect(),
+        );
+        w.a.selection.set_all(&[1, 2]);
+        w.frame(vec![], Modifiers::NONE);
+        w.frame(vec![], Modifiers::NONE);
+        let (_, stop) = w.a.bar_places[0];
+        w.a.list.scroll_to = Some(39);
+        w.frame(vec![], Modifiers::NONE);
+        let last = w.a.list.row_rect(39).expect("in view");
+        assert!(last.bottom() < stop.top(), "{last:?} above {stop:?}");
+    }
+
+    /// The row menu's greyed Delete says why, and Enter is shown at what Enter does.
+    #[test]
+    fn a_row_menus_hints() {
+        let mut w = Win::new(three());
+        w.scene("many");
+        let id = |w: &Win, name: &str| w.a.scene.as_ref().unwrap().id(name).unwrap();
+        let running = id(&w, "linux-desktop.iso");
+        let facts = w.a.popup_facts(Popup::Item(Some(running)));
+        assert!(facts.name.contains("linux-desktop.iso"), "{}", facts.name);
+        assert_eq!(facts.hint(&Cmd::Remove), Some("Stop it first"));
+        assert_eq!(facts.hint_is(&Cmd::Remove), chrome::HintIs::Reason);
+        assert_eq!(facts.hint_is(&Cmd::Properties), chrome::HintIs::Key);
+        // A radio item's may be a key too (Interface size's 100 %).
+        assert_eq!(facts.hint_is(&Cmd::InterfaceSize(100)), chrome::HintIs::Key);
+        let all = Cmd::SetType(TypeFilter::All);
+        assert_eq!(facts.hint_is(&all), chrome::HintIs::Count);
+        let stopped = id(&w, "project-archive.zip");
+        let facts = w.a.popup_facts(Popup::Item(Some(stopped)));
+        assert_eq!(facts.hint(&Cmd::Remove), Some("Delete"));
+        let other = id(&w, "nature-sounds");
+        w.a.selection.set_all(&[running, other]);
+        let facts = w.a.popup_facts(Popup::Item(Some(running)));
+        assert_eq!(facts.name, "Actions for 2 downloads");
+        assert_eq!(facts.hint(&Cmd::RemoveWithFiles), Some("Stop them first"));
+        // The Type menu's counts are in the hints.
+        let facts = w.a.popup_facts(Popup::Type);
+        assert_eq!(facts.hint(&Cmd::SetType(TypeFilter::Torrent)), Some("4"));
+        // A finished file that is gone: Enter opens its folder.
+        let done = id(&w, "annual-report.pdf");
+        let gone = views::MainFile::Gone(Default::default());
+        w.a.main_files.insert(done, gone);
+        let facts = w.a.popup_facts(Popup::Item(Some(done)));
+        assert_eq!(facts.hint(&Cmd::OpenFolder), Some("Enter"));
+        assert_eq!(facts.hint(&Cmd::Open), None);
     }
 
     /// The dock shows the row last opened by a plain click, or by an arrow while it is open.
@@ -17293,8 +18111,8 @@ mod row_rules_tests {
             a.item(3).unwrap().resumable = Some(false);
             a.selection.apply(Pick::All, &[1, 2, 3]);
             a.run(Cmd::Stop, None, &ctx);
-            let (ask, rest, _) = a.confirm_stop.as_ref().expect("asked");
-            assert_eq!((&ask[..], &rest[..]), (&[1, 3][..], &[2][..]));
+            let asked = a.confirm_stop.as_ref().expect("asked");
+            assert_eq!((&asked.ask[..], &asked.rest[..]), (&[1, 3][..], &[2][..]));
             assert!(a.stopped_by_hand.is_empty(), "none before the answer");
             a.stop_answered(anyway);
             assert!(a.confirm_stop.is_none());

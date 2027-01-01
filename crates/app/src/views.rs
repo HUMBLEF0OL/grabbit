@@ -221,7 +221,7 @@ impl ListSort {
 /// Display options → Rows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Density {
-    /// 38-point rows (14b draws them).
+    /// 38-point rows.
     #[default]
     Comfortable,
     /// 30-point rows.
@@ -252,16 +252,36 @@ impl Default for ListColumns {
 /// Below this list-pane width (points), Size and Added fold away (plan 14's Narrow).
 pub const FOLD_W: f32 = 900.0;
 
+/// Below these, beside a wide details pane, Time left folds too, then Transfer rate, and a row
+/// keeps only its More button: the name keeps its room.
+pub const TIGHT_LEFT_W: f32 = 540.0;
+pub const TIGHT_RATE_W: f32 = 440.0;
+pub const TIGHT_W: f32 = 360.0;
+
 /// The width folds Size and Added away.
 pub fn folded(width: f32) -> bool {
     width < FOLD_W
 }
 
-/// The columns shown, by [`SortCol::index`]: Name always, the others as chosen, Size and Added
-/// not below [`FOLD_W`].
+/// The columns a list this wide has room for, by [`SortCol::index`] (Display options says of
+/// the others "hidden at this width").
+pub fn room_for(width: f32) -> [bool; 5] {
+    let wide = !folded(width);
+    [
+        true,
+        width >= TIGHT_RATE_W,
+        width >= TIGHT_LEFT_W,
+        wide,
+        wide,
+    ]
+}
+
+/// The columns shown, by [`SortCol::index`]: Name always, the others as chosen, where there is
+/// [`room_for`] them.
 pub fn shown_columns(c: ListColumns, width: f32) -> [bool; 5] {
-    let fold = folded(width);
-    [true, c.rate, c.time_left, c.size && !fold, c.added && !fold]
+    let chosen = [true, c.rate, c.time_left, c.size, c.added];
+    let room = room_for(width);
+    std::array::from_fn(|k| chosen[k] && room[k])
 }
 
 /// A download's state as the list shows it (plan 14's state table).
@@ -284,26 +304,6 @@ pub enum State {
 }
 
 impl State {
-    /// The plain word a row shows until 14b draws its glyph.
-    pub fn word(self) -> &'static str {
-        match self {
-            // i18n: a download's state, shown in its row: being downloaded now
-            State::Downloading => "Downloading",
-            // i18n: a download's state, shown in its row: a torrent reading its files to check them
-            State::Checking => "Checking",
-            // i18n: a download's state, shown in its row: stopped by the user
-            State::Stopped => "Stopped",
-            // i18n: a download's state, shown in its row: waiting for its turn
-            State::Waiting => "Waiting",
-            // i18n: a download's state, shown in its row: it failed
-            State::Error | State::ExpiredLink | State::WebPage => "Error",
-            // i18n: a download's state, shown in its row: a finished torrent sent to other peers
-            State::Sharing => "Sharing",
-            // i18n: a download's state, shown in its row: finished
-            State::Complete => "Complete",
-        }
-    }
-
     pub fn is_error(self) -> bool {
         matches!(self, State::Error | State::ExpiredLink | State::WebPage)
     }
@@ -534,10 +534,13 @@ pub fn spoken_duration(secs: f64) -> String {
     }
 }
 
-/// The header's pill: its text and its tooltip.
+/// The header's pill: the rate (or Idle), the time left after it, and the sentence of both, its
+/// tooltip.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pill {
-    pub text: String,
+    pub rate: String,
+    pub left: Option<String>,
+    pub idle: bool,
     pub tip: String,
 }
 
@@ -548,7 +551,9 @@ pub fn pill(running: &[(f64, Option<f64>)], narrow: bool) -> Pill {
     if running.is_empty() {
         return Pill {
             // i18n: the list's pill when nothing downloads
-            text: crate::i18n::t("Idle").to_owned(),
+            rate: crate::i18n::t("Idle").to_owned(),
+            left: None,
+            idle: true,
             // i18n: the list's pill's tooltip when nothing downloads
             tip: crate::i18n::t("Idle: nothing is downloading").to_owned(),
         };
@@ -566,11 +571,9 @@ pub fn pill(running: &[(f64, Option<f64>)], narrow: bool) -> Pill {
         .try_fold(0.0f64, |m, s| s.map(|s| m.max(s)));
     match longest {
         Some(secs) => Pill {
-            text: if narrow {
-                rate.clone()
-            } else {
-                format!("{rate} \u{b7} {}", short_duration(secs))
-            },
+            rate,
+            left: (!narrow).then(|| short_duration(secs)),
+            idle: false,
             tip: crate::i18n::fmt(
                 // i18n: the list's pill's tooltip: {total} is "8.4 MB/s in total", {time} how long until every download is done, "22 minutes"
                 crate::i18n::t("{total}, everything done in about {time}"),
@@ -578,7 +581,9 @@ pub fn pill(running: &[(f64, Option<f64>)], narrow: bool) -> Pill {
             ),
         },
         None => Pill {
-            text: rate,
+            rate,
+            left: None,
+            idle: false,
             tip: in_total,
         },
     }
@@ -642,6 +647,17 @@ impl RowCmd {
             // i18n: verb: opens the downloaded file
             RowCmd::Open => "Open",
             RowCmd::OpenFolder => "Open folder",
+        }
+    }
+
+    /// Its icon (plan 14's Icons: the toolbar's and the menus' own).
+    pub fn icon(self) -> &'static str {
+        match self {
+            RowCmd::Stop | RowCmd::StopSharing => "tb-stop",
+            RowCmd::Resume => "tb-resume",
+            RowCmd::Retry | RowCmd::RefreshAddress => "gx-refresh",
+            RowCmd::OpenInBrowser | RowCmd::Open => "gx-external",
+            RowCmd::OpenFolder => "cat-folder-open",
         }
     }
 }
@@ -983,6 +999,9 @@ mod tests {
         assert_eq!(shown_columns(c, 899.0), [true, true, true, false, false]);
         assert_eq!(shown_columns(c, 900.0), [true; 5]);
         assert!(folded(899.0) && !folded(900.0));
+        // Beside a wide details pane: Time left goes, then the rate; the name stays.
+        assert_eq!(shown_columns(c, 539.0), [true, true, false, false, false]);
+        assert_eq!(shown_columns(c, 439.0), [true, false, false, false, false]);
     }
 
     fn key(added: u64, rate: Option<f64>, left: Option<f64>) -> SortKey {
@@ -1065,26 +1084,27 @@ mod tests {
         let mb = 1024.0 * 1024.0;
         let p = pill(&[(4.0 * mb, Some(600.0)), (4.4 * mb, Some(1320.0))], false);
         let total = crate::model::rate(8.4 * mb);
-        assert_eq!(p.text, format!("{total} \u{b7} 22m"));
+        assert_eq!((&p.rate, p.left.as_deref()), (&total, Some("22m")));
         assert_eq!(
             p.tip,
             format!("{total} in total, everything done in about 22 minutes")
         );
         let long = pill(&[(mb, Some(3.0 * 3600.0 + 40.0 * 60.0))], false);
-        assert!(long.text.ends_with("3h 40m"));
+        assert_eq!(long.left.as_deref(), Some("3h 40m"));
         assert!(long.tip.ends_with("3 hours 40 minutes"));
         // One without a time left: the rate only.
         let r = pill(&[(4.0 * mb, Some(600.0)), (4.4 * mb, None)], false);
         assert_eq!(
-            (r.text.clone(), r.tip),
-            (total.clone(), format!("{total} in total"))
+            (r.rate.clone(), r.left, r.tip),
+            (total.clone(), None, format!("{total} in total"))
         );
         // Narrow: no duration.
-        assert_eq!(pill(&[(mb, Some(60.0))], true).text, crate::model::rate(mb));
+        let narrow = pill(&[(mb, Some(60.0))], true);
+        assert_eq!((narrow.rate, narrow.left), (crate::model::rate(mb), None));
         let idle = pill(&[], false);
         assert_eq!(
-            (idle.text.as_str(), idle.tip.as_str()),
-            ("Idle", "Idle: nothing is downloading")
+            (idle.rate.as_str(), idle.idle, idle.tip.as_str()),
+            ("Idle", true, "Idle: nothing is downloading")
         );
     }
 

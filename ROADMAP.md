@@ -766,7 +766,9 @@ These ship in a later version, when they're ready.
   five columns sorted by a click on their heads, Display options (row height, columns, Show
   finished downloads), each row's state, note and hover commands, a menu by the row's state, a
   bar for several selected rows, the empty states, Stop's question where the server can't
-  resume, F6, and Delete for a category in Options → Save to
+  resume, F6, and Delete for a category in Options → Save to; and its look (14b): a ring for each
+  row's state, icon commands, the header with the total rate, the floating selection bar, and
+  Stop's question at the Stop pressed
 - 🔄 The browser extension's media list naming a file after its page, as an option: in review
 - ✅ A new look, "Graphite": a theme with its own colours, icons and typeface, the main window
   and every dialog restyled, with an optional paste bar and details pane; the plan and mockups are

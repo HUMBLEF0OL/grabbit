@@ -58,9 +58,9 @@ In the paste bar's address box, **Enter** does what its button says, **Esc** lea
 
 | Keys | What they do |
 |---|---|
-| **Tab** / **Shift+Tab** | The next / previous stop: the paste bar, the tabs above the list, **Type**, **Display options**, the column titles, the list, and the bar under it while two or more downloads are selected |
-| **F6** / **Shift+F6** | The next / previous part of the window: the toolbar, the paste bar, the tabs above the list, the list, the bar under it, the title bar's menus |
-| **Left** / **Right** | On the tabs: show the next / previous one. On the column titles, the toolbar, the title bar's menus or the bar under the list: move along it |
+| **Tab** / **Shift+Tab** | The next / previous stop: the paste bar, the tabs above the list, **Type**, **Display options**, the column titles, the list, and the bar over its end while two or more downloads are selected |
+| **F6** / **Shift+F6** | The next / previous part of the window: the toolbar, the paste bar, the tabs above the list, the list, the bar over its end, the title bar's menus |
+| **Left** / **Right** | On the tabs: show the next / previous one. On the column titles, the toolbar, the title bar's menus or the bar over the list: move along it |
 | **Enter** or **Space** | On a column title: sort by it (again: reversed). On a button: press it. On a menu: open it |
 | **Down** | On the toolbar's **Add**, **Start queue** and **Stop queue**: open its menu. On a menu: open it |
 

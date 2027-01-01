@@ -1187,6 +1187,18 @@ impl Item {
         })
     }
 
+    /// How far the row's ring is closed: a torrent's share at its debrid service while that
+    /// works (None: the service doesn't say), else [`Self::fraction`].
+    pub fn ring_share(&self) -> Option<f64> {
+        let service = match &self.live {
+            Some(Live {
+                dl: Job::Remote(r), ..
+            }) => r.at_service().map(|(_, share)| share),
+            _ => None,
+        };
+        ring_share(service, self.fraction())
+    }
+
     /// The Status column: `13.38%`, `Complete`, `Error`, or blank.
     /// A torrent at its debrid service (#44), before its files come: "45% at Real-Debrid" (the
     /// percentage first: the list's Status column is narrow).
@@ -1331,6 +1343,11 @@ impl Item {
     }
 }
 
+/// [`Item::ring_share`]: `service` the debrid service's share while it works, `own` the files'.
+fn ring_share(service: Option<Option<f32>>, own: Option<f64>) -> Option<f64> {
+    service.map_or(own, |share| share.map(f64::from))
+}
+
 /// What a running download shows as downloaded: `now`, its job's; a live stream recording or
 /// being saved (`live`, read before `now`) never less than `shown`. Its recording being saved, its
 /// run is over and what it recorded no longer counts in its progress (0 until its file is
@@ -1379,7 +1396,12 @@ pub fn merging(percent: &str) -> String {
 /// The "Last Try Date" and "Added" columns as stored, e.g. `Oct 28 21:44:12 2026` (the list's
 /// format; read back by `stamp_time`).
 pub fn now_stamp() -> String {
-    crate::clock::now().format(STAMP).to_string()
+    stamp(crate::clock::now().naive_local())
+}
+
+/// The time `t` as stored.
+pub fn stamp(t: chrono::NaiveDateTime) -> String {
+    t.format(STAMP).to_string()
 }
 
 const STAMP: &str = "%b %d %H:%M:%S %Y";
@@ -1729,6 +1751,14 @@ mod tests {
         p.downloaded = 99 * m;
         it.snap = Some(super::tool_snapshot(p, &url));
         assert!(!it.past_last_byte());
+    }
+
+    /// The ring takes the debrid service's share while it works, none when it gives no percent.
+    #[test]
+    fn a_ring_closes_with_the_services_share() {
+        assert_eq!(ring_share(Some(Some(0.5)), None), Some(0.5));
+        assert_eq!(ring_share(Some(None), Some(0.2)), None, "it doesn't say");
+        assert_eq!(ring_share(None, Some(0.2)), Some(0.2), "its files come");
     }
 
     /// Without a size there's no share to show: no 0 % (from #384).

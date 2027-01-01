@@ -12,6 +12,9 @@ is empty it says why, with the one thing to do about it: the first time, **Paste
 finished downloads while **Show finished downloads** is off, that switch; a tab with nothing in
 it, **Show everything**.
 
+At the right above the list, a small label says how fast everything downloads together and how long
+the longest one still takes (**Idle** when nothing runs); point at it to read it as a sentence.
+
 Grabbit opens where you left it: the window's place and size, the tab and the type you were
 looking at, the sort and the columns.
 
@@ -30,16 +33,28 @@ Each tab says how many downloads it holds. **Type** narrows every tab to **Web f
 there are. The search in the title bar narrows further, and the strip then says how many it
 shows of how many.
 
-A row shows its state and, on hover or when selected, a note: where it comes from, how far it
-stopped, how many peers a torrent has, the queue it waits in, the folder a finished one is in, or
-**Error:** and why it failed. On hover it also shows its own commands, such as **Stop**,
-**Resume**, **Retry**, **Open** and **Open folder**, and **More**, its menu.
+The ring before a name shows its state at a glance:
+
+| Ring | What it means |
+|---|---|
+| Green, closing | Downloading; it closes as the file comes in. A short arc that goes round: the size isn't known. |
+| Grey, with a square | Stopped, closed as far as it came. |
+| Dashed | Waiting for its turn. |
+| Red, with an exclamation mark | It failed. |
+| Green, with an arrow up | Finished, and shared with other peers. |
+| A grey disc with a tick | Finished. |
+
+On hover or when selected, a row adds a note: where it comes from, how far it stopped, how many
+peers a torrent has, the queue it waits in or the folder a finished one is in. A failed one always
+says **Error:** and why; point at it to read a long reason whole. At the row's end are its own
+commands, such as **Stop**, **Resume**, **Retry**, **Open** and **Open folder**, and **More** (the
+three dots), its menu. Point at a command to read its name.
 
 ## Columns and sorting
 
 | Column | What it shows |
 |---|---|
-| **Name** | The file's name, its state and its note. |
+| **Name** | Its state's ring, the file's name and its note. |
 | **Transfer rate** | The current speed (a sharing torrent's: what it sends, "up"). |
 | **Time left** | While it downloads. |
 | **Size** | The file's size, when the server told it. |
@@ -52,8 +67,9 @@ stopped, how many peers a torrent has, the queue it waits in, the folder a finis
 - **Display options** (at the right, above the list): **Comfortable** or **Compact** rows; which
   of **Transfer rate**, **Time left**, **Size** and **Added** show; and **Show finished
   downloads** (off keeps **All** to work in progress; **Finished** still lists them).
-- In a window narrower than 900 points, **Size** and **Added** fold away (Display options says
-  so); a sort by one of them goes by **Name** until it shows again.
+- In a window narrower than 900 points, **Size** and **Added** fold away, and beside a wide
+  details pane **Time left** and **Transfer rate** can too (Display options says so); a sort by one
+  of them goes by **Name** until it shows again.
 
 ## Categories
 
@@ -93,13 +109,13 @@ when finished. Then **Open folder**, the queue items (**Add to queue**, or **Mov
 **Properties**, **Delete** and **Delete with files**. A running download can't be deleted: stop it
 first (a sharing torrent can).
 
-With two or more downloads selected, a bar under the list says how many and offers what they
+With two or more downloads selected, a bar over the end of the list says how many and offers what they
 allow together: **Stop**, **Resume**, **Stop sharing**, **Remove from queue**, **Add to queue**,
 **Delete** (the ones not downloading) and **Clear the selection**. The right-click menu then acts
 on all of them too.
 
-Stopping a download whose server can't resume asks first: **Keep downloading** or **Stop anyway**
-(it would start over from the beginning).
+Stopping a download whose server can't resume asks first, beside the **Stop** you pressed: **Keep
+downloading** (also **Esc**) or **Stop anyway** (it would start over from the beginning).
 
 ## Properties
 
