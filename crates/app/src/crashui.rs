@@ -7,13 +7,14 @@
 //! stacks show bare addresses, and GitHub is searched for the issue already filed for the same
 //! problem. An unexplained exit (it may be the system shutting down) is only saved, no window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use egui::{Pos2, Rect, Ui, ViewportBuilder};
 use mdm_crash::MonitorArgs;
+use mdm_crash::analyze::Thread;
 use mdm_crash::github::{self, Found};
 use mdm_crash::monitor::{self, Event};
 use mdm_crash::protocol::{Kind, Notes};
@@ -86,6 +87,14 @@ pub fn monitor_main(m: MonitorArgs) -> eframe::Result {
         }
     };
     tracing::warn!("crash monitor: {} report", kind.word());
+    // A freeze inside the graphics driver is remembered now, once, before anything here draws:
+    // the report's window then passes over that driver too (`Known::suspect` below), which may
+    // still be stuck and hold it as well.
+    let made = (kind == Kind::Freeze).then(|| {
+        let made = make_report(dump.as_deref(), kind, notes.clone(), &m.data);
+        note_driver_freeze(&made);
+        made
+    });
 
     // The window follows MDM's theme.
     let settings = crate::store::load().settings;
@@ -141,6 +150,7 @@ pub fn monitor_main(m: MonitorArgs) -> eframe::Result {
                 data,
                 parent: m.parent,
             },
+            made,
             rx,
         )
     })
@@ -193,9 +203,15 @@ struct ReportWindow {
 }
 
 impl ReportWindow {
-    fn new(ctx: egui::Context, job: Job, events: Receiver<Event>) -> ReportWindow {
+    /// `made`: the report, when it was made before the window (a freeze's).
+    fn new(
+        ctx: egui::Context,
+        job: Job,
+        made: Option<Made>,
+        events: Receiver<Event>,
+    ) -> ReportWindow {
         let shared = Arc::new(Mutex::new(Shared::default()));
-        prepare(&job, shared.clone(), ctx);
+        prepare(&job, made, shared.clone(), ctx);
         ReportWindow {
             recovered: job.notes.recovered,
             job,
@@ -215,9 +231,26 @@ impl ReportWindow {
     }
 }
 
-/// Read the dump, fetch the release's symbols when its stacks lack them and read it again, then
-/// look for the issue already filed: on a thread, the window repainted at each step.
-fn prepare(job: &Job, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
+/// The release's symbols folder, for a report of `notes`' session (none when its version isn't
+/// known).
+fn symbol_stores(notes: &Notes, data: &Path) -> Vec<PathBuf> {
+    let version = notes.session.as_ref().map(|s| s.version.as_str());
+    version
+        .map(|v| mdm_crash::symbols::store(data, v))
+        .into_iter()
+        .collect()
+}
+
+/// Read the dump and write its report, with the symbols already here.
+fn make_report(dump: Option<&Path>, kind: Kind, notes: Notes, data: &Path) -> Made {
+    let stores = symbol_stores(&notes, data);
+    report::make(dump, kind, notes, data, &stores)
+}
+
+/// Read the dump (unless `made` already has), fetch the release's symbols when its stacks lack
+/// them and read it again, then look for the issue already filed: on a thread, the window
+/// repainted at each step.
+fn prepare(job: &Job, made: Option<Made>, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     let (dump, kind, notes, data) = (
         job.dump.clone(),
         job.kind,
@@ -230,12 +263,7 @@ fn prepare(job: &Job, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             .session
             .as_ref()
             .is_some_and(|s| s.install == mdm_tools::update::Install::Source.label());
-        let store = version
-            .as_deref()
-            .map(|v| mdm_crash::symbols::store(&data, v));
-        let stores: Vec<PathBuf> = store.iter().cloned().collect();
-        let made = report::make(dump.as_deref(), kind, notes.clone(), &data, &stores);
-        note_driver_freeze(&made);
+        let made = made.unwrap_or_else(|| make_report(dump.as_deref(), kind, notes.clone(), &data));
         let missing = made
             .analysis
             .as_ref()
@@ -274,8 +302,7 @@ fn prepare(job: &Job, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             set(&shared, &ctx, |s| s.fetching = None);
             match fetched {
                 Ok(()) => {
-                    let made = report::make(dump.as_deref(), kind, notes, &data, &stores);
-                    note_driver_freeze(&made);
+                    let made = make_report(dump.as_deref(), kind, notes, &data);
                     set(&shared, &ctx, |s| s.made = Some(made));
                 }
                 Err(e) => {
@@ -302,7 +329,8 @@ fn prepare(job: &Job, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
 
 /// A freeze inside the graphics driver, OpenGL's (#847) or Direct3D 12's (#135): remembered, so
 /// the app's next start draws another way (renderer.rs). Read from the stack's modules, which
-/// need no symbols.
+/// need no symbols. Once for each freeze: each call counts as one more failure, and the way is
+/// passed over for twice as long.
 fn note_driver_freeze(made: &Made) {
     if let Some((module, seconds)) = gl_froze(made) {
         crate::renderer::remember_gl_froze(&module, seconds);
@@ -315,7 +343,7 @@ fn note_driver_freeze(made: &Made) {
 /// `gl_driver_frame`): the module and the freeze's seconds.
 fn gl_froze(made: &Made) -> Option<(String, u64)> {
     let drew_gl = drew_with(made).is_some_and(|r| r.starts_with("OpenGL"));
-    let thread = made.frozen_window_thread().filter(|_| drew_gl)?;
+    let thread = stuck_window_thread(made).filter(|_| drew_gl)?;
     let modules = thread.frames.iter().map(|f| f.module.as_deref());
     // MDM_TEST_GL_STALL=1 (off-screen test copies): the app's stall stands for a driver's.
     let testing =
@@ -330,10 +358,18 @@ fn gl_froze(made: &Made) -> Option<(String, u64)> {
 fn d3d_froze(made: &Made) -> Option<(String, u64)> {
     let on_card =
         drew_with(made).is_some_and(|r| r.starts_with("Direct3D 12") && !r.contains("[software]"));
-    let thread = made.frozen_window_thread().filter(|_| on_card)?;
+    let thread = stuck_window_thread(made).filter(|_| on_card)?;
     let modules = thread.frames.iter().map(|f| f.module.as_deref());
     let module = crate::renderer::d3d_driver_frame(modules)?;
     Some((module, froze_for(made)))
+}
+
+/// A freeze's window thread, where the freeze held it. None when the window answered again
+/// before the dump was handled: the dump may be of a later frame (#355, #420), whose ordinary
+/// call into the driver says nothing of what held the frozen one.
+fn stuck_window_thread(made: &Made) -> Option<&Thread> {
+    made.frozen_window_thread()
+        .filter(|_| !made.notes.recovered)
 }
 
 /// What drew the session's windows, as its report says.
@@ -782,6 +818,13 @@ mod tests {
             gl_froze(&report(Kind::Freeze, gl, &gl_stack)),
             Some(("ig9icd64.dll".to_owned(), 50))
         );
+        // The window answered again before the dump was handled: its stack may be a later
+        // frame's, so no driver is blamed.
+        for (renderer, stack) in [(card, &stack[..]), (gl, &gl_stack[..])] {
+            let mut late = report(Kind::Freeze, renderer, stack);
+            late.notes.recovered = true;
+            assert_eq!((d3d_froze(&late), gl_froze(&late)), (None, None));
+        }
     }
 
     #[test]
