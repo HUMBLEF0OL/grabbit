@@ -28,7 +28,8 @@
 //! ([`gl_driver_frame`]: the crash report's window reads that from the freeze's stack; the cards
 //! of upstream issue 847 froze or crashed there while showing a frame). WARP draws right on those
 //! cards, but keeps the processor busier, so OpenGL comes first. WARP failing too is remembered
-//! apart (`direct3d-software-failed.txt`), and OpenGL draws.
+//! apart (`direct3d-software-failed.txt`), and OpenGL draws. The window freezing inside Direct3D
+//! 12's driver on a card ([`d3d_driver_frame`]) is remembered the same way, and OpenGL draws next.
 //!
 //! Testing overrides, in this order: `/renderer <name>` on the command line, then
 //! `MDM_RENDERER=<name>`. Names: `opengl` (`gl`); `direct3d` (`d3d`) or `gpu`; `warp` or
@@ -496,7 +497,7 @@ pub enum Why {
     LostTwice,
     /// OpenGL older than MDM can draw with ([`gl_unfit`], #835).
     TooOld,
-    /// The window froze inside OpenGL's driver ([`gl_driver_frame`], #847).
+    /// The window froze inside the driver ([`gl_driver_frame`], [`d3d_driver_frame`], #847).
     FrozeInDriver,
     /// Anything else (the log has eframe's error).
     Other,
@@ -762,7 +763,7 @@ fn in_login_rush() -> bool {
 }
 
 /// The way that drew its first frame: tried again after it failed here, it is forgotten; one
-/// whose failure comes after the first frame (a freeze inside OpenGL's driver, the card lost
+/// whose failure comes after the first frame (a freeze inside the driver, the card lost
 /// twice) is kept as drawing again until it has drawn for [`FINE_FOR`] without failing.
 fn drew_again() {
     let Some(way) = TRYING.lock().ok().and_then(|t| *t) else {
@@ -1221,6 +1222,45 @@ pub fn remember_gl_froze(module: &str, seconds: u64) {
     let details = format!("the window froze for {seconds} s inside {module} as OpenGL drew");
     tracing::warn!("OpenGL can't draw Grabbit here: {details}; passed over from the next start");
     remember_failure(Way::OpenGl, Why::FrozeInDriver, &details);
+}
+
+/// Where a frozen window thread's stack (its frames' modules, top first) shows it stuck inside
+/// Direct3D 12 or a card maker's Direct3D 12 driver (#135: the window thread in Intel's
+/// `igd12um64xel.dll` under `D3D12Core.dll`, wgpu freeing a buffer; upstream issue 847): above the
+/// program's own code, `d3d12.dll`, `d3d12core.dll` or `dxgi.dll`, NVIDIA's `nvwgf2um*.dll`, AMD's
+/// `amdxc*.dll` or Intel's `igd12um*.dll`. Its module's name, if so. Below the program's code they
+/// don't count (a window's message handling), and neither does WARP's `d3d10warp.dll`: a software
+/// renderer has no other card to move to.
+pub fn d3d_driver_frame<'a>(modules: impl IntoIterator<Item = Option<&'a str>>) -> Option<String> {
+    let driver = |m: &str| {
+        let m = m.to_ascii_lowercase();
+        m == "d3d12.dll"
+            || m == "d3d12core.dll"
+            || m == "dxgi.dll"
+            || m.starts_with("nvwgf2um")
+            || m.starts_with("amdxc")
+            || m.starts_with("igd12um")
+    };
+    for m in modules.into_iter().flatten() {
+        if driver(m) {
+            return Some(m.to_owned());
+        }
+        if m.to_ascii_lowercase().ends_with(".exe") {
+            return None;
+        }
+    }
+    None
+}
+
+/// The window froze inside Direct3D 12's driver on a graphics card (the crash report's window
+/// read it from the freeze's stack, [`d3d_driver_frame`]): remembered as OpenGL's is
+/// ([`remember_gl_froze`]), so the next starts draw with OpenGL, and Direct3D 12 is tried again
+/// as [`wait`] says or after a driver update (#135).
+pub fn remember_d3d_froze(module: &str, seconds: u64) {
+    let name = Way::Card.name();
+    let details = format!("the window froze for {seconds} s inside {module} as {name} drew");
+    tracing::warn!("{name} can't draw Grabbit here: {details}; passed over from the next start");
+    remember_failure(Way::Card, Why::FrozeInDriver, &details);
 }
 
 /// `MDM_TEST_GL_STALL=1` (off-screen test copies): once, a few seconds after the first frame
@@ -2268,6 +2308,42 @@ mod tests {
             gl_driver_frame(stall, true).as_deref(),
             Some("MDM_TEST_GL_STALL")
         );
+    }
+
+    /// A freeze's window thread inside Direct3D 12's driver (#135's stack), and not in the
+    /// program's own code, WARP, or OpenGL's driver.
+    #[test]
+    fn a_freeze_inside_a_direct3d_12_driver() {
+        let at = |modules: &[&'static str]| modules.iter().map(|m| Some(*m)).collect::<Vec<_>>();
+        let mdm = "grabbit.exe";
+        for (stack, driver) in [
+            (
+                at(&[
+                    "win32u.dll",
+                    "D3D12Core.dll",
+                    "igd12um64xel.dll",
+                    "D3D12Core.dll",
+                    "D3D12.dll",
+                    mdm,
+                ]),
+                "D3D12Core.dll",
+            ),
+            (at(&["ntdll.dll", "nvwgf2umx.dll", mdm]), "nvwgf2umx.dll"),
+            (
+                vec![None, Some("amdxc64.dll"), Some("dxgi.dll"), Some(mdm)],
+                "amdxc64.dll",
+            ),
+        ] {
+            assert_eq!(d3d_driver_frame(stack).as_deref(), Some(driver));
+        }
+        for stack in [
+            at(&["ntdll.dll", "user32.dll", mdm, "d3d12.dll"]),
+            at(&["ntdll.dll", "d3d10warp.dll", mdm]),
+            at(&["ntdll.dll", "ig9icd64.dll", "opengl32.dll", mdm]),
+            vec![None, None],
+        ] {
+            assert_eq!(d3d_driver_frame(stack), None);
+        }
     }
 
     /// Windows' plans are what they were before Vulkan and Metal (#206): the same attempts for
