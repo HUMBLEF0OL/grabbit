@@ -745,6 +745,12 @@ upstream fixes and features of 2026-11-21.
   and drops the empty file-count line of a single file; "Don't show this window again" and
   Options reach progress windows already open whose When done wasn't changed by hand.
 
+## Next version (on `dev`)
+
+- ✅ A freeze inside a Direct3D 12 graphics driver (Intel's, NVIDIA's, AMD's) moves Grabbit to
+  OpenGL from the next start, as a freeze inside OpenGL's driver already did
+  ([#135](https://github.com/HUMBLEF0OL/grabbit/issues/135), upstream issue 847)
+
 ## Being worked on
 
 These ship in a later version, when they're ready.

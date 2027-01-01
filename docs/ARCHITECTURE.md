@@ -113,8 +113,9 @@ eframe's wgpu, with that one backend only: Direct3D 12 (the default). View → D
 from the next start (`crates/app/src/renderer.rs`): when the chosen one can't start, the other one is
 tried, so the windows always open. A watched start with the system's API leaves a marker until
 its first frame is drawn: a start that ends before it (a crash inside the driver), one whose
-first frame doesn't come within 10 seconds (Grabbit then starts again with OpenGL), or a graphics
-card lost twice in 10 minutes is remembered with its reason, its date, the adapter and the
+first frame doesn't come within 10 seconds (Grabbit then starts again with OpenGL), a graphics
+card lost twice in 10 minutes, or a window that froze inside the driver (the crash report's window
+reads that from the freeze's stack) is remembered with its reason, its date, the adapter and the
 computer's graphics drivers then, which the menu shows. It is tried again after a driver update
 or another card, after a wait that depends on the reason (a week for a late first frame, twice as
 long after each try that fails again), at the next start for a late first frame just after

@@ -235,7 +235,7 @@ fn prepare(job: &Job, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             .map(|v| mdm_crash::symbols::store(&data, v));
         let stores: Vec<PathBuf> = store.iter().cloned().collect();
         let made = report::make(dump.as_deref(), kind, notes.clone(), &data, &stores);
-        note_gl_freeze(&made);
+        note_driver_freeze(&made);
         let missing = made
             .analysis
             .as_ref()
@@ -275,7 +275,7 @@ fn prepare(job: &Job, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             match fetched {
                 Ok(()) => {
                     let made = report::make(dump.as_deref(), kind, notes, &data, &stores);
-                    note_gl_freeze(&made);
+                    note_driver_freeze(&made);
                     set(&shared, &ctx, |s| s.made = Some(made));
                 }
                 Err(e) => {
@@ -300,26 +300,50 @@ fn prepare(job: &Job, shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     });
 }
 
-/// A freeze while OpenGL drew, its window thread stuck inside OpenGL's driver (#847): remembered,
-/// so the app's next start draws another way (renderer.rs). Read from the stack's modules, which
+/// A freeze inside the graphics driver, OpenGL's (#847) or Direct3D 12's (#135): remembered, so
+/// the app's next start draws another way (renderer.rs). Read from the stack's modules, which
 /// need no symbols.
-fn note_gl_freeze(made: &Made) {
-    let drew_gl = made
-        .notes
-        .session
-        .as_ref()
-        .is_some_and(|s| s.renderer.starts_with("OpenGL"));
-    let Some(thread) = made.frozen_window_thread().filter(|_| drew_gl) else {
-        return;
-    };
+fn note_driver_freeze(made: &Made) {
+    if let Some((module, seconds)) = gl_froze(made) {
+        crate::renderer::remember_gl_froze(&module, seconds);
+    } else if let Some((module, seconds)) = d3d_froze(made) {
+        crate::renderer::remember_d3d_froze(&module, seconds);
+    }
+}
+
+/// A freeze while OpenGL drew, its window thread stuck inside OpenGL's driver (renderer.rs
+/// `gl_driver_frame`): the module and the freeze's seconds.
+fn gl_froze(made: &Made) -> Option<(String, u64)> {
+    let drew_gl = drew_with(made).is_some_and(|r| r.starts_with("OpenGL"));
+    let thread = made.frozen_window_thread().filter(|_| drew_gl)?;
     let modules = thread.frames.iter().map(|f| f.module.as_deref());
     // MDM_TEST_GL_STALL=1 (off-screen test copies): the app's stall stands for a driver's.
     let testing =
         crate::offscreen() && std::env::var_os("MDM_TEST_GL_STALL").is_some_and(|v| v == "1");
-    if let Some(module) = crate::renderer::gl_driver_frame(modules, testing) {
-        let seconds = made.notes.freeze.as_ref().map_or(0, |f| f.seconds);
-        crate::renderer::remember_gl_froze(&module, seconds);
-    }
+    let module = crate::renderer::gl_driver_frame(modules, testing)?;
+    Some((module, froze_for(made)))
+}
+
+/// A freeze while Direct3D 12 drew on a graphics card (not WARP, `[software]`), its window
+/// thread stuck inside Direct3D 12's driver (renderer.rs `d3d_driver_frame`): the module and the
+/// freeze's seconds.
+fn d3d_froze(made: &Made) -> Option<(String, u64)> {
+    let on_card =
+        drew_with(made).is_some_and(|r| r.starts_with("Direct3D 12") && !r.contains("[software]"));
+    let thread = made.frozen_window_thread().filter(|_| on_card)?;
+    let modules = thread.frames.iter().map(|f| f.module.as_deref());
+    let module = crate::renderer::d3d_driver_frame(modules)?;
+    Some((module, froze_for(made)))
+}
+
+/// What drew the session's windows, as its report says.
+fn drew_with(made: &Made) -> Option<&str> {
+    made.notes.session.as_ref().map(|s| s.renderer.as_str())
+}
+
+/// How long the freeze had lasted when it was reported, in seconds.
+fn froze_for(made: &Made) -> u64 {
+    made.notes.freeze.as_ref().map_or(0, |f| f.seconds)
 }
 
 fn set(shared: &Mutex<Shared>, ctx: &egui::Context, f: impl FnOnce(&mut Shared)) {
@@ -688,6 +712,78 @@ fn fields(notes: &Notes, kind: Kind, signature: &str, what: &str) -> github::Fie
 
 #[cfg(test)]
 mod tests {
+    use super::{Kind, Made, d3d_froze, gl_froze};
+    use mdm_crash::analyze::{Analysis, Frame, Thread};
+    use mdm_crash::protocol::{Freeze, Notes, Session};
+
+    /// A report whose window thread has this stack (its modules, top first).
+    fn report(kind: Kind, renderer: &str, stack: &[&str]) -> Made {
+        let frame = |m: &&str| Frame {
+            module: Some((*m).to_owned()),
+            ..Default::default()
+        };
+        Made {
+            kind,
+            text: String::new(),
+            signature: String::new(),
+            path: Default::default(),
+            dump: None,
+            analysis: Some(Analysis {
+                threads: vec![Thread {
+                    id: 7,
+                    name: None,
+                    frames: stack.iter().map(frame).collect(),
+                }],
+                ..Default::default()
+            }),
+            notes: Notes {
+                session: Some(Session {
+                    renderer: renderer.to_owned(),
+                    ..Default::default()
+                }),
+                freeze: Some(Freeze {
+                    ui_thread: 7,
+                    main: true,
+                    seconds: 50,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// #135: a freeze inside Direct3D 12's driver counts when the session drew with Direct3D 12
+    /// on a card, never on WARP, never a crash, never in OpenGL's session.
+    #[test]
+    fn a_freeze_inside_a_direct3d_12_driver_is_noted() {
+        let mdm = "grabbit.exe";
+        let card = "Direct3D 12 on Intel(R) Iris(R) Xe Graphics (driver 32.0.101.7092)";
+        let warp = "Direct3D 12 on Microsoft Basic Render Driver (driver 10.0.26100.1) [software]";
+        let gl = "OpenGL on Intel(R) Iris(R) Xe Graphics";
+        let stack = [
+            "win32u.dll",
+            "D3D12Core.dll",
+            "igd12um64xel.dll",
+            "D3D12Core.dll",
+            "D3D12.dll",
+            mdm,
+        ];
+        let froze = report(Kind::Freeze, card, &stack);
+        assert_eq!(d3d_froze(&froze), Some(("D3D12Core.dll".to_owned(), 50)));
+        assert_eq!(gl_froze(&froze), None);
+        assert_eq!(d3d_froze(&report(Kind::Freeze, warp, &stack)), None);
+        assert_eq!(d3d_froze(&report(Kind::Crash, card, &stack)), None);
+        assert_eq!(d3d_froze(&report(Kind::Freeze, gl, &stack)), None);
+        let own = report(Kind::Freeze, card, &["ntdll.dll", mdm, "D3D12.dll"]);
+        assert_eq!(d3d_froze(&own), None);
+        // OpenGL's own are noted as before.
+        let gl_stack = ["win32u.dll", "ig9icd64.dll", "opengl32.dll", mdm];
+        assert_eq!(
+            gl_froze(&report(Kind::Freeze, gl, &gl_stack)),
+            Some(("ig9icd64.dll".to_owned(), 50))
+        );
+    }
+
     #[test]
     fn the_report_fills_fields_the_crash_form_has() {
         // A Windows checkout may give the form CRLF line ends.
