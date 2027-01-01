@@ -5,7 +5,7 @@ build it" (batch A: 14a, 14b, 14c).
 
 | Part | Status | Where |
 | --- | --- | --- |
-| 14a The list's model | Code, tests and docs complete, all automated checks pass; audit approved (round 5); not committed or merged | `docs/14-plan`, commit `5f27da562` and the working tree after it |
+| 14a The list's model | Code, tests and docs complete, all automated checks pass; audit approved (round 5); its own PR to `dev`, ahead of 14b and 14c | `docs/14-plan`, commits `5f27da562` and `eecd9b8fe` |
 | 14b The list's look | Not started | |
 | 14c The details dock | Not started | |
 | 14d to 14g | Not started (batches B and C) | |
@@ -113,8 +113,8 @@ torrent another action was busy with; `main_shots.ps1` waited for the old window
   Interface size 150 and 200 in light; "before" pictures taken from dev
 
 Keys are tested through the window's own frames (`row_rules_tests`). Not run: a keyboard and a
-screen-reader pass by a person; the PR and its screenshots on `pr-shots` (once per batch, step 5).
-Take those with `main_shots.ps1 -Work C:\Users\Public\GrabbitShots`: a finished row's note shows its path.
+screen-reader pass by a person.
+Take the PR's pictures with `main_shots.ps1 -Work C:\Users\Public\GrabbitShots`: a finished row's note shows its path.
 
 For 14b: with a file gone, the row menu shows Enter beside the greyed Open, not beside Open
 folder, which Enter runs; a failed row reads "Error  Error: <reason>" while the plain state word is drawn beside
