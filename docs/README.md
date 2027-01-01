@@ -1,6 +1,6 @@
 # Grabbit — documentation
 
-Grabbit is a free download manager for Windows 10 and 11. It is laid out the way Internet Download Manager users expect: a toolbar, categories on the left, one list of downloads and a browser extension that hands downloads to it.
+Grabbit is a free download manager for Windows 10 and 11. It is laid out the way Internet Download Manager users expect: a toolbar, one list of downloads with tabs above it and a browser extension that hands downloads to it.
 
 These pages explain each part of the program. The tutorials walk through the things people do most, one task each.
 
@@ -21,7 +21,7 @@ These pages explain each part of the program. The tutorials walk through the thi
 
 ## Organising
 
-- **[The download list](download-list.md)** — columns, filters, the categories tree, selecting many downloads, finding one, and deleting downloads with or without their files.
+- **[The download list](download-list.md)** — its tabs and types, columns and sorting, selecting many downloads, finding one, and deleting downloads with or without their files.
 - **[Queues and the Scheduler](queues-and-scheduler.md)** — run downloads a few at a time, start and stop them by the clock, and turn the computer off when they are done.
 
 ## Speed and connections
@@ -54,7 +54,7 @@ These pages explain each part of the program. The tutorials walk through the thi
 - **[Keep some speed for everything else](guide-keep-speed-for-everything-else.md)** — cap Grabbit so browsing and calls stay smooth.
 - **[Download a video from a page](guide-video-from-page.md)** — pick a quality and save a video.
 - **[Carry Grabbit on a USB stick](guide-usb-stick.md)** — the portable copy, with downloads saved to the stick.
-- **[Find a download in a long list](guide-find-in-long-list.md)** — the Find field, its filters and column filters.
+- **[Find a download in a long list](guide-find-in-long-list.md)** — the Find field, its options, the tabs and the Type menu.
 
 ## Help
 

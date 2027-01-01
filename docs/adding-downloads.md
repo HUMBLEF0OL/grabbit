@@ -121,7 +121,7 @@ Grabbit asks the server for the file's name and size, and shows them in **Downlo
 - **Category** — chosen from the file's type (Compressed, Documents, Music, Programs, Video or General). Each category has its own folder. **+** beside it makes a new category.
 - **Save as** — the folder and file name. You can type another, pick one of the last 20 folders you saved to from the arrow at its end, or choose a folder with **...**.
 - **Remember this path for "…" category** — tick it to make the folder you typed the category's folder from now on.
-- **Description** — a note of your own. It shows in the list's **Description** column and Find can search it.
+- **Description** — a note of your own. It shows in the download's **Properties** and Find can search it.
 - **Server** — where the server is: its country's flag and name, and how long a round trip to it takes. See [Where the server is](connections-and-speed.md#where-the-server-is). It stays blank when the browser handed the download over with its name and size, since Grabbit didn't need to ask the server.
 
 ![Download file info for a ZIP file: its address, the Compressed category, the folder it goes to, its size, and the Later, Download now and Cancel buttons](images/help/download-file-info.webp)

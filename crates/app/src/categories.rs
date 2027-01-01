@@ -356,10 +356,8 @@ pub fn apply(settings: &mut Settings, e: CategoryEdit, downloads: &Path) -> Cate
 /// Delete a category: a user's goes, a built-in one by file type is marked deleted (#93); the
 /// downloads still in it become General (`items`), files stay put. General and Torrents stay.
 pub fn delete(settings: &mut Settings, cat: Category, items: &mut [crate::model::Item]) {
-    match cat {
-        Category::Custom(id) => settings.custom_categories.retain(|c| c.id != id),
-        c if c.editable() => builtin_entry(settings, c).deleted = true,
-        _ => return,
+    if !drop_from(settings, cat) {
+        return;
     }
     settings.publish_categories();
     for i in items {
@@ -367,6 +365,17 @@ pub fn delete(settings: &mut Settings, cat: Category, items: &mut [crate::model:
             i.category = Category::General;
         }
     }
+}
+
+/// `settings` without `cat`, the categories in use as they are (not published). False: it is
+/// one that can't be deleted.
+pub fn drop_from(settings: &mut Settings, cat: Category) -> bool {
+    match cat {
+        Category::Custom(id) => settings.custom_categories.retain(|c| c.id != id),
+        c if c.editable() => builtin_entry(settings, c).deleted = true,
+        _ => return false,
+    }
+    true
 }
 
 /// Options → Save to → Restore the built-in categories: the five by file type come back as

@@ -1,5 +1,5 @@
 //! The download list on disk: `%APPDATA%\grabbit\downloads.json`, written with craft-atomic.
-//! Also holds the list's column layout (order, widths, visibility, sort).
+//! The list's own view (its tab, type, sort and columns) is in its settings (plan 14a).
 //!
 //! Generations: `downloads.json.bak` is the list before the last save; `.1.bak` and `.2.bak`
 //! are older, rotated at most every `GENERATION_EVERY` and only when the list changed. Loading
@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::list::Layout;
 use crate::model::{Item, Status};
 use crate::queue::Queue;
 use crate::settings::Settings;
@@ -22,8 +21,6 @@ use crate::settings::Settings;
 struct ListFile {
     next_id: u64,
     items: Vec<Item>,
-    #[serde(default)]
-    columns: Option<Layout>,
     #[serde(default)]
     settings: Settings,
     #[serde(default)]
@@ -39,7 +36,6 @@ const VERSION: u32 = 2;
 pub struct Loaded {
     pub next_id: u64,
     pub items: Vec<Item>,
-    pub columns: Option<Layout>,
     pub settings: Settings,
     pub queues: Vec<Queue>,
 }
@@ -53,7 +49,6 @@ pub fn load() -> Loaded {
     let empty = Loaded {
         next_id: 1,
         items: Vec::new(),
-        columns: None,
         settings: Settings::default(),
         queues: Vec::new(),
     };
@@ -148,7 +143,6 @@ fn load_from(p: &Path, empty: Loaded) -> Loaded {
             Loaded {
                 next_id: f.next_id.max(1),
                 items: f.items,
-                columns: f.columns,
                 settings,
                 queues: f.queues,
             }
@@ -220,11 +214,10 @@ fn save_to(
     p: &Path,
     next_id: u64,
     items: &[Item],
-    columns: &Layout,
     settings: &Settings,
     queues: &[Queue],
 ) -> std::io::Result<()> {
-    let json = encode(p, next_id, items, columns, settings, queues)?;
+    let json = encode(p, next_id, items, settings, queues)?;
     write(p, &json)
 }
 
@@ -233,7 +226,6 @@ fn encode(
     p: &Path,
     next_id: u64,
     items: &[Item],
-    columns: &Layout,
     settings: &Settings,
     queues: &[Queue],
 ) -> std::io::Result<Vec<u8>> {
@@ -247,7 +239,6 @@ fn encode(
         version: u32,
         next_id: u64,
         items: Vec<&'a Item>,
-        columns: &'a Layout,
         settings: &'a Settings,
         queues: &'a [Queue],
     }
@@ -259,7 +250,6 @@ fn encode(
             next_id,
             // A private window's downloads live in memory only, as the browser keeps them.
             items: items.iter().filter(|i| !i.context.private).collect(),
-            columns,
             settings,
             queues,
         })
@@ -341,12 +331,11 @@ impl Saver {
         &self,
         next_id: u64,
         items: &[Item],
-        columns: &Layout,
         settings: &Settings,
         queues: &[Queue],
     ) -> std::io::Result<()> {
         let Some(p) = path() else { return Ok(()) };
-        let json = encode(&p, next_id, items, columns, settings, queues)?;
+        let json = encode(&p, next_id, items, settings, queues)?;
         self.queue(p, json);
         Ok(())
     }
@@ -401,20 +390,45 @@ mod tests {
         Loaded {
             next_id: 1,
             items: Vec::new(),
-            columns: None,
             settings: Settings::default(),
             queues: Vec::new(),
         }
+    }
+
+    /// Plan 14a: a list saved before the list's redesign, with a tree node as its view and an
+    /// index-based column layout, still loads: its downloads are kept, the old keys ignored, and
+    /// the list shows All in its default sort.
+    #[test]
+    fn a_list_saved_with_a_tree_view_and_columns_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("downloads.json");
+        let old = r#"{
+            "version": 2,
+            "next_id": 7,
+            "items": [],
+            "columns": {"order": [9, 0, 1, 2, 3, 4, 5, 12, 10, 11, 6, 8, 7],
+                        "visible": [true, false, true, true, true, true, false, false, true, true,
+                                    false, false, false],
+                        "sort": [2, true], "version": 1},
+            "settings": {"view": {"Queue": 0}, "show_categories": true,
+                         "branches": [true, false, false, false],
+                         "graphite_categories_width": 300, "double_click_open": true},
+            "queues": []
+        }"#;
+        std::fs::write(&p, old).unwrap();
+        let l = load_from(&p, empty());
+        assert_eq!(l.next_id, 7, "the list itself loaded, not the empty one");
+        assert_eq!(l.settings.saved_view, crate::views::View::All);
+        assert_eq!(l.settings.list_sort, crate::views::ListSort::default());
     }
 
     #[test]
     fn the_saver_writes_the_newest_list_off_the_calling_thread() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("downloads.json");
-        let layout = crate::list::ListState::default().layout();
         let saver = Saver::new();
         for id in [3, 5] {
-            let json = encode(&p, id, &[], &layout, &Settings::default(), &[]).unwrap();
+            let json = encode(&p, id, &[], &Settings::default(), &[]).unwrap();
             saver.queue(p.clone(), json);
         }
         assert!(saver.flush_until(None));
@@ -466,12 +480,11 @@ mod tests {
     fn a_downloads_referer_is_kept_across_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("downloads.json");
-        let layout = crate::list::ListState::default().layout();
         let url = url::Url::parse("https://files.example.net/a.zip").unwrap();
         let mut a = Item::new(1, url, "a.zip".into(), crate::model::Category::Compressed);
         a.set_referer(Some("https://www.example.com/get".into()));
         a.context.cookies = Some("sid=1".into());
-        save_to(&p, 2, &[a], &layout, &Settings::default(), &[]).unwrap();
+        save_to(&p, 2, &[a], &Settings::default(), &[]).unwrap();
         assert!(!std::fs::read_to_string(&p).unwrap().contains("sid=1"));
         let back = load_from(&p, empty());
         let b = &back.items[0];
@@ -487,9 +500,8 @@ mod tests {
     fn a_damaged_list_falls_back_to_the_previous_generation() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("downloads.json");
-        let layout = crate::list::ListState::default().layout();
-        save_to(&p, 7, &[], &layout, &Settings::default(), &[]).unwrap();
-        save_to(&p, 9, &[], &layout, &Settings::default(), &[]).unwrap();
+        save_to(&p, 7, &[], &Settings::default(), &[]).unwrap();
+        save_to(&p, 9, &[], &Settings::default(), &[]).unwrap();
         assert_eq!(load_from(&p, empty()).next_id, 9);
         std::fs::write(&p, b"{ not json").unwrap();
         let back = load_from(&p, empty());
@@ -511,7 +523,6 @@ mod tests {
     fn a_list_of_thousands_saves_and_loads_quickly() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("downloads.json");
-        let layout = crate::list::ListState::default().layout();
         let items: Vec<Item> = (1..=6000u64)
             .map(|id| {
                 let url =
@@ -531,7 +542,7 @@ mod tests {
             })
             .collect();
         let t = std::time::Instant::now();
-        let json = encode(&p, 6001, &items, &layout, &Settings::default(), &[]).unwrap();
+        let json = encode(&p, 6001, &items, &Settings::default(), &[]).unwrap();
         let encoded = t.elapsed();
         write(&p, &json).unwrap();
         let written = t.elapsed() - encoded;
@@ -554,8 +565,7 @@ mod tests {
     }
 
     fn save_n(p: &Path, n: u64) {
-        let layout = crate::list::ListState::default().layout();
-        save_to(p, n, &[], &layout, &Settings::default(), &[]).unwrap();
+        save_to(p, n, &[], &Settings::default(), &[]).unwrap();
     }
 
     /// Pretend `.1.bak` was written `age` ago.
@@ -657,8 +667,7 @@ mod tests {
         // Written as version 2, a 1 chosen in the Scheduler stays.
         let mut q = Queue::new("Main download queue", false);
         q.files_at_once = 1;
-        let layout = crate::list::ListState::default().layout();
-        save_to(&p, 3, &[], &layout, &Settings::default(), &[q]).unwrap();
+        save_to(&p, 3, &[], &Settings::default(), &[q]).unwrap();
         assert_eq!(load_from(&p, empty()).queues[0].files_at_once, 1);
     }
 
@@ -669,8 +678,7 @@ mod tests {
         let p = dir.path().join("downloads.json");
         std::fs::create_dir(&p).unwrap();
         let _ = load_from(&p, empty());
-        let layout = crate::list::ListState::default().layout();
-        assert!(save_to(&p, 5, &[], &layout, &Settings::default(), &[]).is_err());
+        assert!(save_to(&p, 5, &[], &Settings::default(), &[]).is_err());
         assert!(p.is_dir());
     }
 
@@ -678,11 +686,10 @@ mod tests {
     fn a_damaged_file_never_replaces_a_good_backup() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("downloads.json");
-        let layout = crate::list::ListState::default().layout();
-        save_to(&p, 3, &[], &layout, &Settings::default(), &[]).unwrap();
-        save_to(&p, 4, &[], &layout, &Settings::default(), &[]).unwrap();
+        save_to(&p, 3, &[], &Settings::default(), &[]).unwrap();
+        save_to(&p, 4, &[], &Settings::default(), &[]).unwrap();
         std::fs::write(&p, b"garbage").unwrap();
-        save_to(&p, 5, &[], &layout, &Settings::default(), &[]).unwrap();
+        save_to(&p, 5, &[], &Settings::default(), &[]).unwrap();
         assert_eq!(parse(&backup_path(&p)).unwrap().next_id, 3);
     }
 }

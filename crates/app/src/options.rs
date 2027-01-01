@@ -210,6 +210,9 @@ pub struct OptionsDialog {
     cat_edit: Option<crate::categories::CategoryDialog>,
     /// Save to → Restore the built-in categories: its question (#93).
     restore_ask: Option<crate::dialogs::Confirm>,
+    /// Save to → Delete (plan 14a): the category to delete, for the app to ask about and do
+    /// (`take_delete`): its question and its downloads are the app's.
+    delete_asked: Option<Category>,
     /// Connection caps the engine learned, shown as "(auto)" rows under Exceptions.
     learned: Vec<(String, u32)>,
     /// 7-Zip's program (Archives: RAR goes through it), looked for when the window opens.
@@ -342,6 +345,7 @@ impl OptionsDialog {
             set_up_seen: 0,
             cat_edit: None,
             restore_ask: None,
+            delete_asked: None,
             learned,
             seven_zip: crate::extractq::seven_zip(),
             adapters: None,
@@ -370,6 +374,26 @@ impl OptionsDialog {
     /// The page shown (the numbers in `PAGES`).
     pub(crate) fn page(&self) -> usize {
         self.page
+    }
+
+    /// Save to → Delete was pressed on this category: the app asks (`dialogs::DeleteCategory`)
+    /// and deletes it. Once.
+    pub(crate) fn take_delete(&mut self) -> Option<Category> {
+        self.delete_asked.take()
+    }
+
+    /// A category was deleted (Save to → Delete, its question answered): the draft drops it
+    /// too, keeping its other unsaved edits, so Save can't bring it back; what it opened with
+    /// drops it as well, so the deletion isn't an edit to save.
+    pub(crate) fn categories_from(&mut self, cat: Category, downloads: &std::path::Path) {
+        // Only the draft's are published: it may have categories not saved yet.
+        for s in [&mut self.from, &mut self.opened] {
+            crate::categories::drop_from(s, cat);
+        }
+        crate::categories::delete(&mut self.s, cat, &mut []);
+        let cats = Category::all();
+        self.category = self.category.min(cats.len() - 1);
+        self.cat_dir = display_dir(&self.s.category_dir(cats[self.category], downloads));
     }
 
     /// Remote → Pair a device... is open: the remote control shows a pairing code.
@@ -848,15 +872,20 @@ impl OptionsDialog {
         let dir_line = with_category(crate::i18n::t(
             "Default download folder for \"{category}\" category",
         ));
-        // New / Edit... (D-021): a category of the user's; a built-in one's folder. One width for
-        // both, as wide as the longer label in this language (#192), after the list.
+        // New / Edit... / Delete (D-021, plan 14a): a category of the user's; a built-in one's
+        // folder; deleting one (not General nor Torrents). One width for the three, as wide as
+        // the longest label in this language (#192), after the list.
         let col_w = winui::button_fit_width(
             &p,
-            winui::widest_label(&p, &["New", "Edit..."]),
+            winui::widest_label(&p, &["New", "Edit...", "Delete"]),
             73.0,
-            142.0,
+            120.0,
         );
-        let (edit_x, new_x) = (right - col_w, right - 2.0 * col_w - 8.0);
+        let (delete_x, edit_x, new_x) = (
+            right - col_w,
+            right - 2.0 * col_w - 8.0,
+            right - 3.0 * col_w - 16.0,
+        );
         // The mock's wide form (240): Category, the folder, the temporary directory. A long
         // category name widens the folder's label only so far: the list keeps 120, the label is
         // cut with "..." (whole on hover).
@@ -908,6 +937,25 @@ impl OptionsDialog {
             let cat = cats[self.category];
             let folder = self.s.category_dir(cat, downloads);
             self.cat_edit = Some(crate::categories::CategoryDialog::edit(cat, &folder));
+        }
+        let deletable = cats[self.category].editable();
+        if winui::button_light(
+            ui,
+            r(o, delete_x, 110.0, col_w, h),
+            // i18n: verb: deletes the category
+            "Delete",
+            if deletable {
+                ButtonKind::Normal
+            } else {
+                ButtonKind::Disabled
+            },
+            false,
+        )
+        .clicked()
+            && deletable
+        {
+            self.commit_cat_dir(downloads);
+            self.delete_asked = Some(cats[self.category]);
         }
         // The category chosen this frame names the rows after it.
         let cat = cats[self.category];

@@ -1,5 +1,5 @@
-//! The main window (notes/ui-spec/main-window.md): menu bar, toolbar, Categories tree and the
-//! download list at IDM 6.42's measured positions, plus the download actions behind them.
+//! The main window (notes/ui-spec/main-window.md): menu bar, toolbar, the download list with its
+//! view tabs and Type menu (plan 14a), plus the download actions behind them.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,7 +14,6 @@ use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use crate::adddlg::AddWindow;
 use crate::chrome::{
     self, IconKey, MenuBarEvent, MenuEntry, MenuKind, PopupResult, ShellIcons, ToolbarEvent,
-    TreeEvent, TreeRow,
 };
 use crate::dialogs::{self, Complete, FileInfo, Outcome, Start};
 use crate::icons::Icon;
@@ -24,18 +23,17 @@ use crate::progress::{self, Progress};
 use crate::queue::{self, Member, Queue};
 use crate::settings::Settings;
 use crate::store;
+use crate::views::{self, ListSort, SortCol, State, TypeFilter, View};
 use crate::winui;
 use mdm_ipc as ipc;
 
-/// A node of the Categories tree, what the list shows (saved: the last one comes back).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) enum View {
-    All,
-    Cat(Category),
-    Unfinished(Option<Category>),
-    Finished(Option<Category>),
-    /// A queue (index into `App::queues`).
-    Queue(usize),
+/// Why a download starts (`App::start`): a new one, a Resume, or quietly (a queue, the
+/// Scheduler, a restart).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Show {
+    New,
+    Resume,
+    None,
 }
 
 /// What was being added when its address turned out to be in the list already.
@@ -48,6 +46,11 @@ enum Pending {
     /// the menu's look-up: it goes with the new download only, never to the one already there.
     Video(Box<crate::videodlg::VideoAdd>, bool),
 }
+
+/// The list pane's header band (its view tabs, Type, the pill, Display options) and the
+/// selection bar's height (plan 14a, drawn plainly until 14b).
+const LIST_HEADER_H: f32 = 40.0;
+const BAR_H: f32 = 40.0;
 
 /// How long a passing note stays in the status strip (plan 12a, E3).
 const STRIP_NOTE: Duration = Duration::from_secs(6);
@@ -161,7 +164,6 @@ enum Cmd {
     /// Start / stop a queue (index into `App::queues`).
     StartQueue(usize),
     StopQueue(usize),
-    /// Queue right-click → Edit queue (its files) / Schedule; Delete; New queue...
     /// Tasks → Show drop target (shown / hidden); the drop target's Show main window.
     ToggleDropTarget,
     ShowMain,
@@ -176,22 +178,32 @@ enum Cmd {
     Redownload,
     /// Move the file or rename it (right-click, Ctrl+M).
     MoveRename,
-    /// Categories right-click (D-021): Add category, Properties, Delete (the user's only).
+    /// Add category (D-021); Delete, from Options → Save to (plan 14a) and `/show
+    /// category-delete`.
     AddCategory,
-    CategoryProps(Category),
     DeleteCategory(Category),
-    EditQueue(usize),
-    ScheduleQueue(usize),
-    DeleteQueue(usize),
-    NewQueue,
-    /// Categories right-click → Browse: open the category's folder.
-    Browse(Category),
-    /// List right-click → On double-click → Open (true) / Properties.
-    DoubleClickOpen(bool),
-    /// Right-click → Add to queue → queue index; Remove from queue.
+    /// The chosen downloads in no queue, into this one.
     AddToQueue(usize),
+    /// The chosen downloads in a queue, out of it and into this one.
+    MoveToQueue(usize),
     RemoveFromQueue,
-    ToggleCategories,
+    /// The list's view tabs and Type menu (plan 14a).
+    SetView(View),
+    SetType(TypeFilter),
+    /// A column head (the Sort toolbar) or View → Arrange files: sort by it (again: reversed).
+    SortBy(SortCol),
+    /// Display options: Rows, a column shown or not (by slot), Show finished downloads.
+    Density(views::Density),
+    ToggleListColumn(usize),
+    ToggleShowFinished,
+    /// An empty view's Show everything: All, All types.
+    ShowEverything,
+    /// A web page error's Open in browser: its address in the browser.
+    OpenInBrowser,
+    /// The first start's Get the browser extension: Options → Browser extension.
+    GetExtension,
+    /// The selection bar's ×: nothing selected.
+    ClearSelection,
     /// The status bar's light/dark button (1.0.1; was View → Dark Mode support and Always dark).
     ToggleMode,
     /// View → Paste bar (plan 06).
@@ -213,8 +225,7 @@ enum Cmd {
     OpenWith,
     OpenFolder,
     Properties,
-    /// Show or hide a list column (data slot).
-    ToggleColumn(usize),
+
     /// Downloads → Speed Limiter.
     LimiterOn,
     LimiterOff,
@@ -264,18 +275,10 @@ enum Cmd {
     FindNext,
     /// Shift+F3: the match before the selection.
     FindPrevious,
-    /// View → Arrange files: sort by a column (data slot), or by order of addition.
-    Arrange(Option<usize>),
-    /// Header right-click → Clear all filters.
-    ClearFilters,
     /// An empty list's "Clear search": the title bar's Find field emptied.
     ClearSearch,
     /// Every download the list shows (Ctrl+A).
     SelectAll,
-    /// The All Downloads view (an empty list's link).
-    ShowAll,
-    /// Header right-click → Reset columns.
-    ResetColumns,
     None,
 }
 
@@ -562,44 +565,48 @@ impl Cmd {
             Cmd::AddUrl => "tb-add-url",
             Cmd::OpenTorrentFile => "tb-add-torrent",
             Cmd::AddFromClipboard => "gx-clipboard",
-            Cmd::AddMagnet | Cmd::LinkGrabber | Cmd::RefreshAddress | Cmd::TogglePasteBar => {
-                "gx-link"
-            }
+            Cmd::AddMagnet | Cmd::LinkGrabber | Cmd::TogglePasteBar => "gx-link",
+            Cmd::RefreshAddress => "gx-refresh",
             Cmd::ToggleDetails => "gx-sidebar",
             Cmd::Options => "tb-options",
             Cmd::Batch(false) => "gx-list-numbers",
             Cmd::Batch(true) | Cmd::CopyAddress => "gx-copy",
+            Cmd::Density(_) | Cmd::ToggleListColumn(_) | Cmd::ToggleShowFinished => {
+                return None;
+            }
             Cmd::VideoPage => "ft-video",
             Cmd::RssFeeds(_) => "gx-rss",
             Cmd::Exit => "ui-close",
             Cmd::Stop => "tb-stop",
             Cmd::StopAll => "tb-stop-all",
-            Cmd::Remove | Cmd::RemoveWithFiles | Cmd::DeleteCategory(_) | Cmd::DeleteQueue(_) => {
-                "tb-delete"
-            }
+            Cmd::Remove | Cmd::RemoveWithFiles | Cmd::DeleteCategory(_) => "tb-delete",
             Cmd::Resume => "tb-resume",
             Cmd::Redownload => "gx-refresh",
             Cmd::DeleteCompleted => "tb-delete-completed",
             Cmd::Find | Cmd::FindNext | Cmd::FindPrevious => "gx-search",
-            Cmd::Scheduler | Cmd::ScheduleQueue(_) => "tb-scheduler",
+            Cmd::Scheduler => "tb-scheduler",
             Cmd::StartQueue(_) => "tb-start-queue",
             Cmd::StopQueue(_) => "tb-stop-queue",
-            Cmd::HelpPage("README.md") | Cmd::Properties | Cmd::CategoryProps(_) => "gx-info",
+            Cmd::HelpPage("README.md") | Cmd::Properties => "gx-info",
             Cmd::HelpPage("") => "gx-world",
             Cmd::Shortcuts => "gx-keyboard",
             Cmd::ReportProblem => "gx-bug",
             Cmd::CheckUpdates => "gx-download",
             Cmd::TellFriend => "gx-send",
             Cmd::Support => "gx-gift",
-            Cmd::Open => "gx-external",
+            Cmd::Open | Cmd::OpenInBrowser => "gx-external",
             Cmd::OpenWith => "gx-apps",
-            Cmd::OpenFolder | Cmd::Browse(_) => "cat-folder-open",
-            Cmd::MoveRename | Cmd::EditQueue(_) => "gx-edit",
+            Cmd::OpenFolder => "cat-folder-open",
+            Cmd::MoveRename => "gx-edit",
+            Cmd::TorrentSharing(false) => "tb-stop",
+            Cmd::TorrentSharing(true) => "tb-resume",
+            Cmd::TorrentCopyMagnet => "gx-copy",
+            Cmd::AddToQueue(_) | Cmd::MoveToQueue(_) => "cat-queues",
+            Cmd::SetType(t) => t.icon(),
             Cmd::VerifyChecksum => "gx-shield",
             Cmd::Extract => "ft-archive",
-            Cmd::RemoveFromQueue => "gx-minus",
-            Cmd::ClearFilters => "gx-filter",
-            Cmd::AddCategory | Cmd::NewQueue => "gx-plus",
+            Cmd::RemoveFromQueue => "cat-queues",
+            Cmd::AddCategory => "gx-plus",
             _ => return None,
         })
     }
@@ -630,18 +637,19 @@ impl Cmd {
 /// The open popup menu (other than the menu bar's); notes/ui-spec/menus.md "Context menus".
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Popup {
-    /// List header right-click: the column chooser.
-    Columns,
     /// List right-click on a row, or on blank space (None).
     Item(Option<u64>),
+    /// The list's Type menu, its Display options (plan 14a), and the selection bar's Add to
+    /// queue.
+    Type,
+    Display,
+    BarQueues,
     /// The Start Queue (true) / Stop Queue drop-down arrows.
     QueueDrop(bool),
     /// The Add button's drop-down arrow.
     AddDrop,
     /// Right-click on the drop target.
     DropTarget,
-    /// Categories right-click: the node's view (None: the "Queues" root).
-    Node(Option<View>),
 }
 
 /// Hidden to the tray, the window's memory is given back 2 s after it hid (its last frames done),
@@ -718,32 +726,43 @@ fn trim_memory() {
     crate::win32::trim_working_set();
 }
 
-/// Tree rows carry what they select and which branch they toggle.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Branch {
-    Leaf,
-    All,
-    Unfinished,
-    Finished,
-    Queues,
-}
-
 pub struct App {
     rt: tokio::runtime::Handle,
     items: Vec<Item>,
     next_id: u64,
     /// The list's selection (several downloads, Ctrl / Shift).
     selection: crate::selection::Selection,
-    view: View,
-    show_categories: bool,
-    /// The node the list was last drawn for (a new one starts at the top).
-    list_view: View,
+    /// The view and type the list was last drawn for (another starts at the top).
+    list_view: (View, TypeFilter),
+    /// The list pane's Tab stop that has the keys while the paste field hasn't (plan 14a).
+    list_stop: crate::panes::Stop,
+    /// The dock's subject (until 14c: the details pane's download): the row last opened by a
+    /// plain click, Enter, or a move of the keys while it is open. None: closed.
+    dock: Option<u64>,
+    /// A hover command runs on its own row only, also inside a selection (`targets`).
+    one_row: bool,
+    /// The main-file cache (plan 14a): what each finished download's look found (its main
+    /// file, a folder without one, its file or folder gone), and the looks still running.
+    main_files: HashMap<u64, views::MainFile>,
+    main_looks: Vec<(
+        u64,
+        std::sync::Arc<std::sync::Mutex<Option<views::MainFile>>>,
+    )>,
+    /// Stop on downloads whose server can't resume asks first (Keep downloading, Stop anyway):
+    /// the downloads to stop anyway, the ones to stop either way, and the question.
+    confirm_stop: Option<(Vec<u64>, Vec<u64>, dialogs::Confirm)>,
+    /// The selection bar's focused command (its roving Tab stop) and the empty state's.
+    bar_focus: usize,
+    /// The toolbar's button and the title bar's menu that have the keys at their F6 stops.
+    toolbar_focus: usize,
+    title_focus: usize,
+    empty_focus: usize,
+    /// The list pane's width last drawn (the 900-point fold).
+    list_width: f32,
     /// The download Move/Rename's dialog is for (winui::start_pick answers later).
     move_rename_for: Option<u64>,
     /// The downloads Move/Rename's folder dialog is for, several selected (#333).
     move_many_for: Vec<u64>,
-    /// The Categories tree has the keys (else the list; Tab moves between them).
-    tree_keys: bool,
     /// The paste bar's address field, its error and its drop list (plan 06a).
     paste: crate::panes::PasteBar,
     /// The app's context, to reach its windows from anywhere (bring one to the front).
@@ -752,10 +771,6 @@ pub struct App {
     a11y_lang: &'static str,
     /// Maximized as last seen (the saved size is the restored window's, not the screen's).
     maximized: Option<bool>,
-    all_open: bool,
-    unfinished_open: bool,
-    finished_open: bool,
-    queues_open: bool,
     /// The Add window (the toolbar's Add, Ctrl+N, a drop, the paste bar's several links).
     add_url: Option<AddWindow>,
     /// Video and gallery pages added while their window was open, waiting their turn, and
@@ -843,7 +858,7 @@ pub struct App {
     /// The unfinished downloads' resume states, read beside the window at start
     /// (`read_resume_states`).
     state_reads: crate::resumeread::StateReads,
-    /// Add category / Properties from the Categories tree.
+    /// Add category / Properties.
     category_dlg: Option<crate::categories::CategoryDialog>,
     /// The category dialog was opened by Download File Info's "+" (its result is picked there).
     category_for_file_info: bool,
@@ -977,8 +992,6 @@ pub struct App {
     /// added as the remote control adds it.
     headless: bool,
     confirm_delete: Option<dialogs::ConfirmDelete>,
-    /// Queue right-click → Delete, asking first: the queue and the question.
-    confirm_queue_delete: Option<(usize, dialogs::Confirm)>,
     /// Redownload, asking first: the download and the question.
     confirm_redownload: Option<(u64, dialogs::Confirm)>,
     /// A duplicate address asking what to do: the download already there, what was being added.
@@ -1026,8 +1039,7 @@ pub struct App {
     popup: Option<(Popup, Pos2, u64)>,
     /// Counts menu opens: each open is a new menu window, even at the same place.
     popup_serial: u64,
-    /// The column layout last seen, to notice changes that need saving.
-    last_layout: Option<list::Layout>,
+
     /// Main download queue (0), synchronization queue (1).
     queues: Vec<Queue>,
     /// Failure time and count per download, for queue retries.
@@ -1138,6 +1150,65 @@ fn details_cmd(action: crate::panes::DetailsAction) -> Cmd {
         DetailsAction::OpenFolder => Cmd::OpenFolder,
         DetailsAction::ShowProgress => Cmd::Open,
         DetailsAction::RefreshAddress => Cmd::RefreshAddress,
+    }
+}
+
+/// A row's own command (its hover command, the menu's first item) as the app runs it.
+fn row_cmd(c: views::RowCmd) -> Cmd {
+    use views::RowCmd as R;
+    match c {
+        R::Stop => Cmd::Stop,
+        R::Resume | R::Retry => Cmd::Resume,
+        R::RefreshAddress => Cmd::RefreshAddress,
+        R::OpenInBrowser => Cmd::OpenInBrowser,
+        R::StopSharing => Cmd::TorrentSharing(false),
+        R::Open => Cmd::Open,
+        R::OpenFolder => Cmd::OpenFolder,
+    }
+}
+
+/// What a finished download's look found (`dialogs::look_done`), for the main-file cache: its
+/// folder gone (Open folder then says so), its file gone, a folder without a main file, or a
+/// main file to open.
+fn main_file_of(looked: &dialogs::Looked) -> views::MainFile {
+    if looked.folder_gone {
+        let dir = looked.at.parent().unwrap_or(&looked.at);
+        views::MainFile::FolderGone(dialogs::folder_gone_text(dir))
+    } else if let Some(why) = &looked.gone {
+        views::MainFile::Gone(why.clone())
+    } else if looked
+        .files
+        .as_deref()
+        .is_some_and(|f| dialogs::main_file(f).is_none())
+    {
+        views::MainFile::FolderOnly
+    } else {
+        views::MainFile::Main
+    }
+}
+
+/// The keys of a bar that is one stop (the title bar's menus, the toolbar, the selection bar):
+/// Left / Right (mirrored in a right-to-left interface), Home and End move among its `n` parts
+/// from `at`.
+fn bar_step(ui: &Ui, at: usize, n: usize) -> usize {
+    let last = n.saturating_sub(1);
+    let at = at.min(last);
+    let (next, prev) = if winui::rtl() {
+        (egui::Key::ArrowLeft, egui::Key::ArrowRight)
+    } else {
+        (egui::Key::ArrowRight, egui::Key::ArrowLeft)
+    };
+    let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+    if key(next) {
+        (at + 1).min(last)
+    } else if key(prev) {
+        at.saturating_sub(1)
+    } else if key(egui::Key::Home) {
+        0
+    } else if key(egui::Key::End) {
+        last
+    } else {
+        at
     }
 }
 
@@ -1500,75 +1571,6 @@ fn file_icon(name: &str) -> IconKey {
     }
 }
 
-/// Sort key for list column col: numbers where IDM sorts numerically, else text.
-/// `queued`: the download is in a queue (the Q column's mark).
-fn sort_key(it: &Item, col: usize, queued: bool) -> (f64, String) {
-    let frac = it.fraction().unwrap_or(0.0);
-    match col {
-        0 => (0.0, it.file_name.to_lowercase()),
-        // As the column shows it: in a queue or not.
-        1 => (f64::from(u8::from(queued)), String::new()),
-        2 => (it.size.unwrap_or(0) as f64, String::new()),
-        3 => (
-            if it.status == Status::Complete {
-                2.0
-            } else {
-                frac
-            },
-            String::new(),
-        ),
-        4 => (
-            it.size.map_or(f64::MAX, |s| {
-                (s.saturating_sub(it.downloaded)) as f64 / it.rate().max(1.0)
-            }),
-            String::new(),
-        ),
-        5 => (it.rate(), String::new()),
-        // By time, not by the text ("Apr" would come before "Oct").
-        6 => (
-            it.last_try
-                .as_deref()
-                .and_then(model::stamp_time)
-                .map_or(0.0, |t| t.and_utc().timestamp() as f64),
-            String::new(),
-        ),
-        // Added: the order of addition itself (ids only grow), exact even without a time.
-        list::ADDED => (it.id as f64, String::new()),
-        list::SOURCE => (f64::from(u8::from(it.torrent.is_some())), String::new()),
-        // A torrent's upload, its peers, and its share ratio (not the text: "10" would come
-        // before "9"). Anything but a torrent, and a torrent that has taken nothing, sorts as
-        // zero.
-        list::UPLOAD => (
-            it.torrent.as_ref().map_or(0.0, |t| t.up_speed),
-            String::new(),
-        ),
-        list::PEERS => (
-            it.torrent.as_ref().map_or(0.0, |t| t.peers as f64),
-            String::new(),
-        ),
-        list::RATIO => (
-            it.torrent.as_ref().map_or(0.0, |t| {
-                crate::torrents::share_ratio(t.uploaded, it.downloaded)
-            }),
-            String::new(),
-        ),
-        _ => (0.0, it.description.to_lowercase()),
-    }
-}
-
-/// A category's icon: the theme's icon set's (`crate::themeicons`), else Graphite's.
-fn category_icon(c: Category) -> IconKey {
-    IconKey::Themed(match c {
-        Category::Compressed => "cat-compressed",
-        Category::Documents | Category::General => "cat-documents",
-        Category::Music => "cat-music",
-        Category::Programs => "cat-programs",
-        Category::Video => "cat-video",
-        Category::Torrents => "cat-torrents",
-        Category::Custom(_) => "cat-folder",
-    })
-}
-
 impl App {
     /// For a run without a window (#157): downloads go to `downloads` when given (a server's
     /// share), and nothing waits for an answer from someone at the computer.
@@ -1699,42 +1701,35 @@ impl App {
                 i.category = Category::General;
             }
         }
-        let mut list = list::ListState::default();
-        if let Some(cols) = loaded.columns {
-            list.apply(cols);
-        }
+        let list = list::ListState::default();
         let downloads = dirs::download_dir()
             .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
             .unwrap_or_else(|| PathBuf::from("."));
-        // The Categories pane as it was left, and the node shown (if it still exists).
-        let [all_open, unfinished_open, finished_open, queues_open] = settings.branches;
-        let known = |c: Option<Category>| c.is_none_or(|c| Category::all().contains(&c));
-        let view = match settings.view {
-            Some(View::Queue(q)) if q < queues.len() => View::Queue(q),
-            Some(v @ View::Cat(c)) if known(Some(c)) => v,
-            Some(v @ (View::Unfinished(c) | View::Finished(c))) if known(c) => v,
-            _ => View::All,
-        };
-        let show_categories = settings.show_categories;
+        let list_view = (settings.saved_view, settings.type_filter);
         App {
             rt,
             items,
             next_id,
             selection: Default::default(),
-            view,
-            show_categories,
-            all_open,
-            unfinished_open,
-            finished_open,
-            queues_open,
+            list_stop: crate::panes::Stop::List,
+            dock: None,
+            one_row: false,
+            main_files: HashMap::new(),
+            main_looks: Vec::new(),
+            confirm_stop: None,
+            bar_focus: 0,
+            toolbar_focus: 0,
+            title_focus: 0,
+            empty_focus: 0,
+            list_width: 1240.0,
             maximized: None,
             a11y_lang: "",
             ui_ctx: ctx.clone(),
-            tree_keys: false,
+
             paste: Default::default(),
             move_rename_for: None,
             move_many_for: Vec::new(),
-            list_view: view,
+            list_view,
             add_url: None,
             pages_waiting: Default::default(),
             pages_closed: false,
@@ -1851,7 +1846,7 @@ impl App {
             exiting: false,
             headless: false,
             confirm_delete: None,
-            confirm_queue_delete: None,
+
             confirm_redownload: None,
             duplicate: None,
             duplicates_waiting: Default::default(),
@@ -1880,7 +1875,7 @@ impl App {
             alt_alone: false,
             popup: None,
             popup_serial: 0,
-            last_layout: None,
+
             queues,
             failures: HashMap::new(),
             stopped_by_hand: Default::default(),
@@ -1898,6 +1893,13 @@ impl App {
     /// this frame: one gone shows nothing (Requirement 14.3).
     fn details_view(&self) -> crate::panes::DetailsView {
         use crate::panes::{DetailsView, Shown};
+        // The dock's subject first (plan 14a; the dock itself comes in 14c).
+        if let Some(it) = self
+            .dock
+            .and_then(|id| self.items.iter().find(|i| i.id == id))
+        {
+            return DetailsView::One(Box::new(self.one_download(it)));
+        }
         let ids = self.selection.ids();
         // The selected downloads' sizes only (this runs every frame): one is looked up, several
         // are found in one pass over the downloads.
@@ -1965,94 +1967,75 @@ impl App {
             .collect()
     }
 
-    /// What an empty list says ([`Self::empty_state`]): its title (translated), the reason
-    /// and the link (to translate), the link's command and the tile's glyph. A search that
-    /// matches nothing first (plan 12b, A5): it hides rows as the filters do. Only when it is
-    /// the search that hides the view's downloads: a view with none says so, and filters that
-    /// hide them all by themselves offer to clear the filters.
-    fn empty_message(&self) -> (String, &'static str, &'static str, Cmd, &'static str) {
-        let filters = self.list.filters.iter().any(Option::is_some);
-        // ponytail: builds the view's rows without the search, only while the list is empty
-        // and both a search and a filter are on.
-        let search_hides = self.find.active()
-            && if filters {
-                !self.rows_searched(false).0.is_empty()
-            } else {
-                !self.view_ids().is_empty()
-            };
-        if search_hides {
-            let title = crate::i18n::fmt(
-                // i18n: title in the empty download list when the search finds nothing; {text} is what was typed in Find
-                crate::i18n::t("No downloads match \"{text}\""),
-                &[("text", &crate::i18n::isolate(self.find.text.trim()))],
-            );
-            return (
-                title,
+    /// What an empty list shows (plan 14a, in precedence): the first start, a search that
+    /// hides every row of the view, Show finished hiding them all, or nothing in this view and
+    /// type. Its title, the reason, its buttons (label, command) and the tile's glyph.
+    fn empty_message(&self) -> (String, &'static str, Vec<(&'static str, Cmd)>, &'static str) {
+        let before_find = self.find.active() && !self.view_ids().is_empty();
+        let finished_hidden = !self.settings.show_finished && {
+            let (view, ty) = (self.shown_view(), self.settings.type_filter);
+            self.items.iter().any(|i| {
+                let s = self.state(i);
+                s == State::Complete && views::listed(view, ty, true, views::kind_of(i), s)
+            })
+        };
+        let empty = views::empty(!self.items.is_empty(), before_find, finished_hidden);
+        let ty = self.settings.type_filter;
+        match empty {
+            views::Empty::FirstStart => (
+                views::empty_title(empty, ty),
+                // i18n: in the empty download list at the first start, under its title
+                "Paste a link anywhere in this window, drop one here, or click a download in your browser with the Grabbit extension on.",
+                vec![
+                    // i18n: button in the empty download list: adds the copied link (Ctrl+V)
+                    ("Paste a link  Ctrl+V", Cmd::AddFromClipboard),
+                    // i18n: button in the empty download list: opens Options → Browser extension
+                    ("Get the browser extension", Cmd::GetExtension),
+                ],
+                "gx-download",
+            ),
+            views::Empty::NoMatch => (
+                crate::i18n::fmt(
+                    // i18n: title in the empty download list when the search finds nothing; {text} is what was typed in Find
+                    crate::i18n::t("No downloads match \u{201c}{text}\u{201d}"),
+                    &[("text", &crate::i18n::isolate(self.find.text.trim()))],
+                ),
                 // i18n: in the empty download list, under its title
                 "The search hides every download in this view.",
-                // i18n: link in the empty download list: empties the Find field
-                "Clear search",
-                Cmd::ClearSearch,
+                // i18n: button in the empty download list: empties the Find field
+                vec![("Clear search", Cmd::ClearSearch)],
                 "gx-search",
-            );
+            ),
+            views::Empty::OnlyFinished => (
+                views::empty_title(empty, ty),
+                // i18n: in the empty download list when only finished downloads are here and Show finished downloads is off
+                "Show finished downloads is off in Display options.",
+                // i18n: button in the empty download list: turns Show finished downloads on
+                vec![("Show finished downloads", Cmd::ToggleShowFinished)],
+                "gx-download",
+            ),
+            views::Empty::Nothing => (
+                views::empty_title(empty, ty),
+                // i18n: in the empty download list when this view has no downloads
+                "No download of this view is in the list.",
+                // i18n: button in the empty download list: the All view and All types
+                vec![("Show everything", Cmd::ShowEverything)],
+                "gx-download",
+            ),
         }
-        let filtered = filters && !self.view_ids().is_empty();
-        let (title, why, action, cmd, need) = if filtered {
-            (
-                // i18n: title in the empty download list, when the column filters hide every download
-                "No downloads match the filters",
-                // i18n: in the empty download list, under its title
-                "The column filters hide every download in this view.",
-                "Clear all filters",
-                Cmd::ClearFilters,
-                "gx-filter",
-            )
-        } else if !self.items.is_empty() {
-            (
-                // i18n: title in the empty download list (this category or queue has no downloads)
-                "No downloads here",
-                // i18n: in the empty download list, under its title
-                "This category or queue holds no downloads yet.",
-                // i18n: link in the empty download list: go to the All downloads view
-                "Show all downloads",
-                Cmd::ShowAll,
-                "gx-download",
-            )
-        } else {
-            (
-                // i18n: title in the empty download list when there are no downloads at all
-                "No downloads yet",
-                // i18n: in the empty download list, under its title
-                "The downloads you add, or drop on this window, show here.",
-                // i18n: link in the empty download list: opens Add URL
-                "Add new download",
-                Cmd::AddUrl,
-                "gx-download",
-            )
-        };
-        (crate::i18n::t(title).to_owned(), why, action, cmd, need)
     }
 
-    /// An empty list's message, centred in its rows' area `body` (English): an icon, what is
-    /// empty, why, and the one thing to do about it (clear the search or the filters, show
-    /// every download, add one). Returns that command when it is clicked.
-    fn empty_state(&self, ui: &Ui, body: egui::Rect) -> Option<Cmd> {
-        let p = ui.painter();
-        let (title, why, action, cmd, need) = self.empty_message();
-        let title = title.as_str();
+    /// An empty list's state, centred in its rows' area `body` (English): a tile, the title,
+    /// the reason and its buttons; `keys`: the list's Tab stop holds them (Left / Right move,
+    /// Enter or Space press). The command of a button pressed.
+    fn empty_state(&mut self, ui: &mut Ui, body: egui::Rect, keys: bool) -> Option<Cmd> {
+        let p = ui.painter().clone();
+        let (title, why, buttons, need) = self.empty_message();
         let why = crate::i18n::t(why);
-        // Graphite's (plan 05b, the mockup's `.empty`): a 56-point tile (radius 14) with
-        // the download, search or filter glyph, the title in SemiBold 16, the reason, the
-        // link; 8 apart, centred.
         let title_font = egui::FontId::new(16.0, egui::FontFamily::Name("tahoma-bold".into()));
         let reason_font = egui::FontId::proportional(crate::theme::metrics().font_body);
-        let link_font = egui::FontId::new(
-            crate::theme::metrics().font_body,
-            egui::FontFamily::Name("geist-medium".into()),
-        );
-        let shown_action = crate::i18n::t(action);
-        let width = |f: &egui::FontId, s: &str| winui::text_width_font(p, f.clone(), s).ceil();
-        let block_h = 56.0 + 12.0 + 22.0 + 8.0 + 18.0 + 8.0 + 18.0;
+        let width = |f: &egui::FontId, s: &str| winui::text_width_font(&p, f.clone(), s).ceil();
+        let block_h = 56.0 + 12.0 + 22.0 + 8.0 + 18.0 + 12.0 + 28.0;
         let top = (body.center().y - block_h / 2.0)
             .max(body.top() + 16.0)
             .round();
@@ -2062,31 +2045,62 @@ impl App {
         let c = crate::theme::colors();
         winui::icon_tile(ui, winui::rect(tile), need, c.text_secondary, 14.0);
         let y = tile.bottom() + 12.0 + 17.0;
-        let tw = width(&title_font, title);
+        let tw = width(&title_font, &title);
         winui::text_font(
-            p,
+            &p,
             title_font,
             (cx - tw / 2.0).round(),
             y,
-            title,
+            &title,
             winui::TEXT(),
         );
         let y = y + 8.0 + 17.0;
         let ww = width(&reason_font, why);
         winui::text_font(
-            p,
+            &p,
             reason_font,
             (cx - ww / 2.0).round(),
             y,
             why,
             c.text_secondary,
         );
-        let y = y + 8.0 + 17.0;
-        let aw = width(&link_font, shown_action);
-        let x = (cx - aw / 2.0).round();
-        winui::link_font(ui, p, link_font, x, y, action, "empty-action").then_some(cmd)
+        let y = y + 14.0;
+        self.empty_focus = self.empty_focus.min(buttons.len().saturating_sub(1));
+        let widths: Vec<f32> = buttons
+            .iter()
+            .map(|(l, _)| winui::button_fit_width(&p, l, 120.0, 320.0))
+            .collect();
+        let total: f32 = widths.iter().sum::<f32>() + 8.0 * (widths.len() as f32 - 1.0);
+        let mut x = (cx - total / 2.0).round();
+        let mut pressed = None;
+        for (k, ((label, cmd), w)) in buttons.iter().zip(widths).enumerate() {
+            let rc = egui::Rect::from_min_size(pos2(x, y), egui::vec2(w, 28.0));
+            let ring = keys && self.empty_focus == k;
+            if winui::button(
+                ui,
+                winui::rect(rc),
+                label,
+                winui::ButtonKind::Normal,
+                ring,
+                None,
+            )
+            .clicked()
+            {
+                pressed = Some(*cmd);
+            }
+            x += w + 8.0;
+        }
+        if keys && !buttons.is_empty() {
+            let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+            if key(egui::Key::ArrowRight) || key(egui::Key::ArrowLeft) {
+                self.empty_focus = (self.empty_focus + 1) % buttons.len();
+            }
+            if key(egui::Key::Enter) || key(egui::Key::Space) {
+                pressed = Some(buttons[self.empty_focus].1);
+            }
+        }
+        pressed
     }
-
     /// The strip under the list: how many downloads are shown and selected, how many run and
     /// how fast in all (beyond IDM, which has no status bar), and at its end the light/dark
     /// button (1.0.1): true when it was clicked.
@@ -2102,15 +2116,11 @@ impl App {
         let p = &ui.painter().clone();
         let top = o.y + layout.strip_top(h);
         let n = shown as u64;
-        // While the search or a filter narrows the list: how many of the view's it shows.
-        let mut left = if self.find.active() || list::any_filter(&self.list) {
-            let all = self
-                .items
-                .iter()
-                .filter(|i| self.in_view(self.view, i))
-                .count() as u64;
+        // While the search narrows the list: how many of the view's it shows.
+        let mut left = if self.find.active() {
+            let all = self.view_ids().len() as u64;
             crate::i18n::fmt(
-                // i18n: the status strip while a search or a filter narrows the list: {shown} downloads shown of {n}
+                // i18n: the status strip while a search narrows the list: {shown} downloads shown of {n}
                 &crate::i18n::tn(all, "{shown} of {n} download", "{shown} of {n} downloads"),
                 &[("shown", &n.to_string())],
             )
@@ -2214,10 +2224,10 @@ impl App {
         ))
     }
 
-    /// The list's rows as drawn: the view's downloads in the list's order that pass the column
-    /// filters (Find, Select all and scrolling count these, so they match what is shown).
+    /// The list's rows as drawn: the view's downloads in the list's order that Find lets
+    /// through (Find, Select all and scrolling count these, so they match what is shown).
     fn shown_ids(&self) -> Vec<u64> {
-        if self.list.filters.iter().all(Option::is_none) && !self.find.active() {
+        if !self.find.active() {
             return self.view_ids();
         }
         self.list_rows().0
@@ -2225,87 +2235,293 @@ impl App {
 
     /// The rows the list draws ([`Self::shown_ids`]) with their cells.
     fn list_rows(&self) -> (Vec<u64>, Vec<list::Row>) {
-        self.rows_searched(self.find.active())
-    }
-
-    /// [`Self::list_rows`], with or without the search (`search`: the empty list asks whether
-    /// the column filters alone would show something).
-    fn rows_searched(&self, search: bool) -> (Vec<u64>, Vec<list::Row>) {
-        let queued: std::collections::HashSet<u64> = self
-            .queues
-            .iter()
-            .flat_map(|q| q.items.iter().copied())
-            .collect();
-        // The search first, on the downloads themselves (nothing allocated per download), so
-        // only its matches get rows built.
         let running = self.running();
         self.view_items()
             .into_iter()
-            .filter(|it| !search || self.find.matches(it))
-            .map(|it| (it.id, self.row(it, &queued, running)))
-            .filter(|(_, r)| list::matches(&self.list, r))
+            .filter(|(it, _)| !self.find.active() || self.find.matches(it))
+            .map(|(it, state)| (it.id, self.row(it, state, running)))
             .unzip()
     }
 
-    /// One download's row in the list.
-    /// `queued`: the downloads in a queue (worked out once for all the rows).
-    fn row(&self, it: &Item, queued: &std::collections::HashSet<u64>, running: usize) -> list::Row {
-        // Every byte in (upstream issue 736): no rate, as once it is complete.
-        let receiving = it.live.is_some() && !it.past_last_byte();
-        let status = if self.extracts.extracting(it.id) {
-            // i18n: a download's status: its archive is being extracted (#37)
-            crate::i18n::t("Extracting...").to_owned()
+    /// Is `i` a finished torrent the session shares now (its phase Finished, as the row menu's
+    /// `going` reads it)?
+    fn is_sharing(&self, i: &Item) -> bool {
+        i.status == Status::Complete
+            && i.torrent.as_ref().is_some_and(|spec| {
+                self.torrent_host
+                    .get()
+                    .and_then(|t| t.seen(&spec.hash))
+                    .is_some_and(|s| s.phase == mdm_torrent::Phase::Finished)
+            })
+    }
+
+    /// Was `i`, a finished torrent, stopped sharing by hand (while Keep sharing is on)?
+    fn unshared(&self, i: &Item) -> bool {
+        i.status == Status::Complete
+            && self.settings.torrent_keep_sharing
+            && i.torrent
+                .as_ref()
+                .is_some_and(|t| self.settings.torrent_unshared.contains(&t.hash))
+    }
+
+    /// Start (`on`) or Stop sharing changes `i` now: it is the other way, and no action on it
+    /// is under way.
+    fn can_share(&self, i: &Item, on: bool) -> bool {
+        (if on {
+            self.unshared(i)
         } else {
-            it.status_text()
+            self.is_sharing(i)
+        }) && i
+            .torrent
+            .as_ref()
+            .is_some_and(|t| !self.torrent_host.busy(&t.hash))
+    }
+
+    /// `i`'s state as the list shows it (plan 14's state table).
+    fn state(&self, i: &Item) -> State {
+        views::state_of(i, self.is_sharing(i))
+    }
+
+    /// The header's counts this frame (views::counts: one pass).
+    fn counts(&self) -> views::Counts {
+        views::counts(
+            self.items
+                .iter()
+                .map(|i| (views::kind_of(i), self.state(i))),
+            self.settings.type_filter,
+            self.settings.show_finished,
+        )
+    }
+
+    /// The view the list shows: the saved one, All while it is Sharing and nothing shares.
+    fn shown_view(&self) -> View {
+        views::shown_view(self.settings.saved_view, &self.counts())
+    }
+
+    /// The sort in use: the chosen one, Name while its column is hidden.
+    fn sort_in_use(&self) -> ListSort {
+        self.settings.list_sort.in_use(self.list.shown)
+    }
+
+    /// The row note (plan 14's rows): the host, "Video, <host>", "Torrent, 12 peers", "<host>,
+    /// stopped at 64%", "Sharing, 1.40 ratio", the queue's name, the folder, "Error: <reason>".
+    fn note(&self, it: &Item, state: State) -> String {
+        let host = it.url.host_str().unwrap_or_default().to_owned();
+        let kind = views::kind_of(it);
+        let what = match kind {
+            // i18n: a row's note: what the download is, before its state ("Torrent, 12 peers")
+            TypeFilter::Torrent => crate::i18n::t("Torrent").to_owned(),
+            // i18n: a row's note: what the download is ("Video, youtube.com")
+            TypeFilter::Video => crate::i18n::fmt(
+                crate::i18n::t("Video, {host}"),
+                &[("host", &crate::i18n::ltr(&host))],
+            ),
+            _ => crate::i18n::ltr(&host),
         };
-        // The share done, while the cell says it as a percentage (not "Checking 42%", "45% at
-        // Real-Debrid"): Graphite's Status cell draws it as a bar.
-        let progress = it
-            .fraction()
-            .filter(|f| status == model::percent(*f))
-            .map(|f| f as f32);
+        let service = it.remote.as_ref().and_then(|r| {
+            self.settings
+                .debrid_accounts
+                .iter()
+                .find(|a| a.id == r.account)
+                .map(|a| a.service.name().to_owned())
+        });
+        match state {
+            State::Error | State::ExpiredLink | State::WebPage => crate::i18n::fmt(
+                // i18n: a failed row's note; {reason} is why it failed
+                crate::i18n::t("Error: {reason}"),
+                &[(
+                    "reason",
+                    it.error.as_deref().unwrap_or(crate::i18n::t("Error")),
+                )],
+            ),
+            // i18n: a torrent's note while it reads its files to check them
+            State::Checking => crate::i18n::t("Torrent, checking files").to_owned(),
+            State::Stopped | State::Waiting if it.torrent_checking().is_some() => {
+                crate::i18n::t("Torrent, checking files").to_owned()
+            }
+            State::Waiting => self
+                .queues
+                .iter()
+                .find(|q| q.items.contains(&it.id))
+                .map(|q| crate::i18n::t(&q.name).to_owned())
+                .or_else(|| {
+                    self.quota.held.contains(&it.id).then(|| {
+                        crate::i18n::t("Waiting: the download limit is reached (Scheduler)")
+                            .to_owned()
+                    })
+                })
+                .unwrap_or_default(),
+            State::Complete => {
+                crate::i18n::isolate(&dialogs::display_path(it.dest.parent().unwrap_or(&it.dest)))
+            }
+            State::Sharing => crate::i18n::fmt(
+                // i18n: a sharing torrent's note; {ratio} is what it sent against what it took, "1.40"
+                crate::i18n::t("Sharing, {ratio} ratio"),
+                &[(
+                    "ratio",
+                    &it.torrent.as_ref().map_or(String::new(), |t| {
+                        crate::torrents::share_ratio_text(t.uploaded, it.downloaded)
+                    }),
+                )],
+            ),
+            State::Stopped => match it.fraction() {
+                Some(f) => crate::i18n::fmt(
+                    // i18n: a stopped row's note; {what} is the host or "Torrent", {percent} how far it came, "64%"
+                    crate::i18n::t("{what}, stopped at {percent}"),
+                    &[("what", &what), ("percent", &crate::i18n::percent(f, 0))],
+                ),
+                None => what,
+            },
+            State::Downloading => match (kind, service) {
+                (_, Some(service)) => crate::i18n::fmt(
+                    // i18n: a debrid download's note; {host} where it comes from, {service} the account's service, "Real-Debrid"
+                    crate::i18n::t("{host} via {service}"),
+                    &[("host", &crate::i18n::ltr(&host)), ("service", &service)],
+                ),
+                (TypeFilter::Torrent, None) => crate::i18n::fmt(
+                    // i18n: a downloading torrent's note: {peers} is "12 peers"
+                    crate::i18n::t("Torrent, {peers}"),
+                    &[(
+                        "peers",
+                        &crate::i18n::tn(
+                            it.torrent.as_ref().map_or(0, |t| t.peers as u64),
+                            "{n} peer",
+                            "{n} peers",
+                        ),
+                    )],
+                ),
+                _ => what,
+            },
+        }
+    }
+
+    /// What a screen reader says for a row (plan 14's row accessible name).
+    fn spoken(&self, it: &Item, state: State, cells: &[String; list::COLS]) -> String {
+        let pct = it.fraction().map(|f| crate::i18n::percent(f, 0));
+        let pct_or = |s: &str| pct.clone().unwrap_or_else(|| s.to_owned());
+        let what = match state {
+            State::Downloading => match (it.at_service(), &pct, it.finishing(true)) {
+                (Some(at), ..) => at,
+                (None, Some(p), Some(_)) => crate::i18n::fmt(
+                    // i18n: a row to screen readers while the file is checked or joined; {percent} how far, "38%"
+                    crate::i18n::t("{percent} downloading, finishing"),
+                    &[("percent", p)],
+                ),
+                (None, Some(p), None) => crate::i18n::fmt(
+                    // i18n: a row to screen readers while it downloads; {percent} how far, "38%"
+                    crate::i18n::t("{percent} downloading"),
+                    &[("percent", p)],
+                ),
+                (None, None, _) => crate::i18n::fmt(
+                    // i18n: a row of unknown size to screen readers; {received} how much came, "12.0 MB"
+                    crate::i18n::t("downloading, {received}"),
+                    &[("received", &model::size_list(it.downloaded))],
+                ),
+            },
+            State::Checking => crate::i18n::fmt(
+                // i18n: a torrent's row to screen readers while it checks its files; {percent} how far
+                crate::i18n::t("checking files, {percent}"),
+                &[("percent", &pct_or("0%"))],
+            ),
+            State::Stopped => crate::i18n::fmt(
+                // i18n: a stopped row to screen readers; {percent} how far it came
+                crate::i18n::t("stopped at {percent}"),
+                &[("percent", &pct_or("0%"))],
+            ),
+            State::Error | State::ExpiredLink | State::WebPage => crate::i18n::fmt(
+                // i18n: a failed row to screen readers; {percent} how far it came, {reason} why it failed
+                crate::i18n::t("error at {percent}, {reason}"),
+                &[
+                    ("percent", &pct_or("0%")),
+                    ("reason", it.error.as_deref().unwrap_or_default()),
+                ],
+            ),
+            // i18n: a waiting row to screen readers
+            State::Waiting => crate::i18n::t("waiting").to_owned(),
+            State::Sharing => crate::i18n::fmt(
+                // i18n: a sharing torrent's row to screen readers; {rate} what it sends, "310 KB/s"
+                crate::i18n::t("sharing, {rate} sending"),
+                &[(
+                    "rate",
+                    &it.torrent
+                        .as_ref()
+                        .map_or(String::new(), |t| model::rate(t.up_speed)),
+                )],
+            ),
+            // i18n: a finished row to screen readers
+            State::Complete => crate::i18n::t("complete").to_owned(),
+        };
+        let mut parts = vec![cells[list::NAME].clone(), what];
+        if state != State::Sharing && !cells[list::RATE].is_empty() {
+            parts.push(cells[list::RATE].clone());
+        }
+        if !cells[list::LEFT].is_empty() {
+            // i18n: a row to screen readers: how long it still takes, "22m left"
+            parts.push(crate::i18n::fmt(
+                crate::i18n::t("{time} left"),
+                &[("time", &cells[list::LEFT])],
+            ));
+        }
+        if !cells[list::SIZE].is_empty() {
+            parts.push(cells[list::SIZE].clone());
+        }
+        if !cells[list::ADDED].is_empty() {
+            // i18n: a row to screen readers: when it was added, "08:31" or "Nov 19"
+            parts.push(crate::i18n::fmt(
+                crate::i18n::t("added {when}"),
+                &[("when", &cells[list::ADDED])],
+            ));
+        }
+        parts.join(", ")
+    }
+
+    /// One download's row in the list, in `state`.
+    fn row(&self, it: &Item, state: State, running: usize) -> list::Row {
+        let rate = views::shown_rate(it, state).map(|r| {
+            if state == State::Sharing {
+                crate::i18n::fmt(
+                    // i18n: a sharing torrent's transfer rate: what it sends, "310 KB/s up"
+                    crate::i18n::t("{rate} up"),
+                    &[("rate", &model::rate(r))],
+                )
+            } else {
+                model::rate(r)
+            }
+        });
+        let added = it
+            .added
+            .as_deref()
+            .and_then(model::stamp_time)
+            .map_or(String::new(), |t| {
+                views::added_text(t, crate::clock::now().naive_local())
+            });
+        let cells = [
+            it.file_name.clone(),
+            rate.unwrap_or_default(),
+            views::seconds_left(it).map_or(String::new(), views::short_duration),
+            it.size.map_or(String::new(), model::size_list),
+            added,
+        ];
+        let main = self.main_files.get(&it.id);
+        let docked = false; // 14c: the dock's own row drops its primary.
+        let commands = views::hover_commands(state, main, docked)
+            .into_iter()
+            .map(|c| crate::i18n::t(c.label()).to_owned())
+            .collect();
+        let receiving = it.live.is_some() && !it.past_last_byte();
         list::Row {
-            kind: list::StatusKind::of(it.status),
-            progress,
             icon: file_icon(&it.file_name),
-            queued: queued.contains(&it.id),
-            cells: [
-                it.file_name.clone(),
-                String::new(),
-                it.size.map_or(String::new(), model::size_list),
-                status,
-                it.time_left(),
-                if receiving {
-                    model::rate(it.rate())
-                } else {
-                    String::new()
-                },
-                it.last_try
-                    .as_deref()
-                    .map_or(String::new(), model::date_text),
-                it.error.clone().unwrap_or_else(|| it.description.clone()),
-                it.added.as_deref().map_or(String::new(), model::date_text),
-                // A torrent through a debrid account is a torrent too (#44).
-                if it.torrent.is_some() || it.remote.is_some() {
-                    // i18n: where a download comes from: BitTorrent (shown on a small colored label)
-                    "Torrent".into()
-                } else {
-                    // i18n: where a download comes from: a web or FTP server (shown on a small colored label)
-                    "Web".into()
-                },
-                // A torrent's own numbers (#357), in their slots' order (list::PEERS, RATIO, then
-                // UPLOAD, added last so saved layouts keep their meaning): the peers it has, what
-                // it gave back against what it took (as the General tab works it out), what it sends.
-                it.torrent
-                    .as_ref()
-                    .map_or(String::new(), |t| crate::i18n::integer(t.peers as u64)),
-                it.torrent.as_ref().map_or(String::new(), |t| {
-                    crate::torrents::share_ratio_text(t.uploaded, it.downloaded)
-                }),
-                it.torrent
-                    .as_ref()
-                    .map_or(String::new(), |t| model::rate(t.up_speed)),
-            ],
+            spoken: self.spoken(it, state, &cells),
+            cells,
+            state: if self.extracts.extracting(it.id) {
+                // i18n: a download's state: its archive is being extracted (#37)
+                crate::i18n::t("Extracting...").to_owned()
+            } else {
+                crate::i18n::t(state.word()).to_owned()
+            },
+            note: self.note(it, state),
+            error: state.is_error(),
+            commands,
             // The limit holding it back (upstream issue 1191), in the Transfer rate cell's tip.
             rate_tip: receiving
                 .then(|| self.limit_of(it, running))
@@ -2313,7 +2529,6 @@ impl App {
                 .map(model::Limit::tip),
         }
     }
-
     /// How many downloads run now: the ones sharing the limit for all downloads together.
     fn running(&self) -> usize {
         self.items.iter().filter(|i| i.live.is_some()).count()
@@ -2339,45 +2554,30 @@ impl App {
         model::limiter_hint(self.settings.speed_limit(), self.global_cap)
     }
 
-    /// The view's downloads in the list's order, before the column filters.
+    /// The view's downloads in the list's order, before Find.
     fn view_ids(&self) -> Vec<u64> {
-        self.view_items().iter().map(|i| i.id).collect()
+        self.view_items().iter().map(|(i, _)| i.id).collect()
     }
 
-    /// [`Self::view_ids`]'s downloads themselves (each sort key worked out once, not at
-    /// every comparison).
-    fn view_items(&self) -> Vec<&Item> {
-        let shown = self.items.iter().filter(|i| self.in_view(self.view, i));
-        let Some((col, asc)) = self.list.sort else {
-            return shown.collect();
-        };
-        let queued: std::collections::HashSet<u64> = self
-            .queues
+    /// [`Self::view_ids`]'s downloads themselves with their states: the view and the type's,
+    /// Show finished applied, sorted by the sort in use (All in its groups; each key worked out
+    /// once, not at every comparison).
+    fn view_items(&self) -> Vec<(&Item, State)> {
+        let (view, ty, show_finished) = (
+            self.shown_view(),
+            self.settings.type_filter,
+            self.settings.show_finished,
+        );
+        let mut rows: Vec<(State, views::SortKey, &Item)> = self
+            .items
             .iter()
-            .flat_map(|q| q.items.iter().copied())
+            .map(|i| (self.state(i), i))
+            .filter(|(s, i)| views::listed(view, ty, show_finished, views::kind_of(i), *s))
+            .map(|(s, i)| (s, views::sort_key(i, s), i))
             .collect();
-        let mut keyed: Vec<((f64, String), &Item)> = shown
-            .map(|i| (sort_key(i, col, queued.contains(&i.id)), i))
-            .collect();
-        keyed.sort_by(|(ka, _), (kb, _)| {
-            let ord = ka.0.total_cmp(&kb.0).then_with(|| ka.1.cmp(&kb.1));
-            if asc { ord } else { ord.reverse() }
-        });
-        keyed.into_iter().map(|(_, i)| i).collect()
+        views::sort_rows(&mut rows, view, self.sort_in_use());
+        rows.into_iter().map(|(s, _, i)| (i, s)).collect()
     }
-
-    /// Does `view` (a node of the Categories tree) hold this download?
-    fn in_view(&self, view: View, i: &Item) -> bool {
-        let in_cat = |c: Option<Category>| c.is_none_or(|c| i.category == c);
-        match view {
-            View::All => true,
-            View::Cat(c) => i.category == c,
-            View::Unfinished(c) => i.status != Status::Complete && in_cat(c),
-            View::Finished(c) => i.status == Status::Complete && in_cat(c),
-            View::Queue(q) => self.queues.get(q).is_some_and(|q| q.items.contains(&i.id)),
-        }
-    }
-
     // ---- actions ---------------------------------------------------------------------------
 
     fn add(&mut self, fi: &mut FileInfo, start: Start) {
@@ -2404,17 +2604,17 @@ impl App {
         self.name_guessed(id, fi.name_guessed());
         self.set_direct(id, fi.direct);
         self.number_at_start(id);
-        self.selection.set(id);
         if matches!(start, Start::Now) {
             // Later: the answer is closed (its download starts some other time).
             if let Some(k) = fi.take_kept() {
                 self.kept_answers.insert(id, k);
             }
-            self.start(id, true);
+            self.start(id, Show::New);
         } else {
             // "Download Later": the main download queue (IDM's default), or the one picked.
             self.queue_later(vec![id], self.settings.queue_panel_later);
         }
+        self.reveal(id);
         self.dirty = true;
     }
 
@@ -2452,7 +2652,7 @@ impl App {
         if let Some(k) = fi.take_kept() {
             self.kept_answers.insert(id, k);
         }
-        self.start(id, false);
+        self.start(id, Show::None);
     }
 
     /// Download File Info closed with Start / Later on a download that started early.
@@ -2467,7 +2667,6 @@ impl App {
         item.category = fi.category;
         item.description = fi.description.clone();
         let moved = item.dest != dest;
-        self.selection.set(id);
         if moved {
             // Another name or folder than the one it started at: the data so far goes and it
             // starts over there.
@@ -2489,7 +2688,7 @@ impl App {
                     self.complete.push(complete_box(i));
                 }
             } else if !live {
-                self.start(id, true);
+                self.start(id, Show::Resume);
             } else if self.settings.show_progress && !self.progress.iter().any(|p| p.id == id) {
                 self.progress
                     .push(Progress::new(id, self.settings.show_complete));
@@ -2501,6 +2700,7 @@ impl App {
         if !now {
             self.queue_later(vec![id], self.settings.queue_panel_later);
         }
+        self.reveal(id);
         self.dirty = true;
     }
 
@@ -2550,7 +2750,12 @@ impl App {
                     // Download File Info's place, given without waiting for the disk (#743).
                     item.number_at_start = true;
                     if start {
-                        self.start(id, true);
+                        self.start(id, Show::New);
+                    }
+                    // Shown when its answer was given (`adopt_early`): still, now that it
+                    // starts over, unless the dock is on another one since.
+                    if self.dock == Some(id) {
+                        self.reveal(id);
                     }
                 }
             }
@@ -2696,7 +2901,7 @@ impl App {
         self.adapter_paused
             .retain(|id| self.items.iter().any(|i| i.id == *id) && !ready.contains(id));
         for id in ready {
-            self.start(id, false);
+            self.start(id, Show::None);
         }
     }
 
@@ -2991,32 +3196,12 @@ impl App {
             }
             // The details pane on with a stopped download selected (plan 06's "details pane
             // with a stopped download" screenshots). As `paste`, the pane is turned on and the
-            // next settings save keeps it on. A download the view hides is shown in All
-            // Downloads, as Find next does, so the list keeps the selection. Column filters are
-            // kept (09r1): the pick is among the downloads they let through in All Downloads
-            // (without filters, all of them, as before). When they hide every download
-            // (`/show filtered`), they are cleared as `/show unfiltered` does and the pick is
-            // among them all, or the list would drop the selection and the pane show nothing.
+            // next settings save keeps it on. The download is revealed as a tray item's is
+            // (plan 14a), so the list keeps the selection.
             "details" if is_show_details(name) => {
                 self.settings.show_details = true;
-                let view = std::mem::replace(&mut self.view, View::All);
-                let in_all = self.shown_ids();
-                self.view = view;
-                let pick = show_details_pick(self.items.iter().filter(|i| in_all.contains(&i.id)))
-                    .or_else(|| {
-                        let pick = show_details_pick(self.items.iter());
-                        if pick.is_some() {
-                            self.list.close_filter();
-                            self.list.filters.iter_mut().for_each(|f| *f = None);
-                        }
-                        pick
-                    });
-                if let Some(id) = pick {
-                    self.selection.set(id);
-                    if !self.shown_ids().contains(&id) {
-                        self.view = View::All;
-                    }
-                    self.list.scroll_to = self.shown_ids().iter().position(|x| *x == id);
+                if let Some(id) = show_details_pick(self.items.iter()) {
+                    self.reveal(id);
                 }
             }
             // MDM_CRASH_TEST=1 only (crash.rs): the crash reports' own check.
@@ -3148,21 +3333,16 @@ impl App {
                     chrome::open_sub_at(ctx, &id, i);
                 }
             }
-            // category:Music / category-delete:Music — the Categories right-click menu's
-            // Properties and Delete for a category by name (#93; the docs' shots and checks);
-            // category-remove:Music opens Delete with "Remove its downloads" chosen.
-            "category" | "category-delete" | "category-remove" => {
+            // category-delete:Music — Options → Save to's Delete for a category by name (#93;
+            // the docs' shots and checks); category-remove:Music opens it with "Remove its
+            // downloads" chosen. (`category:<c>`, the tree's Properties, went with it, plan 14a.)
+            "category-delete" | "category-remove" => {
                 if let Some(c) = Category::all()
                     .into_iter()
                     // `/show` arrives in lower case (mdm_ipc::parse_args).
                     .find(|c| c.key().eq_ignore_ascii_case(tab) || c.shown().to_lowercase() == tab)
                 {
-                    let cmd = if window == "category" {
-                        Cmd::CategoryProps(c)
-                    } else {
-                        Cmd::DeleteCategory(c)
-                    };
-                    self.run(cmd, None, ctx);
+                    self.run(Cmd::DeleteCategory(c), None, ctx);
                     if window == "category-remove" {
                         self.confirm_category_delete =
                             self.confirm_category_delete.take().map(|d| d.removing());
@@ -3319,40 +3499,12 @@ impl App {
                 }
             }
             // The main window's other menus, for its screenshots (plan 05b): the list's blank
-            // space's, a category's (Music) and the main queue's, the column chooser.
+            // space's. (`node`, `category`, `columns`, `filter`, `filtered` and `unfiltered`
+            // went with the tree and the column filters, plan 14a: refused, as any unknown name.)
             "context" if tab == "blank" => {
                 self.open_menu = None;
                 self.selection.retain(&[]);
                 self.open_popup(Popup::Item(None), egui::pos2(560.0, 420.0));
-            }
-            "node" => {
-                self.open_menu = None;
-                let node = if tab == "queue" {
-                    self.queues_open = true;
-                    View::Queue(0)
-                } else {
-                    self.all_open = true;
-                    View::Cat(Category::Music)
-                };
-                self.open_popup(Popup::Node(Some(node)), egui::pos2(150.0, 300.0));
-            }
-            "columns" => {
-                self.open_menu = None;
-                self.open_popup(Popup::Columns, egui::pos2(600.0, 160.0));
-            }
-            // A column's filter box open (filter:3, Status), filters hiding every download, and
-            // back (the same screenshots).
-            "filter" => {
-                self.open_menu = None;
-                self.popup = None;
-                self.list.open_filter(tab.parse().unwrap_or(3));
-            }
-            "filtered" => {
-                self.list.filters[3] = Some(list::Filter::Values(Vec::new()));
-            }
-            "unfiltered" => {
-                self.list.close_filter();
-                self.list.filters.iter_mut().for_each(|f| *f = None);
             }
             // Every download selected and the right-click menu open on them (Move/Rename, #333).
             "context" if tab == "all" => {
@@ -3377,7 +3529,7 @@ impl App {
                     .map(|i| i.id);
                 self.open_menu = None;
                 if let Some(id) = archive {
-                    self.selection.set(id);
+                    self.reveal(id);
                     self.open_popup(Popup::Item(Some(id)), egui::pos2(360.0, 220.0));
                 }
             }
@@ -3612,7 +3764,7 @@ impl App {
             if later {
                 self.queues[queue].items.push(id);
             } else {
-                self.start(id, true);
+                self.start(id, Show::New);
             }
         } else {
             self.open_file_info(dialogs::NewUrl { url, login: None }, cmd, ctx);
@@ -3788,8 +3940,10 @@ impl App {
 
     /// Start or resume a download; `show` opens its progress dialog (IDM's default), unless
     /// Options → Downloads → Customize "Download progress" dialog turned it off (upstream 1041).
-    fn start(&mut self, id: u64, show: bool) {
-        let show = show && self.settings.show_progress;
+    fn start(&mut self, id: u64, show: Show) {
+        // 14c: a new start and a Resume act differently (the list, the dock); until then both
+        // open the progress window as before.
+        let show = show != Show::None && self.settings.show_progress;
         self.stopped_by_hand.remove(&id);
         // Queues never start one whose saving failed (`member_of`): this is the user's start.
         self.saved_by_hand.remove(&id);
@@ -4052,7 +4206,7 @@ impl App {
             .filter(|id| self.items.iter().any(|i| i.id == *id && i.live.is_none()))
             .collect();
         for &id in &ready {
-            self.start(id, false);
+            self.start(id, Show::None);
         }
         self.limit_restarts
             .retain(|id| self.items.iter().any(|i| i.id == *id) && !ready.contains(id));
@@ -4128,6 +4282,43 @@ impl App {
         for id in ids {
             self.stop_by_hand(id);
         }
+    }
+
+    /// Stop's can't-resume question answered: Stop anyway stops all of them, Keep downloading
+    /// (Escape too) only the others.
+    fn stop_answered(&mut self, anyway: bool) {
+        let Some((ask, rest, _)) = self.confirm_stop.take() else {
+            return;
+        };
+        let asked = ask.into_iter().filter(|_| anyway);
+        for id in asked.chain(rest) {
+            if self.item(id).is_some_and(|i| i.live.is_some()) {
+                self.stop_by_hand(id);
+            }
+        }
+    }
+
+    /// Save to → Delete answered: the category goes, its downloads to General, or off the list
+    /// with `remove`.
+    fn delete_category(&mut self, cat: Category, remove: bool) {
+        // Off the list first (not their files); the running ones can't go, so they move to
+        // General with the rest.
+        if remove {
+            let ids: Vec<u64> = self
+                .items
+                .iter()
+                .filter(|i| i.category == cat && i.live.is_none())
+                .map(|i| i.id)
+                .collect();
+            self.remove_downloads(&ids, false);
+        }
+        crate::categories::delete(&mut self.settings, cat, &mut self.items);
+        // Options' draft takes the new list of categories only, its other unsaved edits kept,
+        // so its Save can't bring the category back (plan 14a).
+        if let Some(p) = &mut self.settings_page {
+            p.options.categories_from(cat, &self.downloads);
+        }
+        self.dirty = true;
     }
 
     /// Take a download off the list; its files stay.
@@ -4216,7 +4407,20 @@ impl App {
             .iter()
             .filter_map(|id| self.items.iter().find(|i| i.id == *id && i.live.is_none()))
             .collect();
-        let Some(first) = gone.first() else { return };
+        let Some(first) = gone.first() else {
+            // Every one of them runs: refused, and said (plan 14a).
+            if kept > 0 {
+                let why = if kept == 1 {
+                    // i18n: the status strip after Delete on a running download
+                    crate::i18n::t("Stop it first")
+                } else {
+                    // i18n: the status strip after Delete on running downloads only
+                    crate::i18n::t("Stop them first")
+                };
+                self.strip_note = Some((why.to_owned(), Instant::now() + STRIP_NOTE));
+            }
+            return;
+        };
         if self.settings.confirm_delete || files {
             let one = gone.len() == 1;
             // A finished file goes with a ticked box: the window says how many (upstream #1563).
@@ -4837,8 +5041,8 @@ impl App {
 
     /// Select the next download the search matches after the selection (the one before it when
     /// `back`), wrapping round: in the list as shown (which the search filters), else in all
-    /// downloads (switching the view to All Downloads). None anywhere: the empty list and the
-    /// status strip's "0 of N" say so.
+    /// downloads (the view to All, or Finished, and the type to All types). None anywhere: the
+    /// empty list and the status strip's "0 of N" say so.
     fn find_next(&mut self, back: bool) {
         let q = self.find.clone();
         let found = q
@@ -4847,20 +5051,130 @@ impl App {
                 if !self.items.iter().any(|i| q.matches(i)) {
                     return None;
                 }
-                // All Downloads, as it would show them (its column filters too): the view
-                // changes only when a match is there to select.
-                let was = self.view;
-                self.view = View::All;
-                let found = q.step(&self.shown_ids(), &self.items, self.selection.focus(), back);
-                if found.is_none() {
-                    self.view = was;
+                // No match shown: the reveal rule (plan 14's Selection), All and All types, then
+                // Finished while Show finished is off; changed only when a match then shows.
+                let was = (self.settings.saved_view, self.settings.type_filter);
+                let mut tries = vec![View::All];
+                if !self.settings.show_finished {
+                    tries.push(View::Finished);
                 }
-                found
+                for v in tries {
+                    self.settings.saved_view = v;
+                    self.settings.type_filter = TypeFilter::All;
+                    let found =
+                        q.step(&self.shown_ids(), &self.items, self.selection.focus(), back);
+                    if found.is_some() {
+                        self.dirty = true;
+                        return found;
+                    }
+                }
+                (self.settings.saved_view, self.settings.type_filter) = was;
+                None
             });
         if let Some(id) = found {
             self.selection.set(id);
+            self.dock = Some(id);
+            self.look_main_file(id);
             self.list.scroll_to = self.shown_ids().iter().position(|x| *x == id);
         }
+    }
+
+    /// Show download `id` from outside the list (a new start, the duplicate-file choice, a
+    /// tray item, the `/show` names): its row made visible first (the view to All and the type
+    /// to All types when either hides it, Find cleared when it hides it, the Finished view
+    /// while Show finished is off and it finished), then selected alone, its dock opened.
+    /// Called after its start or its queue: a new download is Waiting until then.
+    fn reveal(&mut self, id: u64) {
+        let Some(it) = self.items.iter().find(|i| i.id == id) else {
+            return;
+        };
+        let state = self.state(it);
+        let find_hides = self.find.active() && !self.find.matches(it);
+        let (view, ty, clear) = views::reveal(
+            self.shown_view(),
+            self.settings.type_filter,
+            find_hides,
+            self.settings.show_finished,
+            views::kind_of(it),
+            state,
+        );
+        if (view, ty) != (self.shown_view(), self.settings.type_filter) {
+            self.settings.saved_view = view;
+            self.settings.type_filter = ty;
+            self.dirty = true;
+        }
+        if clear {
+            self.find.text.clear();
+        }
+        self.selection.set(id);
+        self.dock = Some(id);
+        self.look_main_file(id);
+        self.list.scroll_to = self.shown_ids().iter().position(|x| *x == id);
+    }
+
+    /// Look again, on a worker, at what a finished download's Open would open (the main-file
+    /// cache, plan 14a): when its row becomes Complete, at load, and when its dock opens or
+    /// Enter is pressed. Never disk work on the window's thread.
+    fn look_main_file(&mut self, id: u64) {
+        let Some(i) = self
+            .items
+            .iter()
+            .find(|i| i.id == id && i.status == Status::Complete)
+        else {
+            return;
+        };
+        if self.main_looks.iter().any(|(k, _)| *k == id) {
+            return;
+        }
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let (put, at, moved_away, files) =
+            (slot.clone(), i.dest.clone(), i.moved_away, done_files(i));
+        let ctx = self.ui_ctx.clone();
+        crate::launch::spawn("main file", move || {
+            let looked = dialogs::look_done(at, moved_away, files);
+            let found = main_file_of(&looked);
+            *put.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
+            ctx.request_repaint();
+        });
+        self.main_looks.push((id, slot));
+    }
+
+    /// The main-file looks that came back, into the cache.
+    fn poll_main_files(&mut self) {
+        let mut done = Vec::new();
+        self.main_looks.retain(|(id, slot)| {
+            // Read before the answer: a worker gone without one is not waited for.
+            let working = std::sync::Arc::strong_count(slot) > 1;
+            match slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                Some(found) => {
+                    done.push((*id, found));
+                    false
+                }
+                None => working,
+            }
+        });
+        for (id, found) in done {
+            self.main_files.insert(id, found);
+        }
+        // Finished downloads not looked at yet (at load, and as each completes).
+        let todo: Vec<u64> = self
+            .items
+            .iter()
+            .filter(|i| i.status == Status::Complete && !self.main_files.contains_key(&i.id))
+            .map(|i| i.id)
+            .take(8)
+            .collect();
+        for id in todo {
+            self.look_main_file(id);
+        }
+        // A download no longer finished (Redownload) or gone forgets its answer.
+        let finished: std::collections::HashSet<u64> = self
+            .items
+            .iter()
+            .filter(|i| i.status == Status::Complete)
+            .map(|i| i.id)
+            .collect();
+        self.main_files.retain(|id, _| finished.contains(id));
     }
 
     /// Download video from a page, opened for a page (looked up at once) or from the menu: Save
@@ -4930,12 +5244,12 @@ impl App {
         if let Some(subs) = add.remember {
             self.settings.video_subs = subs;
         }
-        self.selection.set(id);
         match goes {
-            VideoGoes::Start => self.start(id, true),
+            VideoGoes::Start => self.start(id, Show::New),
             VideoGoes::AskQueue => self.queue_later(vec![id], true),
             VideoGoes::MainQueue => self.queue_later(vec![id], false),
         }
+        self.reveal(id);
         self.dirty = true;
     }
 
@@ -5061,13 +5375,13 @@ impl App {
             ids.push(id);
         }
         let Some(&first) = ids.first() else { return };
-        self.selection.set(first);
         if add.start_now {
             self.queues[0].items.extend(ids.iter().copied());
             self.start_queue(0);
         } else {
             self.queue_later(ids.clone(), self.settings.queue_panel_later);
         }
+        self.reveal(first);
         self.dirty = true;
         eprintln!(
             "playlist: {} downloads added in {} ms",
@@ -5205,12 +5519,12 @@ impl App {
             item.file_name = add.name;
             item.gallery = Some(model::GallerySpec { limit: add.limit });
         }
-        self.selection.set(id);
         if add.start_now {
-            self.start(id, true);
+            self.start(id, Show::New);
         } else {
             self.queue_later(vec![id], self.settings.queue_panel_later);
         }
+        self.reveal(id);
         self.dirty = true;
     }
 
@@ -5401,7 +5715,7 @@ impl App {
             let dir = self
                 .settings
                 .category_dir(Category::Torrents, &self.downloads);
-            self.add_remote_torrent(magnet, dir, Category::Torrents, true);
+            self.add_remote_torrent(magnet, dir, Category::Torrents, true, false);
             self.show_window(ctx);
             return;
         }
@@ -5448,6 +5762,7 @@ impl App {
         dir: PathBuf,
         category: Category,
         start_now: bool,
+        quiet: bool,
     ) {
         let Some((account, service)) = self.torrent_account() else {
             return;
@@ -5482,11 +5797,13 @@ impl App {
                 folder: dir,
             });
         }
-        self.selection.set(id);
         if start_now {
-            self.start(id, true);
+            self.start(id, if quiet { Show::None } else { Show::New });
         } else {
             self.queue_later(vec![id], self.settings.queue_panel_later);
+        }
+        if !quiet {
+            self.reveal(id);
         }
         self.dirty = true;
     }
@@ -5543,7 +5860,13 @@ impl App {
             && let Some(magnet) =
                 mdm_torrent::magnet_link(&add.meta.torrent).and_then(|m| url::Url::parse(&m).ok())
         {
-            self.add_remote_torrent(magnet, add.dir.clone(), add.category, add.start_now);
+            self.add_remote_torrent(
+                magnet,
+                add.dir.clone(),
+                add.category,
+                add.start_now,
+                add.quiet,
+            );
             return;
         }
         let meta = &add.meta;
@@ -5625,13 +5948,15 @@ impl App {
                 ends_first: true,
             });
         }
-        self.selection.set(id);
         if add.start_now {
-            self.start(id, !add.quiet);
+            self.start(id, if add.quiet { Show::None } else { Show::New });
         } else if let Some(q) = add.queue.filter(|q| *q < self.queues.len()) {
             self.queues[q].items.push(id);
         } else {
             self.queue_later(vec![id], self.settings.queue_panel_later);
+        }
+        if !add.quiet {
+            self.reveal(id);
         }
         self.dirty = true;
     }
@@ -5911,7 +6236,8 @@ impl App {
             // RSS rules download as torrents usually do: the rarest pieces first.
             in_order: false,
             queue: None,
-            quiet: false,
+            // Added by a rule, with no one asking: the list stays as it is.
+            quiet: true,
         });
         let feed = self
             .rss
@@ -6136,7 +6462,7 @@ impl App {
         if start {
             let one = ids.len() == 1;
             for id in ids {
-                self.start(id, one);
+                self.start(id, if one { Show::New } else { Show::None });
             }
         } else {
             self.queue_later(ids, panel);
@@ -6430,7 +6756,7 @@ impl App {
         self.number_at_start(id);
         match queue {
             Some(q) => self.queues[q].items.push(id),
-            None => self.start(id, false),
+            None => self.start(id, Show::None),
         }
         self.dirty = true;
         line(&AddAnswer {
@@ -6527,7 +6853,7 @@ impl App {
                 "start" if running => Some("already running"),
                 "start" if !startable => Some("complete"),
                 "start" => {
-                    self.start(id, false);
+                    self.start(id, Show::None);
                     None
                 }
                 _ if running => Some("running: pause it first"),
@@ -6796,14 +7122,6 @@ impl App {
                     .filter(|q| q.running)
                     .map(|q| q.name.clone())
                     .collect();
-                // The list showing a queue follows it to its new place (All Downloads when
-                // it is gone).
-                if let View::Queue(i) = self.view {
-                    let name = self.queues.get(i).map(|q| q.name.clone());
-                    self.view = name
-                        .and_then(|n| queues.iter().position(|q| q.name == n))
-                        .map_or(View::All, View::Queue);
-                }
                 self.queues = queues;
                 for q in &mut self.queues {
                     q.running = running.contains(&q.name);
@@ -6908,7 +7226,7 @@ impl App {
             let members = self.members(now);
             let starts = queue::to_start(&self.queues[q], |id| member_in(&members, id), now);
             for id in starts {
-                self.start(id, false);
+                self.start(id, Show::None);
             }
             let members = self.members(now);
             if queue::finished(&self.queues[q], |id| member_in(&members, id)) {
@@ -6974,7 +7292,7 @@ impl App {
                     if let Some(item) = self.item(id) {
                         item.status = Status::Stopped;
                     }
-                    self.start(id, false);
+                    self.start(id, Show::None);
                 }
                 self.dirty = true;
             }
@@ -7049,6 +7367,7 @@ impl App {
                     }
                 }
             }
+            self.look_main_file(id);
             self.dirty = true;
         }
     }
@@ -7058,7 +7377,15 @@ impl App {
             return;
         };
         if i.status == Status::Complete {
-            crate::dialogs::open_download(&i.dest, i.moved_away);
+            // Its folder when it has no main file or its file is gone (the main-file cache);
+            // until the look answers, Open (plan 14a).
+            if views::MainFile::opens(self.main_files.get(&id)) {
+                crate::dialogs::open_download(&i.dest, i.moved_away);
+            } else {
+                dialogs::show_download_in_folder(&i.dest, i.moved_away);
+            }
+            self.main_files.remove(&id);
+            self.look_main_file(id);
         } else if !self.progress.iter().any(|p| p.id == id) {
             self.progress
                 .push(Progress::new(id, self.settings.show_complete));
@@ -7080,7 +7407,12 @@ impl App {
     fn run(&mut self, cmd: Cmd, target: Option<u64>, ctx: &egui::Context) {
         // The log a crash report quotes: what was asked for (commands carry no addresses).
         tracing::info!("command {cmd:?}");
-        let many = self.targets(target);
+        // A hover command acts on its own row only, also inside a selection (plan 14a).
+        let many = if std::mem::take(&mut self.one_row) {
+            target.into_iter().collect()
+        } else {
+            self.targets(target)
+        };
         let target = target.or(self.selection.one());
         let dest = target
             .and_then(|id| self.items.iter().find(|i| i.id == id))
@@ -7101,10 +7433,47 @@ impl App {
             Cmd::AddFromClipboard => self.clip_paste = crate::clipboard::Prefill::ask(),
             Cmd::Exit => self.quit(ctx),
             Cmd::Stop => {
-                for id in many {
-                    if self.item(id).is_some_and(|i| i.live.is_some()) {
+                // A server that can't resume: asked first, at the Stop pressed (plan 14a; 14b
+                // draws it there). Stop anyway stops them all, Keep downloading only the others.
+                let running: Vec<&Item> = many
+                    .iter()
+                    .filter_map(|id| self.items.iter().find(|i| i.id == *id && i.live.is_some()))
+                    .collect();
+                let (ask, rest): (Vec<&Item>, Vec<&Item>) =
+                    running.into_iter().partition(|i| views::cant_resume(i));
+                let rest: Vec<u64> = rest.iter().map(|i| i.id).collect();
+                if ask.is_empty() {
+                    for id in rest {
                         self.stop_by_hand(id);
                     }
+                } else {
+                    let text = match ask.as_slice() {
+                        [one] => crate::i18n::fmt(
+                            // i18n: Stop on a download whose server can't resume; {name} is the download
+                            crate::i18n::t(
+                                "The server of {name} can't resume it: stopped now, it starts over from the beginning next time.",
+                            ),
+                            &[("name", &crate::i18n::isolate(&one.file_name))],
+                        ),
+                        _ => crate::i18n::tn(
+                            ask.len() as u64,
+                            "{n} of them can't resume: stopped now, it starts over from the beginning next time.",
+                            "{n} of them can't resume: stopped now, they start over from the beginning next time.",
+                        ),
+                    };
+                    let ask: Vec<u64> = ask.iter().map(|i| i.id).collect();
+                    let question = dialogs::Confirm::new(
+                        // i18n: window title: Stop on a download that can't resume
+                        crate::i18n::mark("Can't resume"),
+                        text,
+                    )
+                    .answers(
+                        // i18n: button after Stop on a download its server can't resume: stop it all the same
+                        crate::i18n::mark("Stop anyway"),
+                        // i18n: button after Stop on a download its server can't resume: go on downloading
+                        crate::i18n::mark("Keep downloading"),
+                    );
+                    self.confirm_stop = Some((ask, rest, question));
                 }
             }
             Cmd::Remove => self.ask_delete(many, false),
@@ -7112,25 +7481,65 @@ impl App {
             Cmd::Resume => {
                 for id in many {
                     if self.item(id).is_some_and(|i| i.can_start()) {
-                        self.start(id, true);
+                        self.start(id, Show::Resume);
                     }
                 }
             }
+            Cmd::SetView(v) => {
+                self.settings.saved_view = v;
+                self.dirty = true;
+            }
+            Cmd::SetType(t) => {
+                self.settings.type_filter = t;
+                self.dirty = true;
+            }
+            Cmd::SortBy(c) => {
+                self.settings.list_sort = self.sort_in_use().clicked(c);
+                self.dirty = true;
+            }
+            Cmd::Density(d) => {
+                self.settings.row_density = d;
+                self.dirty = true;
+            }
+            Cmd::ToggleListColumn(slot) => {
+                let c = &mut self.settings.list_columns;
+                match slot {
+                    list::RATE => c.rate = !c.rate,
+                    list::LEFT => c.time_left = !c.time_left,
+                    list::SIZE => c.size = !c.size,
+                    list::ADDED => c.added = !c.added,
+                    _ => {}
+                }
+                self.dirty = true;
+            }
+            Cmd::ToggleShowFinished => {
+                self.settings.show_finished = !self.settings.show_finished;
+                self.dirty = true;
+            }
+            Cmd::ShowEverything => {
+                self.settings.saved_view = View::All;
+                self.settings.type_filter = TypeFilter::All;
+                self.dirty = true;
+            }
+            Cmd::OpenInBrowser => {
+                if let Some(i) = target.and_then(|id| self.items.iter().find(|i| i.id == id)) {
+                    crate::launch::open_page(i.url.as_str());
+                }
+            }
+            Cmd::GetExtension => self.open_section(crate::options::EXTENSION_PAGE, ctx),
+            Cmd::ClearSelection => self.selection.retain(&[]),
             Cmd::StopAll => self.stop_all(),
             Cmd::DeleteCompleted => self.delete_completed(),
             Cmd::StartQueue(q) => self.start_queue(q),
             Cmd::StopQueue(q) => self.stop_queue(q),
-            Cmd::Browse(c) => {
-                let dir = self.settings.category_dir(c, &self.downloads);
-                let _ = std::fs::create_dir_all(&dir);
-                crate::launch::open(dir);
-            }
-            Cmd::DoubleClickOpen(open) => {
-                self.settings.double_click_open = open;
-                self.dirty = true;
-            }
-            Cmd::AddToQueue(q) => {
-                // "Move to queue" for a download already in one: it leaves that queue.
+
+            Cmd::AddToQueue(q) | Cmd::MoveToQueue(q) => {
+                // Add: the ones in no queue. Move: the ones in one, which they leave.
+                let moving = matches!(cmd, Cmd::MoveToQueue(_));
+                let many: Vec<u64> = many
+                    .into_iter()
+                    .filter(|id| self.queues.iter().any(|q| q.items.contains(id)) == moving)
+                    .collect();
                 let done: Vec<u64> = many
                     .iter()
                     .copied()
@@ -7164,7 +7573,7 @@ impl App {
                 }
                 self.dirty = true;
             }
-            Cmd::ToggleCategories => self.show_categories = !self.show_categories,
+
             Cmd::ToggleMode => {
                 let (support, always) = crate::theme::toggled(crate::theme::dark());
                 self.settings.dark_mode_support = support;
@@ -7181,7 +7590,7 @@ impl App {
                         || ctx.memory(|m| m.has_focus(crate::panes::paste_field_id()));
                     self.paste.leave(ctx);
                     if had {
-                        self.tree_keys = false;
+                        self.list_stop = crate::panes::Stop::List;
                         self.list.set_keys(true);
                     }
                 }
@@ -7307,13 +7716,17 @@ impl App {
                 }
             }
             Cmd::OpenFolder => {
-                if let Some(d) = dest {
-                    dialogs::show_download_in_folder(&d, moved_away);
+                // The first row's on several. Its folder gone is said there (looked at on a
+                // worker, never on the window's thread), and the row's look is made again.
+                if let Some(i) = many
+                    .first()
+                    .and_then(|id| self.items.iter().find(|i| i.id == *id))
+                {
+                    dialogs::show_download_in_folder(&i.dest, i.moved_away);
+                    self.look_main_file(i.id);
                 }
             }
-            Cmd::ToggleColumn(i) => {
-                self.list.visible[i] = list::always_shown(i) || !self.list.visible[i];
-            }
+
             Cmd::LimiterOn | Cmd::LimiterOff => {
                 self.settings.speed_limit_on = cmd == Cmd::LimiterOn;
                 self.apply_speed_limit();
@@ -7403,7 +7816,14 @@ impl App {
                 }
             }
             Cmd::TorrentSharing(on) => {
-                if let Some(id) = target {
+                // Every chosen torrent it applies to (the selection bar, the menu on several).
+                let ids: Vec<u64> = self
+                    .items
+                    .iter()
+                    .filter(|i| many.contains(&i.id) && self.can_share(i, on))
+                    .map(|i| i.id)
+                    .collect();
+                for id in ids {
                     self.set_torrent_sharing(id, on);
                 }
             }
@@ -7435,21 +7855,14 @@ impl App {
             }
             // A section of Options' page (plan 11b1): the page opens on it (or goes to it), its
             // draft made on its first visit and kept while the page is open.
-            Cmd::Scheduler | Cmd::EditQueue(_) | Cmd::ScheduleQueue(_) | Cmd::NewQueue => {
+            Cmd::Scheduler => {
                 self.run(Cmd::Options, None, ctx);
                 // Not while a small dialog of the page waits for an answer (Enter queue
                 // name, Delete's question, an Options page's): it stays on its section.
                 if let Some(p) = &mut self.settings_page
                     && !p.modal()
                 {
-                    let s = p.show_scheduler(&self.queues, &self.settings);
-                    match cmd {
-                        // Edit queue: its files; Schedule: when it runs.
-                        Cmd::EditQueue(q) => s.show_queue(q, true),
-                        Cmd::ScheduleQueue(q) => s.show_queue(q, false),
-                        Cmd::NewQueue => s.new_queue(),
-                        _ => {}
-                    }
+                    p.show_scheduler(&self.queues, &self.settings);
                 }
             }
             // A dialog already open (half filled in) stays.
@@ -7458,10 +7871,7 @@ impl App {
                     self.category_dlg = Some(crate::categories::CategoryDialog::new());
                 }
             }
-            Cmd::CategoryProps(c) => {
-                let folder = self.settings.category_dir(c, &self.downloads);
-                self.category_dlg = Some(crate::categories::CategoryDialog::edit(c, &folder));
-            }
+
             // The user's categories and the built-in ones by file type (#93); not General nor
             // Torrents.
             Cmd::DeleteCategory(c) if c.editable() => {
@@ -7505,28 +7915,7 @@ impl App {
                     self.move_rename(id);
                 }
             }
-            Cmd::DeleteQueue(q) => {
-                if q >= 2 && q < self.queues.len() {
-                    let name = self.queues[q].name.clone();
-                    self.confirm_queue_delete = Some((
-                        q,
-                        dialogs::Confirm::new(
-                            crate::i18n::mark("Delete queue"),
-                            crate::i18n::fmt(
-                                crate::i18n::t(
-                                    "Delete the queue \"{queue}\"? Its downloads stay in the list.",
-                                ),
-                                &[("queue", &name)],
-                            ),
-                        ),
-                    ));
-                }
-            }
-            Cmd::Arrange(col) => self.list.sort = col.map(|c| (c, true)),
-            Cmd::ClearFilters => self.list.filters = vec![None; list::COLS],
             Cmd::ClearSearch => self.find.text.clear(),
-            Cmd::ResetColumns => self.list.reset_columns(),
-            Cmd::ShowAll => self.view = View::All,
             Cmd::SelectAll => {
                 let ids = self.shown_ids();
                 self.selection.apply(crate::selection::Pick::All, &ids);
@@ -7538,6 +7927,7 @@ impl App {
     /// Pull engine progress into the rows; open "Download complete" when one finishes.
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_moves();
+        self.poll_main_files();
         self.poll_dragged_out();
         if !self.moving.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(200));
@@ -7633,13 +8023,10 @@ impl App {
         if self.dirty && self.last_save.elapsed() > Duration::from_secs(1) {
             // Written on the saver's thread (store::Saver); refused at once when the list
             // couldn't be read at start.
-            if let Err(e) = self.saver.save(
-                self.next_id,
-                &self.items,
-                &self.list.layout(),
-                &self.settings,
-                &self.queues,
-            ) {
+            if let Err(e) = self
+                .saver
+                .save(self.next_id, &self.items, &self.settings, &self.queues)
+            {
                 self.report_save(Err(e.to_string()));
             }
             self.dirty = false;
@@ -7846,9 +8233,8 @@ impl App {
                 I("&Options", Cmd::Options, true, false),
             ],
             3 => Self::view_entries(
-                self.show_categories,
                 &self.settings,
-                self.list.sort.map(|s| s.0),
+                self.sort_in_use(),
                 self.zoom,
                 &self.theme_list,
             ),
@@ -7885,29 +8271,19 @@ impl App {
         }
     }
 
-    /// The View menu: its check items by `show_categories` and `settings`, Arrange files by the
-    /// list's sort column (`sorted`), Theme by the theme files in its folder (`themes`),
-    /// Interface size by the zoom drawn now. Built from these alone, so a test builds it too.
+    /// The View menu: its check items by `settings`, Arrange files by the list's sort in use
+    /// (`sorted`), Theme by the theme files in its folder (`themes`), Interface size by the zoom
+    /// drawn now. Built from these alone, so a test builds it too.
     fn view_entries(
-        show_categories: bool,
         settings: &Settings,
-        sorted: Option<usize>,
+        sorted: ListSort,
         zoom: f32,
         themes: &[crate::themefile::Entry],
     ) -> Vec<MenuEntry<Cmd>> {
         use MenuEntry::Item as I;
         vec![
-            I(
-                if show_categories {
-                    crate::i18n::mark("Hide &categories")
-                } else {
-                    crate::i18n::mark("Show &categories")
-                },
-                Cmd::ToggleCategories,
-                true,
-                false,
-            ),
-            // Plan 06: the paste bar and the details pane, right after Categories.
+            // Plan 06: the paste bar and the details pane (plan 14a: Hide categories went with
+            // the tree).
             I(
                 // i18n: View menu: a check item; the address band under the toolbar
                 "&Paste bar",
@@ -8178,81 +8554,36 @@ impl App {
             .collect()
     }
 
-    /// IDM 6.42's list menu (notes/ui-spec/menus.md "Context menus"): on a row, or on blank
-    /// space (`None`: nothing selected, almost everything greyed).
-    /// The list's right-click menu. With several downloads selected it acts on all of them
-    /// (Resume, Stop, Remove, queues); commands for one download need one.
-    /// View → Arrange files, also on the list's blank space.
-    /// `sorted`: the list's sort column, None in the order of addition.
-    fn arrange_menu(sorted: Option<usize>) -> MenuEntry<Cmd> {
-        use MenuEntry::{Item as I, Sub};
-        let off = |label| I(label, Cmd::None, false, false);
+    /// View → Arrange files, also on the list's blank space (plan 14a): the five columns, the
+    /// sort in use checked; one picked sorts by it as its head's click does.
+    fn arrange_menu(sorted: ListSort) -> MenuEntry<Cmd> {
+        use MenuEntry::{Radio, Sub};
         Sub("Arrange files", true, {
-            let by = |label, col: Option<usize>| I(label, Cmd::Arrange(col), true, sorted == col);
+            let by = |label, col: SortCol| Radio(label, Cmd::SortBy(col), true, sorted.col == col);
             vec![
-                by("By &order of addition", None),
-                by("By &file name", Some(0)),
-                by("By &size", Some(2)),
-                by("By stat&us", Some(3)),
-                by("By &time left", Some(4)),
-                by("By transfer &rate", Some(5)),
-                by("By &last try date", Some(6)),
-                by("By date &added", Some(list::ADDED)),
-                by("By &description", Some(7)),
-                off("By save &path"),
-                off("By r&eferer"),
-                off("By parent &web page"),
+                by("By &name", SortCol::Name),
+                by("By transfer &rate", SortCol::Rate),
+                by("By &time left", SortCol::TimeLeft),
+                by("By &size", SortCol::Size),
+                by("By date &added", SortCol::Added),
             ]
         })
     }
-
     /// The entries of the popup menu `kind`, and the download it acts on.
     fn popup_entries(&self, kind: Popup) -> (Vec<MenuEntry<Cmd>>, Option<u64>) {
         match kind {
-            // Column chooser (IDM: right-click on the header). File Name, Size and Status always
-            // stay (list::always_shown).
-            Popup::Columns => {
-                let mut e: Vec<MenuEntry<Cmd>> = list::TITLES
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| {
-                        // As the header names them (its own words, not the menus'), and
-                        // the narrow Q column by its whole name.
-                        let name = if *t == "Q" {
-                            crate::i18n::tc("column", "Queue")
-                        } else {
-                            crate::i18n::tc("column", t)
-                        };
-                        let name = crate::chrome::label(&name.replace('&', "&&"));
-                        MenuEntry::Item(
-                            name,
-                            Cmd::ToggleColumn(i),
-                            !list::always_shown(i),
-                            self.list.visible[i],
-                        )
-                    })
-                    .collect();
-                e.push(MenuEntry::Sep);
-                e.push(MenuEntry::Item(
-                    "Clear all &filters",
-                    Cmd::ClearFilters,
-                    self.list.filters.iter().any(Option::is_some),
-                    false,
-                ));
-                // i18n: header menu: put the columns back as they first were (order, widths, all shown)
-                e.push(MenuEntry::Item(
-                    "&Reset columns",
-                    Cmd::ResetColumns,
-                    true,
-                    false,
-                ));
-                (e, None)
+            Popup::Type => (self.type_entries(), None),
+            Popup::Display => (self.display_entries(), None),
+            Popup::BarQueues => {
+                let mut free = self.chosen(None);
+                free.retain(|i| !self.in_queue(i));
+                (self.queue_targets(&free, Cmd::AddToQueue), None)
             }
             Popup::Item(None) => (self.blank_entries(), None),
             Popup::Item(id) => (self.item_entries(id), id),
             Popup::QueueDrop(start) => (self.queue_drop(start), None),
             Popup::AddDrop => (add_drop_entries(), None),
-            Popup::Node(node) => (self.node_entries(node), None),
+
             Popup::DropTarget => (
                 vec![
                     MenuEntry::Item("Show Grabbit", Cmd::ShowMain, true, false),
@@ -8278,13 +8609,7 @@ impl App {
                 !self.shown_ids().is_empty(),
                 false,
             ),
-            Self::arrange_menu(self.list.sort.map(|s| s.0)),
-            I(
-                "Clear all &filters",
-                Cmd::ClearFilters,
-                self.list.filters.iter().any(Option::is_some),
-                false,
-            ),
+            Self::arrange_menu(self.sort_in_use()),
             Sep,
             I(
                 "&Delete completed",
@@ -8295,123 +8620,188 @@ impl App {
         ]
     }
 
+    /// The row menu (plan 14a). On one row: its state's first command (Stop, Resume, its error's
+    /// primary with Retry after it, Stop sharing, Open, or Open folder without a main file),
+    /// Open folder, Start sharing for a finished torrent stopped by hand, the queue items, Copy
+    /// address or Copy magnet link, the app's other commands where they apply, Delete and Delete
+    /// with files (greyed while it runs). On a selection of several: what the rows allow,
+    /// together (the selection bar's union), the commands for one greyed. The Torrent submenu
+    /// stays at its end until the dock takes its commands (14c).
     fn item_entries(&self, id: Option<u64>) -> Vec<MenuEntry<Cmd>> {
-        use MenuEntry::{Item as I, Radio, Sep, Sub};
+        use MenuEntry::{Item as I, Sep, Sub};
         let chosen = if id.is_some() {
             self.chosen(id)
         } else {
             Vec::new()
         };
-        let it = (chosen.len() == 1).then(|| chosen[0]);
-        let sel = it.is_some();
-        let done = it.is_some_and(|i| i.status == Status::Complete);
-        let live = it.is_some_and(|i| i.live.is_some());
-        let any = !chosen.is_empty();
-        let any_live = chosen.iter().any(|i| i.live.is_some());
-        let any_resumable = chosen.iter().any(|i| i.can_start());
         let any_idle = chosen.iter().any(|i| i.live.is_none());
-        let all_done = any && chosen.iter().all(|i| i.status == Status::Complete);
-        let queue_of = |q: &Queue| chosen.iter().all(|i| q.items.contains(&i.id)) && any;
-        let in_queue = self
-            .queues
-            .iter()
-            .any(|q| chosen.iter().any(|i| q.items.contains(&i.id)));
-        // The other queues they can go to; finished files only to synchronization queues.
-        let targets: Vec<MenuEntry<Cmd>> = self
-            .queues
-            .iter()
-            .enumerate()
-            .filter(|(_, q)| !queue_of(q) && (!all_done || q.sync))
-            .map(|(q, queue)| {
-                I(
-                    crate::chrome::label(&crate::i18n::t(&queue.name).replace('&', "&&")),
-                    Cmd::AddToQueue(q),
-                    true,
-                    false,
-                )
-            })
-            .chain([I("New queue...", Cmd::NewQueue, true, false)])
-            .collect();
-        let open = self.settings.double_click_open;
-        // Several selected: enabled when one of them can go; the others are said to stay (#333).
+        let share = |on: bool| chosen.iter().any(|i| self.can_share(i, on));
         let movable = chosen.iter().any(|i| can_move(i));
-        let redo = it.is_some_and(|i| self.can_redownload(i.id));
         let extractable = chosen.iter().any(|i| {
             i.status == Status::Complete
                 && i.torrent.is_none()
                 && i.video.is_none()
                 && crate::extractq::archive_name(&i.file_name)
         });
-        let torrent = it.and_then(|i| i.torrent.as_ref().map(|t| (i, t)));
-        let mut entries = vec![
-            // i18n: verb: opens the downloaded file
-            I("Open", Cmd::Open, done, false),
-            I("Open with...", Cmd::OpenWith, done, false),
-            // A torrent's folder is there while it downloads (#354).
-            I(
-                "Open folder",
-                Cmd::OpenFolder,
-                it.is_some_and(crate::panes::can_open_folder),
+        let queue_items = |entries: &mut Vec<MenuEntry<Cmd>>| {
+            let (queued, free): (Vec<&Item>, Vec<&Item>) =
+                chosen.iter().partition(|i| self.in_queue(i));
+            if !queued.is_empty() {
+                let to = self.queue_targets(&queued, Cmd::MoveToQueue);
+                entries.push(Sub(crate::i18n::mark("Move to queue"), !to.is_empty(), to));
+                entries.push(I("Remove from queue", Cmd::RemoveFromQueue, true, false));
+            }
+            if !free.is_empty() {
+                let to = self.queue_targets(&free, Cmd::AddToQueue);
+                entries.push(Sub(crate::i18n::mark("Add to queue"), !to.is_empty(), to));
+            }
+        };
+        if chosen.len() > 1 {
+            let bar = views::bar_cmds(&self.picked(&chosen));
+            let mut e = vec![
+                I("Stop", Cmd::Stop, bar.stop, false),
+                I("Resume", Cmd::Resume, bar.resume, false),
+            ];
+            if bar.stop_sharing {
+                e.push(I(
+                    "Stop sharing",
+                    Cmd::TorrentSharing(false),
+                    share(false),
+                    false,
+                ));
+            }
+            if chosen.iter().any(|i| self.unshared(i)) {
+                e.push(I(
+                    "Start sharing",
+                    Cmd::TorrentSharing(true),
+                    share(true),
+                    false,
+                ));
+            }
+            e.push(I("Open folder", Cmd::OpenFolder, true, false));
+            e.push(Sep);
+            queue_items(&mut e);
+            e.extend([
+                I(
+                    "Copy address",
+                    Cmd::CopyAddress,
+                    chosen.iter().any(|i| has_address(i)),
+                    false,
+                ),
+                Sep,
+                // i18n: verb: opens the downloaded file
+                I("Open", Cmd::Open, false, false),
+                I("Open with...", Cmd::OpenWith, false, false),
+                I("Move/Rename... (Ctrl-M)", Cmd::MoveRename, movable, false),
+                // i18n: verb: download the file again from the start
+                I("Redownload", Cmd::Redownload, false, false),
+                I("Verify checksum...", Cmd::VerifyChecksum, false, false),
+                // i18n: verb: unpack the downloaded archive (zip, 7z, rar) into its folder
+                I("Extract", Cmd::Extract, extractable, false),
+                I(
+                    "Refresh download address...",
+                    Cmd::RefreshAddress,
+                    false,
+                    false,
+                ),
+                // i18n: noun: opens the download's Properties window
+                I("Properties", Cmd::Properties, false, false),
+                Sep,
+                // i18n: verb: removes the downloads from the list (the idle ones)
+                I("Delete", Cmd::Remove, bar.delete, false),
+                // i18n: verb: removes the downloads from the list and their files from the disk
+                I("Delete with files", Cmd::RemoveWithFiles, bar.delete, false),
+            ]);
+            return e;
+        }
+        let Some(&it) = chosen.first() else {
+            return Vec::new();
+        };
+        let state = self.state(it);
+        let main = self.main_files.get(&it.id);
+        let first = views::primary(state, main);
+        let cmd_of = |c: views::RowCmd| row_cmd(c);
+        let label_of = |c: views::RowCmd| match c {
+            views::RowCmd::Retry => crate::i18n::mark("Retry"),
+            c => c.label(),
+        };
+        let gone = matches!(
+            main,
+            Some(views::MainFile::Gone(_) | views::MainFile::FolderGone(_))
+        );
+        let first_on = first != views::RowCmd::StopSharing || share(false);
+        let mut e = vec![I(label_of(first), cmd_of(first), first_on, false)];
+        // An error whose primary isn't Retry: Retry second (today's Resume).
+        if state.is_error() && first != views::RowCmd::Retry && it.can_start() {
+            e.push(I("Retry", Cmd::Resume, true, false));
+        }
+        // A file moved or deleted: Open stays, greyed.
+        if state == State::Complete && gone {
+            e.push(I("Open", Cmd::Open, false, false));
+        }
+        // A finished gallery fetches the files not there yet (#58).
+        if state == State::Complete && it.gallery.is_some() {
+            e.push(I("Resume", Cmd::Resume, true, false));
+        }
+        if first != views::RowCmd::OpenFolder {
+            e.push(I("Open folder", Cmd::OpenFolder, true, false));
+        }
+        if self.unshared(it) {
+            // i18n: a finished torrent stopped sharing by hand: share it with other peers again
+            e.push(I(
+                "Start sharing",
+                Cmd::TorrentSharing(true),
+                share(true),
                 false,
-            ),
-            Sep,
-            I("Move/Rename... (Ctrl-M)", Cmd::MoveRename, movable, false),
-            Sep,
-            // i18n: verb: download the file again from the start
-            I("Redownload", Cmd::Redownload, redo, false),
-            Sep,
-            I("Resume", Cmd::Resume, any_resumable, false),
-            I("Stop", Cmd::Stop, any_live, false),
-            Sep,
+            ));
+        }
+        e.push(Sep);
+        queue_items(&mut e);
+        if it.torrent.is_some() {
+            e.push(I("Copy magnet link", Cmd::TorrentCopyMagnet, true, false));
+        } else if has_address(it) {
             // i18n: right-click menu: copy the selected downloads' web addresses
-            I(
-                "Copy address",
-                Cmd::CopyAddress,
-                chosen.iter().any(|i| has_address(i)),
-                false,
-            ),
-            I(
+            e.push(I("Copy address", Cmd::CopyAddress, true, false));
+        }
+        e.push(Sep);
+        let waiting_or_failed =
+            matches!(state, State::Stopped | State::Waiting) || state.is_error();
+        if waiting_or_failed && first != views::RowCmd::RefreshAddress {
+            e.push(I(
                 "Refresh download address...",
                 Cmd::RefreshAddress,
-                sel && !live && !done,
-                false,
-            ),
-            I("Verify checksum...", Cmd::VerifyChecksum, sel, false),
-            // i18n: verb: unpack the downloaded archive (zip, 7z, rar) into its folder
-            I("Extract", Cmd::Extract, extractable, false),
-            Sep,
-            // i18n: verb: removes the download from the list
-            I("Delete", Cmd::Remove, any_idle, false),
-            // i18n: verb: removes the download from the list and its file from the disk
-            I("Delete with files", Cmd::RemoveWithFiles, any_idle, false),
-            Sep,
-            Sub(
-                if in_queue {
-                    crate::i18n::mark("Move to queue")
-                } else {
-                    crate::i18n::mark("Add to queue")
-                },
-                any,
-                targets,
-            ),
-            I("Remove from queue", Cmd::RemoveFromQueue, in_queue, false),
-            Sep,
-            Sub(
-                "On double-click",
                 true,
-                vec![
-                    // i18n: what double-clicking a download does — verb: open the file
-                    Radio("Open", Cmd::DoubleClickOpen(true), true, open),
-                    // i18n: what double-clicking a download does — noun: show its properties
-                    Radio("Properties", Cmd::DoubleClickOpen(false), true, !open),
-                ],
-            ),
-            Sep,
-            // i18n: noun: opens the download's Properties window
-            I("Properties", Cmd::Properties, sel, false),
-        ];
-        // A torrent's own actions (#39), after Verify checksum.
-        if let Some((i, spec)) = torrent {
+                false,
+            ));
+        }
+        if state == State::Complete || state == State::Sharing {
+            e.push(I("Open with...", Cmd::OpenWith, !gone, false));
+        }
+        e.push(I(
+            "Move/Rename... (Ctrl-M)",
+            Cmd::MoveRename,
+            movable,
+            false,
+        ));
+        if self.can_redownload(it.id) {
+            e.push(I("Redownload", Cmd::Redownload, true, false));
+        }
+        e.push(I("Verify checksum...", Cmd::VerifyChecksum, true, false));
+        if extractable {
+            e.push(I("Extract", Cmd::Extract, true, false));
+        }
+        e.push(I("Properties", Cmd::Properties, true, false));
+        e.push(Sep);
+        // A running download can't be deleted ("Stop it first"); a sharing torrent can.
+        e.push(I("Delete", Cmd::Remove, any_idle, false));
+        e.push(I(
+            "Delete with files",
+            Cmd::RemoveWithFiles,
+            any_idle,
+            false,
+        ));
+        // A torrent's own commands (#39) until the dock's tabs take them (14c).
+        if let Some(spec) = it.torrent.as_ref() {
             let busy = self.torrent_host.busy(&spec.hash);
             // Running or shared now (the session has it going): Reannounce has someone to ask.
             let going = self
@@ -8424,267 +8814,195 @@ impl App {
                         mdm_torrent::Phase::Downloading | mdm_torrent::Phase::Finished
                     )
                 });
-            let at = entries
-                .iter()
-                .position(|e| matches!(e, I(_, Cmd::VerifyChecksum, _, _)))
-                .map_or(entries.len(), |p| p + 1);
-            // A finished torrent sharing now can stop; one stopped by hand can start again
-            // (plan 13b). Neither for one still downloading, nor while Keep sharing is off (the
-            // session shares no finished torrent then; the choices made stay for when it's on).
-            let finished = i.status == Status::Complete && self.settings.torrent_keep_sharing;
-            let sharing = match (
-                finished,
-                self.settings.torrent_unshared.contains(&spec.hash),
-            ) {
-                (true, true) => vec![
-                    // i18n: right-click → Torrent, on a finished torrent stopped sharing by hand: share it with other peers again
-                    I("Start sharing", Cmd::TorrentSharing(true), !busy, false),
+            e.push(Sep);
+            e.push(Sub(
+                // i18n: right-click menu: the submenu of a torrent's own commands
+                "Torrent",
+                true,
+                vec![
+                    // i18n: right-click → Torrent submenu: open the selected torrent's file list
+                    I("Files...", Cmd::TorrentFiles, true, false),
                     Sep,
-                ],
-                (true, false) if going => vec![
-                    // i18n: right-click → Torrent, on a finished torrent still shared: stop sending it to other peers, kept after a restart
-                    I("Stop sharing", Cmd::TorrentSharing(false), !busy, false),
+                    // i18n: right-click → Torrent: read every piece of the torrent's files again and check it
+                    I(
+                        "Recheck files",
+                        Cmd::TorrentRecheck,
+                        !busy && it.status != Status::Queued,
+                        false,
+                    ),
+                    // i18n: right-click → Torrent: ask the torrent's trackers for peers again now
+                    I(
+                        "Ask trackers again",
+                        Cmd::TorrentReannounce,
+                        !busy && going,
+                        false,
+                    ),
+                    I("Add trackers...", Cmd::TorrentAddTrackers, !busy, false),
                     Sep,
+                    // i18n: right-click → Torrent, a choice with a check mark: download the torrent's files from their start, to watch a video while it downloads
+                    I(
+                        "Download in order",
+                        Cmd::TorrentInOrder,
+                        true,
+                        spec.in_order,
+                    ),
+                    // i18n: right-click → Torrent, a choice with a check mark (with Download in order): each file's first and last pieces first, which a video player needs to start
+                    I(
+                        "First and last pieces first",
+                        Cmd::TorrentEndsFirst,
+                        spec.in_order,
+                        spec.in_order && spec.ends_first,
+                    ),
                 ],
-                _ => Vec::new(),
-            };
-            entries.insert(
-                at,
-                Sub(
-                    // i18n: right-click menu: the submenu of a torrent's own commands
-                    "Torrent",
-                    true,
-                    vec![
-                        // i18n: right-click → Torrent submenu: open the selected torrent's file list
-                        I("Files...", Cmd::TorrentFiles, true, false),
-                        Sep,
-                    ]
-                    .into_iter()
-                    .chain(sharing)
-                    .chain([
-                        // i18n: right-click → Torrent: read every piece of the torrent's files again and check it
-                        I(
-                            "Recheck files",
-                            Cmd::TorrentRecheck,
-                            !busy && i.status != Status::Queued,
-                            false,
-                        ),
-                        // i18n: right-click → Torrent: ask the torrent's trackers for peers again now
-                        I(
-                            "Ask trackers again",
-                            Cmd::TorrentReannounce,
-                            !busy && going,
-                            false,
-                        ),
-                        I("Add trackers...", Cmd::TorrentAddTrackers, !busy, false),
-                        Sep,
-                        // i18n: right-click → Torrent, a choice with a check mark: download the torrent's files from their start, to watch a video while it downloads
-                        I(
-                            "Download in order",
-                            Cmd::TorrentInOrder,
-                            true,
-                            spec.in_order,
-                        ),
-                        // i18n: right-click → Torrent, a choice with a check mark (with Download in order): each file's first and last pieces first, which a video player needs to start
-                        I(
-                            "First and last pieces first",
-                            Cmd::TorrentEndsFirst,
-                            spec.in_order,
-                            spec.in_order && spec.ends_first,
-                        ),
-                        Sep,
-                        I("Copy magnet link", Cmd::TorrentCopyMagnet, true, false),
-                    ])
-                    .collect(),
-                ),
-            );
+            ));
         }
-        entries
+        e
     }
 
-    /// Categories right-click: categories (Browse, Properties, Add category, Delete; greyed
-    /// on the built-in nodes) and queues (Start now, Stop, Edit queue, Schedule, Delete,
-    /// Create new queue).
-    fn node_entries(&self, node: Option<View>) -> Vec<MenuEntry<Cmd>> {
-        use MenuEntry::{Item as I, Sep};
-        let off = |label| I(label, Cmd::None, false, false);
-        let queue = match node {
-            Some(View::Queue(q)) => Some(q),
-            None => None,
-            Some(v) => {
-                let cat = match v {
-                    View::Cat(c) | View::Unfinished(Some(c)) | View::Finished(Some(c)) => Some(c),
-                    _ => None,
-                };
-                return vec![
-                    match cat {
-                        // i18n: verb: opens this category's download folder
-                        Some(c) => I("Browse", Cmd::Browse(c), true, false),
-                        // i18n: verb: opens this category's download folder
-                        None => off("Browse"),
-                    },
-                    match cat {
-                        // i18n: noun: opens the category's properties
-                        Some(c) => I("Properties", Cmd::CategoryProps(c), true, false),
-                        // i18n: noun: opens the category's properties
-                        None => off("Properties"),
-                    },
-                    Sep,
-                    I("Add category...", Cmd::AddCategory, true, false),
-                    match cat {
-                        // i18n: verb: deletes the category
-                        Some(c) if c.editable() => I("Delete", Cmd::DeleteCategory(c), true, false),
-                        // i18n: verb: deletes the category
-                        _ => off("Delete"),
-                    },
-                ];
-            }
-        };
-        let running = queue.is_some_and(|q| self.queues[q].running);
+    fn in_queue(&self, i: &Item) -> bool {
+        self.queues.iter().any(|q| q.items.contains(&i.id))
+    }
+
+    /// The queues `chosen` can go to: each one they aren't all in already; finished files (and
+    /// sharing torrents) only to synchronization queues. `cmd` takes them there. No New queue...
+    /// (the Scheduler's).
+    fn queue_targets(&self, chosen: &[&Item], cmd: fn(usize) -> Cmd) -> Vec<MenuEntry<Cmd>> {
+        let any = !chosen.is_empty();
+        let all_done = any && chosen.iter().all(|i| i.status == Status::Complete);
+        let queue_of = |q: &Queue| any && chosen.iter().all(|i| q.items.contains(&i.id));
+        self.queues
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| !queue_of(q) && (!all_done || q.sync))
+            .map(|(q, queue)| {
+                MenuEntry::Item(
+                    crate::chrome::label(&crate::i18n::t(&queue.name).replace('&', "&&")),
+                    cmd(q),
+                    true,
+                    false,
+                )
+            })
+            .collect()
+    }
+
+    /// The selection bar's and the multi-row menu's view of each of `chosen`.
+    fn picked(&self, chosen: &[&Item]) -> Vec<views::Picked> {
+        chosen
+            .iter()
+            .map(|i| {
+                let state = self.state(i);
+                views::Picked {
+                    running: i.live.is_some(),
+                    can_start: i.can_start(),
+                    sharing: state == State::Sharing,
+                    in_queue: self.in_queue(i),
+                    unfinished: !matches!(state, State::Complete | State::Sharing),
+                    cant_resume: views::cant_resume(i),
+                }
+            })
+            .collect()
+    }
+
+    /// The Type menu: its four radio items, each with its count in every view (before the type
+    /// applies).
+    fn type_entries(&self) -> Vec<MenuEntry<Cmd>> {
+        let counts = self.counts();
+        TypeFilter::ALL
+            .iter()
+            .map(|t| {
+                let label = crate::i18n::fmt(
+                    // i18n: a Type menu item and its count, "Videos (3)"
+                    crate::i18n::t("{type} ({n})"),
+                    &[
+                        ("type", crate::i18n::t(t.label())),
+                        ("n", &crate::i18n::integer(counts.types[t.index()] as u64)),
+                    ],
+                );
+                MenuEntry::Radio(
+                    crate::chrome::label(&label.replace('&', "&&")),
+                    Cmd::SetType(*t),
+                    true,
+                    self.settings.type_filter == *t,
+                )
+            })
+            .collect()
+    }
+
+    /// Display options (plan 14a, drawn plainly until 14b): Rows, the Columns (one folded by
+    /// the width says so, greyed), Show finished downloads.
+    fn display_entries(&self) -> Vec<MenuEntry<Cmd>> {
+        use MenuEntry::{Item as I, Radio, Sep};
+        let d = self.settings.row_density;
+        let c = self.settings.list_columns;
+        let fold = views::folded(self.list_width);
         vec![
-            match queue {
-                Some(q) => I("Start now", Cmd::StartQueue(q), !running, false),
-                None => off("Start now"),
+            // i18n: Display options → Row height: rows with room
+            Radio(
+                "Comfortable rows",
+                Cmd::Density(views::Density::Comfortable),
+                true,
+                d == views::Density::Comfortable,
+            ),
+            // i18n: Display options → Row height: rows close together
+            Radio(
+                "Compact rows",
+                Cmd::Density(views::Density::Compact),
+                true,
+                d == views::Density::Compact,
+            ),
+            Sep,
+            // i18n: Display options → Columns: shown while the download moves
+            I(
+                "Transfer rate (while moving)",
+                Cmd::ToggleListColumn(list::RATE),
+                true,
+                c.rate,
+            ),
+            I(
+                "Time left (while moving)",
+                Cmd::ToggleListColumn(list::LEFT),
+                true,
+                c.time_left,
+            ),
+            if fold {
+                // i18n: Display options → Columns: the column folds away in a narrow window
+                I(
+                    "Size (hidden at this width)",
+                    Cmd::ToggleListColumn(list::SIZE),
+                    false,
+                    c.size,
+                )
+            } else {
+                I("Size", Cmd::ToggleListColumn(list::SIZE), true, c.size)
             },
-            match queue {
-                // i18n: verb: stops the queue
-                Some(q) => I("Stop", Cmd::StopQueue(q), running, false),
-                // i18n: verb: stops the queue
-                None => off("Stop"),
+            if fold {
+                I(
+                    "Added (hidden at this width)",
+                    Cmd::ToggleListColumn(list::ADDED),
+                    false,
+                    c.added,
+                )
+            } else {
+                // i18n: Display options → Columns: when the download was added, a date or a time
+                I(
+                    "Added (date or time)",
+                    Cmd::ToggleListColumn(list::ADDED),
+                    true,
+                    c.added,
+                )
             },
             Sep,
-            match queue {
-                Some(q) => I("Edit queue", Cmd::EditQueue(q), true, false),
-                None => off("Edit queue"),
-            },
-            match queue {
-                // i18n: command: opens this queue's schedule (when it starts and stops)
-                Some(q) => I("Schedule", Cmd::ScheduleQueue(q), true, false),
-                // i18n: command: opens this queue's schedule (when it starts and stops)
-                None => off("Schedule"),
-            },
-            Sep,
-            // The two built-in queues cannot be deleted.
-            match queue {
-                // i18n: verb: deletes the queue
-                Some(q) if q >= 2 => I("Delete", Cmd::DeleteQueue(q), !running, false),
-                // i18n: verb: deletes the queue
-                _ => off("Delete"),
-            },
-            Sep,
-            I("New queue...", Cmd::NewQueue, true, false),
+            // i18n: Display options: off keeps All to work in progress
+            I(
+                "Show finished downloads",
+                Cmd::ToggleShowFinished,
+                true,
+                self.settings.show_finished,
+            ),
         ]
     }
 
     // ---- painting --------------------------------------------------------------------------
-
-    /// The Categories tree: each row, the view it selects (None: just toggles) and its branch.
-    fn tree_rows(&self) -> Vec<(TreeRow<'static>, Option<View>, Branch)> {
-        let cur = self.view;
-        let row = |level, label: &'static str, expander, icon, view: Option<View>| TreeRow {
-            level,
-            label: label.into(),
-            expander,
-            selected: view == Some(cur),
-            icon,
-            count: None,
-        };
-        let mut rows = Vec::new();
-        let mut branch =
-            |label, open: bool, icon, view: View, b: Branch, child: fn(Category) -> View| {
-                rows.push((row(0, label, Some(open), icon, Some(view)), Some(view), b));
-                if open {
-                    for c in Category::named() {
-                        let v = child(c);
-                        rows.push((
-                            TreeRow {
-                                level: 1,
-                                label: c.label(),
-                                expander: None,
-                                selected: v == cur,
-                                icon: category_icon(c),
-                                count: None,
-                            },
-                            Some(v),
-                            Branch::Leaf,
-                        ));
-                    }
-                }
-            };
-        branch(
-            "All downloads",
-            self.all_open,
-            IconKey::Themed("cat-all"),
-            View::All,
-            Branch::All,
-            View::Cat,
-        );
-        branch(
-            // i18n: adjective: the downloads that are not complete yet
-            "Unfinished",
-            self.unfinished_open,
-            IconKey::Themed("cat-unfinished"),
-            View::Unfinished(None),
-            Branch::Unfinished,
-            |c| View::Unfinished(Some(c)),
-        );
-        branch(
-            // i18n: adjective: the downloads that are complete
-            "Finished",
-            self.finished_open,
-            IconKey::Themed("cat-finished"),
-            View::Finished(None),
-            Branch::Finished,
-            |c| View::Finished(Some(c)),
-        );
-        rows.push((
-            row(
-                0,
-                // i18n: plural noun: the download queues
-                "Queues",
-                Some(self.queues_open),
-                IconKey::Themed("cat-queues"),
-                None,
-            ),
-            None,
-            Branch::Queues,
-        ));
-        if self.queues_open {
-            // Every queue, the user's too (IDM lists them all here).
-            // A synchronization queue as the refresh glyph.
-            for (q, queue) in self.queues.iter().enumerate() {
-                let view = Some(View::Queue(q));
-                let icon = if queue.sync {
-                    IconKey::Themed("gx-refresh")
-                } else {
-                    IconKey::Themed("cat-queues")
-                };
-                rows.push((
-                    TreeRow {
-                        level: 1,
-                        label: queue.name.clone().into(),
-                        expander: None,
-                        selected: view == Some(cur),
-                        icon,
-                        count: None,
-                    },
-                    view,
-                    Branch::Leaf,
-                ));
-            }
-        }
-        // Each top node's downloads, as its list would show them (before column filters):
-        // the pane is narrow, its children's names fill it already.
-        for (row, view, _) in &mut rows {
-            if row.level == 0
-                && let Some(v) = view
-            {
-                let n = self.items.iter().filter(|i| self.in_view(*v, i)).count();
-                row.count = (n > 0).then_some(n);
-            }
-        }
-        rows
-    }
 
     fn open_popup(&mut self, kind: Popup, at: Pos2) {
         self.popup_serial += 1;
@@ -8803,18 +9121,11 @@ impl App {
         chosen: &mut Option<(Cmd, Option<u64>)>,
     ) {
         if let Some(rc) = field {
-            match crate::find::field(
-                ui,
-                rc,
-                key,
-                &mut self.find_bar,
-                &mut self.find,
-                &mut self.list,
-            ) {
+            match crate::find::field(ui, rc, key, &mut self.find_bar, &mut self.find) {
                 Some(crate::find::Event::Next) => *chosen = Some((Cmd::FindNext, None)),
                 Some(crate::find::Event::Previous) => *chosen = Some((Cmd::FindPrevious, None)),
                 Some(crate::find::Event::Leave) => {
-                    self.tree_keys = false;
+                    self.list_stop = crate::panes::Stop::List;
                     self.list.set_keys(true);
                 }
                 None => {}
@@ -8827,18 +9138,8 @@ impl App {
             // It had the keys: the list takes them back (arrows, Delete, Enter).
             ui.ctx()
                 .memory_mut(|m| m.surrender_focus(crate::find::field_id()));
-            self.tree_keys = false;
+            self.list_stop = crate::panes::Stop::List;
             self.list.set_keys(true);
-        }
-    }
-
-    fn toggle(&mut self, b: Branch) {
-        match b {
-            Branch::All => self.all_open = !self.all_open,
-            Branch::Unfinished => self.unfinished_open = !self.unfinished_open,
-            Branch::Finished => self.finished_open = !self.finished_open,
-            Branch::Queues => self.queues_open = !self.queues_open,
-            Branch::Leaf => {}
         }
     }
 
@@ -8846,37 +9147,46 @@ impl App {
     fn tab_state(&self) -> crate::panes::TabState {
         crate::panes::TabState {
             paste: self.settings.show_paste_bar,
-            tree: self.show_categories,
-            tree_keys: self.tree_keys,
+            bar: self.selection.ids().len() > 1,
+            stop: self.list_stop,
             menu_open: self.popup.is_some() || self.open_menu.is_some(),
-            // The search's dropdown goes round its controls as a header's filter box does.
-            filter_open: self.list.filter_is_open() || self.find_bar.open,
-            filter_ends: self.list.filter_ends().or(self.find_bar.ends),
+            // The search's dropdown goes round its controls.
+            filter_open: self.find_bar.open,
+            filter_ends: self.find_bar.ends,
         }
     }
 
     /// The Tab stop that has the keys now: the paste field when it has egui's focus, else the
-    /// tree when it has the keys, else the list.
+    /// list pane's stop that has them.
     fn current_stop(&self, ctx: &egui::Context) -> crate::panes::Stop {
         crate::panes::current_stop(ctx, &self.tab_state())
     }
 
-    /// Tab and Shift+Tab in the main window (no menu, popup or history list open): consumed,
-    /// egui's own focus move cancelled, the next shown stop of paste field → tree → list given
-    /// the keys (`panes::tab_keys`). The paste bar hidden, the tree ↔ list toggle of before.
+    /// `stop` (the toolbar or the title bar, drawn on Options' page too) has the keys: F6 went
+    /// there, the list is shown, no menu is open and no widget has egui's focus.
+    fn bar_has_keys(&self, ctx: &egui::Context, stop: crate::panes::Stop) -> bool {
+        self.list_stop == stop
+            && self.settings_page.is_none()
+            && self.popup.is_none()
+            && self.open_menu.is_none()
+            && ctx.memory(|m| m.focused().is_none())
+    }
+
+    /// Tab and Shift+Tab, F6 and Shift+F6 in the main window (no menu, popup or history list
+    /// open): consumed, egui's own focus move cancelled, the next shown stop given the keys
+    /// (`panes::tab_keys`): paste field, view tabs, Type, Display options, Sort, list,
+    /// selection bar; F6 by parts, the toolbar and the title bar among them (plan 14a).
     fn tab_keys(&mut self, ctx: &egui::Context) {
+        use crate::panes::Stop;
         let from = self.current_stop(ctx);
         let state = self.tab_state();
         let Some(to) = crate::panes::tab_keys(ctx, &mut self.paste, state, from) else {
             return;
         };
-        if to == crate::panes::Stop::Paste {
-            // The field has the keys: the list's selection goes grey, as the tree's does.
-            self.list.set_keys(false);
-        } else {
-            self.tree_keys = to == crate::panes::Stop::Tree;
-            self.list.set_keys(!self.tree_keys);
+        if to != Stop::Paste {
+            self.list_stop = to;
         }
+        self.list.set_keys(to == Stop::List);
         // The keyboard is in use: access letters show (light mode too).
         crate::chrome::show_cues(ctx);
     }
@@ -8910,13 +9220,15 @@ impl App {
         if let Some(action) = crate::panes::details_pane(ui, rc, &view, &mut self.icons)
             && let Some(id) = shown
         {
+            // That download only, also inside a selection.
+            self.one_row = true;
             *chosen = Some((details_cmd(action), Some(id)));
             // The press in the pane took the keys from the list; its download is the list's.
             // Only with nothing focused (a pointer click): a widget that keeps egui's focus (a
             // button pressed by Enter, the field under a screen reader's Click) keeps the keys,
             // and the list does not draw an active selection it cannot act on.
             if ctx.memory(|m| m.focused().is_none()) {
-                self.tree_keys = false;
+                self.list_stop = crate::panes::Stop::List;
                 self.list.set_keys(true);
             }
         }
@@ -8953,6 +9265,343 @@ impl App {
         }
     }
 
+    /// The list pane's header (plan 14a, drawn plainly until 14b) in `pane`'s top band: the view
+    /// tabs with their counts (one Tab stop: Left / Right go to the next tab and show it), the
+    /// Type button (its menu), the pill and Display options. `free`: no menu is open and no
+    /// widget has the keys. A command it asks for.
+    fn list_header(
+        &mut self,
+        ui: &mut Ui,
+        pane: egui::Rect,
+        free: bool,
+    ) -> Option<(Cmd, Option<u64>)> {
+        use crate::panes::Stop;
+        let p = ui.painter().clone();
+        let c = crate::theme::colors();
+        let band = egui::Rect::from_min_size(pane.min, egui::vec2(pane.width(), LIST_HEADER_H));
+        p.rect_filled(winui::rect(band), 0.0, c.panel);
+        let counts = self.counts();
+        let tabs = views::tabs(&counts);
+        let view = views::shown_view(self.settings.saved_view, &counts);
+        let narrow = views::folded(pane.width());
+        let mut out = None;
+        // The header's keys while it has them.
+        let key = |ui: &Ui, k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+        let (next, prev) = if winui::rtl() {
+            (egui::Key::ArrowLeft, egui::Key::ArrowRight)
+        } else {
+            (egui::Key::ArrowRight, egui::Key::ArrowLeft)
+        };
+        let at = tabs.iter().position(|v| *v == view).unwrap_or(0);
+        if free && self.list_stop == Stop::Header {
+            let to = if key(ui, next) {
+                Some((at + 1).min(tabs.len() - 1))
+            } else if key(ui, prev) {
+                Some(at.saturating_sub(1))
+            } else if key(ui, egui::Key::Home) {
+                Some(0)
+            } else if key(ui, egui::Key::End) {
+                Some(tabs.len() - 1)
+            } else {
+                None
+            };
+            if let Some(to) = to.filter(|to| *to != at) {
+                out = Some((Cmd::SetView(tabs[to]), None));
+            }
+        }
+        let font = winui::segoe();
+        let y = band.top() + 6.0;
+        let bh = LIST_HEADER_H - 12.0;
+        // At the right: Display options, then the pill, then Type, from the trailing end.
+        let display_label = crate::i18n::t("Display options");
+        let display_w = winui::button_fit_width(&p, display_label, 110.0, 200.0);
+        let display = egui::Rect::from_min_size(
+            pos2(band.right() - 8.0 - display_w, y),
+            egui::vec2(display_w, bh),
+        );
+        let running: Vec<(f64, Option<f64>)> = self
+            .items
+            .iter()
+            .filter(|i| i.live.is_some() && i.status == Status::Downloading)
+            .map(|i| {
+                let rate = views::shown_rate(i, self.state(i)).unwrap_or(0.0);
+                (rate, views::seconds_left(i))
+            })
+            .collect();
+        let pill = views::pill(&running, narrow);
+        let pill_w = winui::text_width_font(&p, font.clone(), &pill.text).ceil() + 20.0;
+        let pill_rc = egui::Rect::from_min_size(
+            pos2(display.left() - 8.0 - pill_w, y),
+            egui::vec2(pill_w, bh),
+        );
+        let ty = self.settings.type_filter;
+        let type_label = if narrow {
+            crate::i18n::t("Type").to_owned()
+        } else {
+            crate::i18n::fmt(
+                // i18n: the list's Type button: {type} is the type shown, "All types", "Videos"
+                crate::i18n::t("Type: {type}"),
+                &[("type", crate::i18n::t(ty.label()))],
+            )
+        };
+        let type_w = winui::button_fit_width(&p, &type_label, 90.0, 220.0);
+        let type_rc = egui::Rect::from_min_size(
+            pos2(pill_rc.left() - 8.0 - type_w, y),
+            egui::vec2(type_w, bh),
+        );
+        // The tabs, from the leading edge to the Type button; scrolled sideways (no scroll
+        // bar) so the selected one stays in view.
+        let labels: Vec<String> = tabs
+            .iter()
+            .map(|v| {
+                let n = counts.tabs[v.index()] as u64;
+                format!("{} {}", crate::i18n::t(v.label()), crate::i18n::integer(n))
+            })
+            .collect();
+        let widths: Vec<f32> = labels
+            .iter()
+            .map(|l| winui::button_fit_width(&p, l, 56.0, 180.0))
+            .collect();
+        let room = (type_rc.left() - 8.0 - (band.left() + 8.0)).max(0.0);
+        let starts: Vec<f32> = widths
+            .iter()
+            .scan(0.0, |x, w| {
+                let s = *x;
+                *x += w + 4.0;
+                Some(s)
+            })
+            .collect();
+        let sel_end =
+            starts.get(at).copied().unwrap_or(0.0) + widths.get(at).copied().unwrap_or(0.0);
+        let shift = (sel_end - room).max(0.0);
+        let clip = winui::rect(egui::Rect::from_min_max(
+            pos2(band.left() + 8.0, band.top()),
+            pos2(band.left() + 8.0 + room, band.bottom()),
+        ));
+        let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(clip));
+        tabs_ui.set_clip_rect(clip.intersect(ui.clip_rect()));
+        for (k, v) in tabs.iter().enumerate() {
+            let rc = egui::Rect::from_min_size(
+                pos2(band.left() + 8.0 + starts[k] - shift, y),
+                egui::vec2(widths[k], bh),
+            );
+            let on = *v == view;
+            let ring = on && self.list_stop == Stop::Header;
+            let kind = if on {
+                winui::ButtonKind::Default
+            } else {
+                winui::ButtonKind::Normal
+            };
+            let b = winui::button(&mut tabs_ui, winui::rect(rc), &labels[k], kind, ring, None);
+            // i18n: a view tab to screen readers: "Errors, 3 downloads"
+            let name = crate::i18n::fmt(
+                crate::i18n::t("{view}, {count}"),
+                &[
+                    ("view", crate::i18n::t(v.label())),
+                    (
+                        "count",
+                        &crate::i18n::tn(
+                            counts.tabs[v.index()] as u64,
+                            "{n} download",
+                            "{n} downloads",
+                        ),
+                    ),
+                ],
+            );
+            ui.ctx().accesskit_node_builder(b.id, |n| {
+                n.set_role(egui::Role::Tab);
+                n.set_label(name);
+                n.set_selected(on);
+            });
+            if b.clicked() {
+                out = Some((Cmd::SetView(*v), None));
+                self.list_stop = Stop::Header;
+            }
+        }
+        let (type_ring, display_ring) = (
+            self.list_stop == Stop::Type,
+            self.list_stop == Stop::Display,
+        );
+        let type_kind = if ty == TypeFilter::All {
+            winui::ButtonKind::Normal
+        } else {
+            winui::ButtonKind::Default
+        };
+        let tb = winui::button(
+            ui,
+            winui::rect(type_rc),
+            &type_label,
+            type_kind,
+            type_ring,
+            None,
+        );
+        let type_name = crate::i18n::fmt(
+            crate::i18n::t("Type: {type}"),
+            &[("type", crate::i18n::t(ty.label()))],
+        );
+        ui.ctx()
+            .accesskit_node_builder(tb.id, |n| n.set_label(type_name));
+        let open_type = tb.clicked()
+            || (free && type_ring && (key(ui, egui::Key::Enter) || key(ui, egui::Key::Space)));
+        if open_type {
+            self.list_stop = Stop::Type;
+            self.open_popup(Popup::Type, winui::rect(type_rc).left_bottom());
+        }
+        // The pill: what runs, its sentence for screen readers and on hover (not a Tab stop).
+        let pr = ui.interact(
+            winui::rect(pill_rc),
+            egui::Id::unique("list-pill"),
+            egui::Sense::hover(),
+        );
+        winui::expose(&pr, egui::Role::Status, &pill.tip, true, None);
+        winui::text_font(
+            &p,
+            font,
+            pill_rc.left() + 10.0,
+            y + bh / 2.0 + 4.0,
+            &pill.text,
+            c.text_secondary,
+        );
+        pr.on_hover_text(pill.tip.clone());
+        let db = winui::button(
+            ui,
+            winui::rect(display),
+            display_label,
+            winui::ButtonKind::Normal,
+            display_ring,
+            None,
+        );
+        let open_display = db.clicked()
+            || (free && display_ring && (key(ui, egui::Key::Enter) || key(ui, egui::Key::Space)));
+        if open_display {
+            self.list_stop = Stop::Display;
+            self.open_popup(Popup::Display, winui::rect(display).left_bottom());
+        }
+        out
+    }
+
+    /// The selection bar (plan 14a, drawn plainly until 14b) in `rc`, two or more rows
+    /// selected: "N selected", then what the rows allow together (views::bar_cmds), Delete
+    /// (the idle ones; greyed "Stop them first" while all of them run) and Clear the selection.
+    /// One Tab stop: Left / Right move, Enter or Space press.
+    fn selection_bar(
+        &mut self,
+        ui: &mut Ui,
+        rc: egui::Rect,
+        free: bool,
+    ) -> Option<(Cmd, Option<u64>)> {
+        let p = ui.painter().clone();
+        let c = crate::theme::colors();
+        p.rect_filled(winui::rect(rc), 0.0, c.panel);
+        winui::fill_l(
+            &p,
+            rc.left(),
+            rc.top(),
+            rc.right() - 1.0,
+            rc.top(),
+            c.menubar_line,
+        );
+        let chosen = self.chosen(None);
+        let n = chosen.len() as u64;
+        let cmds = views::bar_cmds(&self.picked(&chosen));
+        let mut buttons: Vec<(&'static str, Cmd, bool)> = Vec::new();
+        if cmds.stop {
+            buttons.push(("Stop", Cmd::Stop, true));
+        }
+        if cmds.resume {
+            buttons.push(("Resume", Cmd::Resume, true));
+        }
+        if cmds.stop_sharing {
+            let on = chosen.iter().any(|i| self.can_share(i, false));
+            buttons.push(("Stop sharing", Cmd::TorrentSharing(false), on));
+        }
+        if cmds.remove_from_queue {
+            buttons.push(("Remove from queue", Cmd::RemoveFromQueue, true));
+        }
+        if cmds.add_to_queue {
+            // i18n: the selection bar: a menu of the queues the selected downloads can go to
+            buttons.push(("Add to queue...", Cmd::None, true));
+        }
+        buttons.push(("Delete", Cmd::Remove, cmds.delete));
+        // i18n: the selection bar's last button: nothing selected any more
+        buttons.push(("Clear the selection", Cmd::ClearSelection, true));
+        self.bar_focus = self.bar_focus.min(buttons.len() - 1);
+        let keys = free && self.list_stop == crate::panes::Stop::Bar;
+        let font = winui::segoe();
+        let y = rc.top() + 6.0;
+        let bh = BAR_H - 12.0;
+        let label = crate::i18n::tn(n, "{n} selected", "{n} selected");
+        let drawn = winui::text_font(
+            &p,
+            font,
+            rc.left() + 12.0,
+            y + bh / 2.0 + 4.0,
+            &label,
+            winui::TEXT(),
+        );
+        let mut x = winui::rect(drawn).right().max(rc.left() + 12.0) + 16.0;
+        if winui::rtl() {
+            x = rc.left() + 12.0 + winui::text_width_font(&p, winui::segoe(), &label).ceil() + 16.0;
+        }
+        let bar_id = egui::Id::unique("selection-bar");
+        let br = ui.interact(winui::rect(rc), bar_id, egui::Sense::hover());
+        // i18n: the selection bar, to screen readers: a toolbar of commands for the selected downloads
+        winui::expose(
+            &br,
+            egui::Role::Toolbar,
+            crate::i18n::t("Selected downloads"),
+            true,
+            None,
+        );
+        let mut out = None;
+        let mut pressed = None;
+        for (k, (label, cmd, on)) in buttons.iter().enumerate() {
+            let w = winui::button_fit_width(&p, label, 64.0, 200.0);
+            let b_rc = egui::Rect::from_min_size(pos2(x, y), egui::vec2(w, bh));
+            let kind = if *on {
+                winui::ButtonKind::Normal
+            } else {
+                winui::ButtonKind::Disabled
+            };
+            let b = winui::button(
+                ui,
+                winui::rect(b_rc),
+                label,
+                kind,
+                keys && self.bar_focus == k,
+                None,
+            );
+            if *cmd == Cmd::Remove {
+                let tip = if *on {
+                    // i18n: the selection bar's Delete: what it deletes
+                    crate::i18n::t("Deletes the ones not downloading")
+                } else {
+                    crate::i18n::t("Stop them first")
+                };
+                b.clone().on_hover_text(tip);
+            }
+            if b.clicked() && *on {
+                pressed = Some((k, winui::rect(b_rc).left_top()));
+            }
+            x += w + 6.0;
+        }
+        if keys {
+            self.bar_focus = bar_step(ui, self.bar_focus, buttons.len());
+            let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+            if (key(egui::Key::Enter) || key(egui::Key::Space)) && buttons[self.bar_focus].2 {
+                pressed = Some((self.bar_focus, winui::rect(rc).left_top()));
+            }
+        }
+        if let Some((k, at)) = pressed {
+            self.list_stop = crate::panes::Stop::Bar;
+            match buttons[k].1 {
+                Cmd::None => self.open_popup(Popup::BarQueues, at),
+                cmd => out = Some((cmd, None)),
+            }
+        }
+        out
+    }
+
     fn paint(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
@@ -8961,8 +9610,8 @@ impl App {
         // Where every band and pane goes this frame (chrome::Layout).
         let drawn = self.sync_frame(ui);
         // The paste bar's band under the toolbar (plan 06). The details pane's width is added
-        // after the Categories pane (its clamp needs the list's leading edge); nothing drawn
-        // before then reads it.
+        // further down (its clamp needs the list's leading edge); nothing drawn before then
+        // reads it.
         let layout = chrome::Layout::current(drawn).with_panes(self.settings.show_paste_bar, None);
         let window_min = full.min;
         // Graphite's title bar keeps room after its title for the menus and Find (plan 05b).
@@ -9065,10 +9714,10 @@ impl App {
             take_menu_text(&ctx, self.open_menu.is_some());
         }
 
-        // Tab and Shift+Tab between the paste field, the tree and the list, before any widget
+        // Tab, F6 and their Shift between the window's stops, before any widget
         // that takes the focus is laid out (egui would give Tab's focus to the first one, the
         // paste field). After the menu keys above, which count Tab as another key (Alt+Tab).
-        // Not on Options' page (plan 11a): the tree and the list aren't there; Tab goes through
+        // Not on Options' page (plan 11a): the list isn't there; Tab goes through
         // the page's controls.
         if self.settings_page.is_none() {
             self.tab_keys(&ctx);
@@ -9116,6 +9765,23 @@ impl App {
         };
         if let Some(event) = event {
             self.open_menu = chrome::menubar_next(self.open_menu, event);
+        }
+        // F6's title bar stop: Left / Right between the menus, Enter, Space or Down opens one.
+        if self.bar_has_keys(&ctx, crate::panes::Stop::Title) && !titles.is_empty() {
+            self.title_focus = bar_step(ui, self.title_focus, titles.len());
+            let i = self.title_focus;
+            winui::focus_ring_round(ui.painter(), winui::rect(titles[i]), 3.0);
+            let open = [egui::Key::Enter, egui::Key::Space, egui::Key::ArrowDown]
+                .into_iter()
+                .any(|k| ui.input_mut(|x| x.consume_key(egui::Modifiers::NONE, k)));
+            if open {
+                self.open_menu = chrome::menubar_next(self.open_menu, MenuBarEvent::Open(i));
+                chrome::start_keyboard(&ctx, &format!("menu-{i}"));
+            }
+        }
+        // Left or Right in an open menu moved on: the stop is at that menu when it shuts.
+        if let Some(i) = self.open_menu {
+            self.title_focus = i;
         }
         // A menu opened by Left or Right is drawn in the same pass as the one it replaces (a
         // second turn): on X11 the bar's menus share one window (chrome::menu_viewport), which
@@ -9223,7 +9889,12 @@ impl App {
             label: "Details",
             on: self.settings.show_details,
         };
-        match chrome::toolbar(ui, &layout, o, w, &tb, Some(toggle)) {
+        // F6's toolbar stop: its buttons, then the toggle.
+        let keys = self
+            .bar_has_keys(&ctx, crate::panes::Stop::Toolbar)
+            .then(|| bar_step(ui, self.toolbar_focus, tb.len() + 1));
+        self.toolbar_focus = keys.unwrap_or(self.toolbar_focus);
+        match chrome::toolbar(ui, &layout, o, w, &tb, Some(toggle), keys) {
             Some(ToolbarEvent::Toggle) => chosen = Some((Cmd::ToggleDetails, None)),
             Some(ToolbarEvent::Click(k)) => chosen = Some((buttons[k].3, None)),
             Some(ToolbarEvent::Drop(k, at)) => match buttons[k].0 {
@@ -9247,13 +9918,13 @@ impl App {
                     // Escape (the new download is there). Rejected, the field keeps them.
                     if pasted.is_some() {
                         self.paste.leave(&ctx);
-                        self.tree_keys = false;
+                        self.list_stop = crate::panes::Stop::List;
                         self.list.set_keys(true);
                     }
                 }
                 // Escape: the field gave up the keys; the list takes them.
                 Some(crate::panes::PasteEvent::Left) => {
-                    self.tree_keys = false;
+                    self.list_stop = crate::panes::Stop::List;
                     self.list.set_keys(true);
                 }
                 None => {}
@@ -9266,7 +9937,7 @@ impl App {
             self.take_pasted(&clip);
         }
 
-        // Options' page in the panes' place (plan 11a): the tree, the list and the details
+        // Options' page in the panes' place (plan 11a): the list and the details
         // pane aren't drawn, and their keys aren't run (the shortcuts, Ctrl+V, the Tab
         // rotation): Delete or Ctrl+A pressed on the page can't act on a list nobody sees. The
         // toolbar and the menus still act on the selection, as they did beside the Options
@@ -9276,135 +9947,11 @@ impl App {
             return;
         }
 
-        // Categories pane.
-        let list_left = if self.show_categories {
-            let rows = self.tree_rows();
-            let tree: Vec<TreeRow<'_>> = rows.iter().map(|(r, ..)| r.clone()).collect();
-            // The splitter: the gap between the pane and the list (`splitter_w`), dragged
-            // sideways.
-            let max_w = (w * 0.6).max(100.0);
-            // The pane's own width (224 by default).
-            let saved = self.settings.graphite_categories_width;
-            let cat_w = (saved as f32).clamp(100.0, max_w);
-            let right = o.x + layout.tree_left + cat_w;
-            // The splitter: IDM's 4-point gap; Graphite's, the pane's last 6 points and its rule
-            // (the list beside it takes its own drags: a selection box, a column).
-            let grip = if layout.splitter_w > 0.0 { 0.0 } else { 6.0 };
-            let split = winui::rect(egui::Rect::from_min_max(
-                pos2(right - grip, o.y + layout.panes_top()),
-                pos2(
-                    right + layout.splitter_w,
-                    o.y + layout.strip_top(h) - layout.pane_gap,
-                ),
-            ));
-            // The tree's keys while it has them (Tab moves them: `tab_keys`): Up / Down
-            // through the nodes, Left / Right close and open a branch, Home / End.
-            let free = self.popup.is_none()
-                && self.open_menu.is_none()
-                && ctx.memory(|m| m.focused().is_none());
-            let mut tree_event = None;
-            if free && self.tree_keys {
-                let at = rows
-                    .iter()
-                    .position(|(_, v, _)| *v == Some(self.view))
-                    .unwrap_or(0);
-                let with_view: Vec<usize> =
-                    (0..rows.len()).filter(|k| rows[*k].1.is_some()).collect();
-                let pos = with_view.iter().position(|k| *k == at).unwrap_or(0);
-                let key = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-                let to = if key(egui::Key::ArrowDown) {
-                    with_view.get(pos + 1).copied()
-                } else if key(egui::Key::ArrowUp) {
-                    pos.checked_sub(1).and_then(|p| with_view.get(p).copied())
-                } else if key(egui::Key::Home) {
-                    with_view.first().copied()
-                } else if key(egui::Key::End) {
-                    with_view.last().copied()
-                } else {
-                    None
-                };
-                if let Some(k) = to {
-                    tree_event = Some(TreeEvent::Select(k));
-                }
-                let open = rows[at].0.expander;
-                let (left, right) = if winui::rtl() {
-                    (egui::Key::ArrowRight, egui::Key::ArrowLeft)
-                } else {
-                    (egui::Key::ArrowLeft, egui::Key::ArrowRight)
-                };
-                if (open == Some(true) && key(left)) || (open == Some(false) && key(right)) {
-                    tree_event = Some(TreeEvent::Toggle(at));
-                }
-            }
-            let tree_ev = chrome::categories(
-                ui,
-                &mut self.icons,
-                &layout,
-                o,
-                o.y + layout.strip_top(h),
-                right,
-                &tree,
-                self.tree_keys && free,
-            )
-            .or(tree_event);
-            // The splitter after the tree, so it is above the tree's scroll bar where they meet.
-            let sr = ui.interact(
-                split,
-                egui::Id::unique("cat-splitter"),
-                winui::pointer_drag(),
-            );
-            if sr.hovered() || sr.dragged() {
-                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            }
-            // Graphite's grip is 6 wide: the pane keeps where it was taken (IDM's 4-point gap
-            // keeps the pointer on its middle, as before).
-            let grab = egui::Id::unique("cat-splitter-grab");
-            if sr.drag_started()
-                && let Some(p) = sr.interact_pointer_pos()
-            {
-                let at = winui::mx(p.x) - (o.x + layout.tree_left + cat_w);
-                ctx.data_mut(|d| d.insert_temp(grab, at));
-            }
-            if sr.dragged()
-                && let Some(p) = sr.interact_pointer_pos()
-            {
-                // The pane's width from its leading edge (the right in RTL).
-                let at = ctx.data(|d| d.get_temp::<f32>(grab)).unwrap_or(0.0);
-                let nw = (winui::mx(p.x) - o.x - layout.tree_left - at)
-                    .round()
-                    .clamp(100.0, max_w);
-                self.settings.graphite_categories_width = nw as u32;
-            }
-            if sr.drag_stopped() {
-                self.dirty = true;
-            }
-            if let Some(ev) = tree_ev {
-                // A click in the tree gives it the keys.
-                self.tree_keys = true;
-                self.list.set_keys(false);
-                match ev {
-                    TreeEvent::Select(k) => match rows[k].1 {
-                        Some(v) => self.view = v,
-                        None => self.toggle(rows[k].2),
-                    },
-                    TreeEvent::Toggle(k) => self.toggle(rows[k].2),
-                    TreeEvent::Context(k, at) => {
-                        // Leaves and nodes with a view; "Queues" (a branch without one) has
-                        // the queue menu, all greyed.
-                        let node = rows[k].1;
-                        if node.is_some() || rows[k].2 == Branch::Queues {
-                            self.open_popup(Popup::Node(node), at);
-                        }
-                    }
-                }
-            }
-            layout.tree_left + cat_w + layout.splitter_w
-        } else {
-            layout.tree_left
-        };
+        // The list pane from the leading edge (plan 14a: the Categories tree went; its views
+        // are the header's tabs and Type menu).
+        let list_left = layout.tree_left;
 
-        // The details pane's width (plan 06b, D11), from the list's leading edge: the
-        // Categories pane's width does not depend on it, so there is no cycle. From here the
+        // The details pane's width (plan 06b, D11), from the list's leading edge. From here the
         // list ends at the pane (`list_end`); the bands above were drawn without it.
         let details_w = self
             .settings
@@ -9412,29 +9959,70 @@ impl App {
             .then(|| crate::panes::details_width(self.settings.details_width, w, list_left));
         let layout = layout.with_panes(self.settings.show_paste_bar, details_w);
 
-        let (ids, rows) = self.list_rows();
-        self.selection.retain(&ids);
-        let (selected, focus) = self.selection.rows(&ids);
-
         // Its bottom edge is exclusive: IDM's frame's last row one under the pane frame's.
-        let outer = egui::Rect::from_min_max(
+        let pane = egui::Rect::from_min_max(
             pos2(o.x + list_left, o.y + layout.panes_top()),
             pos2(o.x + layout.list_end(w), o.y + layout.list_bottom(h)),
         );
-        self.list.menu_open = self.popup.is_some() || self.open_menu.is_some();
-        // Another node shows from its top (its rows aren't the last one's).
-        if self.list_view != self.view {
-            self.list.scroll = 0.0;
-            self.list_view = self.view;
+        self.list_width = pane.width();
+        let free = self.popup.is_none()
+            && self.open_menu.is_none()
+            && ctx.memory(|m| m.focused().is_none());
+        let header_cmd = self.list_header(ui, pane, free);
+        if header_cmd.is_some() {
+            chosen = header_cmd;
         }
-        // The Status cell's tip, the download's recent events: made for the row under the
-        // pointer only (twelve dated lines for every row, every frame, before).
+
+        // The columns at this width, the sort in use, the rows' height (Display options).
+        self.list.shown = views::shown_columns(self.settings.list_columns, pane.width());
+        self.list.sort = self.sort_in_use();
+        self.list.row_h = list::row_height(self.settings.row_density);
+        let (ids, rows) = self.list_rows();
+        // The selection is always within the rows shown: a row hidden by Find, the view, the
+        // type, Show finished or a change of state leaves it, its menu closes, and the dock
+        // closes when it was its row.
+        self.selection.retain(&ids);
+        if self.dock.is_some_and(|d| !ids.contains(&d)) {
+            self.dock = None;
+        }
+        if let Some((Popup::Item(Some(id)), ..)) = self.popup
+            && !ids.contains(&id)
+        {
+            self.popup = None;
+        }
+        let (selected, focus) = self.selection.rows(&ids);
+        let bar = self.selection.ids().len() > 1;
+        // The bar goes with the keys (Clear the selection, a Delete or Stop from it): the list
+        // takes them.
+        if !bar && self.list_stop == crate::panes::Stop::Bar {
+            self.list_stop = crate::panes::Stop::List;
+            self.list.set_keys(true);
+        }
+        let bar_h = if bar { BAR_H } else { 0.0 };
+        let outer = egui::Rect::from_min_max(
+            pos2(pane.left(), pane.top() + LIST_HEADER_H),
+            pos2(pane.right(), pane.bottom() - bar_h),
+        );
+        self.list.menu_open = self.popup.is_some() || self.open_menu.is_some();
+        self.list.menu_row = match self.popup {
+            Some((Popup::Item(Some(id)), ..)) => ids.iter().position(|x| *x == id),
+            _ => None,
+        };
+        // Another view or type shows from its top (its rows aren't the last one's).
+        let now = (self.shown_view(), self.settings.type_filter);
+        if self.list_view != now {
+            self.list.scroll = 0.0;
+            self.list_view = now;
+        }
+        // The state's tip, the download's recent events: made for the row under the pointer
+        // only.
         let items = &self.items;
         let tip = |i: usize| {
             ids.get(i)
                 .and_then(|id| items.iter().find(|it| it.id == *id))
                 .map_or(String::new(), |it| it.log_lines(12))
         };
+        self.list.sort_keys = self.list_stop == crate::panes::Stop::Sort;
         let r = list::show(
             ui,
             outer,
@@ -9446,10 +10034,44 @@ impl App {
             &tip,
         );
         if self.list.has_keys() {
-            self.tree_keys = false;
+            self.list_stop = crate::panes::Stop::List;
         }
+        let clicked = ctx.input(|i| i.pointer.any_click());
         if let Some(pick) = r.pick {
+            // The dock's subject (plan 14's Selection): a plain click opens it on its row; an
+            // arrow, Home, End or a Page key moves it while it is open; Ctrl, Shift and Ctrl+A
+            // leave it where it is, as does opening a row's menu (a right-click, More).
+            if let crate::selection::Pick::Only(i) = pick
+                && let Some(id) = ids.get(i).copied()
+                && r.context.is_none()
+                && (clicked || self.dock.is_some())
+            {
+                self.dock = Some(id);
+                self.look_main_file(id);
+            }
             self.selection.apply(pick, &ids);
+        }
+        if let Some(c) = r.sort {
+            chosen = Some((Cmd::SortBy(c), None));
+        }
+        // A hover command: its own row only, also inside a selection.
+        if let Some((row, k)) = r.command
+            && let Some(it) = ids
+                .get(row)
+                .and_then(|id| self.items.iter().find(|i| i.id == *id))
+        {
+            let state = self.state(it);
+            if let Some(c) = views::hover_commands(state, self.main_files.get(&it.id), false)
+                .get(k)
+                .copied()
+            {
+                self.one_row = true;
+                chosen = Some((row_cmd(c), Some(it.id)));
+            }
+        }
+        // The row menu closes when the list scrolls (plan 14a).
+        if r.scrolled && matches!(self.popup, Some((Popup::Item(_), ..))) {
+            self.popup = None;
         }
         if self.settings.show_details {
             self.details(ui, &layout, (o, w, h), list_left, &mut chosen);
@@ -9457,21 +10079,16 @@ impl App {
         if let Some(i) = r.properties {
             self.properties(ids[i]);
         }
-        // A finished download: Open or Properties (IDM's default), as the context menu sets.
-        if let Some(i) = r.double_clicked {
+        // Enter, and a double-click as Enter (the "On double-click" choice went, plan 14a): a
+        // finished download opens its file (its folder without a main file), an unfinished one
+        // its dock (until 14c, also its progress window); the row becomes the dock's subject.
+        // With two or more selected, Enter does nothing.
+        if let Some(i) = r.enter.or(r.double_clicked)
+            && (r.double_clicked.is_some() || self.selection.ids().len() <= 1)
+        {
             let id = ids[i];
-            let complete = self
-                .items
-                .iter()
-                .any(|it| it.id == id && it.status == Status::Complete);
-            if complete && !self.settings.double_click_open {
-                self.properties(id);
-            } else {
-                self.open_item(id);
-            }
-        }
-        if let Some(i) = r.enter {
-            self.open_item(ids[i]);
+            self.dock = Some(id);
+            self.open_item(id);
         }
         // Something droppable over the window: the list is where it goes.
         let dragging = self.drops.over() || ctx.input(|i| !i.raw.hovered_files.is_empty());
@@ -9483,24 +10100,37 @@ impl App {
                 egui::StrokeKind::Inside,
             );
         }
-        if ids.is_empty()
-            && let Some(cmd) = self.empty_state(ui, r.body.unwrap_or(outer))
+        if ids.is_empty() {
+            let keys = free && self.list_stop == crate::panes::Stop::List && self.list.has_keys();
+            if let Some(cmd) = self.empty_state(ui, r.body.unwrap_or(outer), keys) {
+                chosen = Some((cmd, None));
+            }
+        }
+        if bar {
+            let rc = egui::Rect::from_min_max(pos2(pane.left(), pane.bottom() - BAR_H), pane.max);
+            if let Some(c) = self.selection_bar(ui, rc, free) {
+                chosen = Some(c);
+            }
+        }
+        // Escape (no menu open, nothing focused): the dock, then the selection (plan 14's Keys).
+        if free
+            && self.list_stop != crate::panes::Stop::Paste
+            && chosen.is_none()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            chosen = Some((cmd, None));
+            // Until 14c the dock is the Details pane: hidden, there is nothing to close.
+            if self.dock.take().is_none() || !self.settings.show_details {
+                self.selection.retain(&[]);
+            } else {
+                self.list_stop = crate::panes::Stop::List;
+                self.list.set_keys(true);
+            }
         }
         if self.status_strip(ui, &layout, o, w, h, ids.len()) {
             chosen = Some((Cmd::ToggleMode, None));
         }
         if let Some((i, pos)) = r.context {
             self.open_popup(Popup::Item(i.map(|i| ids[i])), pos);
-        }
-        let list_layout = self.list.layout();
-        if self.last_layout.as_ref() != Some(&list_layout) {
-            self.dirty |= self.last_layout.is_some();
-            self.last_layout = Some(list_layout);
-        }
-        if let Some(pos) = r.header_context {
-            self.open_popup(Popup::Columns, pos);
         }
         self.popup_menu(&ctx, &mut chosen);
         // The main window's shortcut keys (Ctrl+F, F3, Ctrl+N, Ctrl+M / F2, Delete,
@@ -9544,8 +10174,8 @@ impl App {
     fn popup_menu(&mut self, ctx: &egui::Context, chosen: &mut Option<(Cmd, Option<u64>)>) {
         if let Some((kind, pos, serial)) = self.popup {
             let (entries, target) = self.popup_entries(kind);
-            // The column chooser's items have no icons (the mockup's): only check marks.
-            let columns = matches!(kind, Popup::Columns);
+            // Display options' items have no icons: only check marks.
+            let plain = matches!(kind, Popup::Display);
             match chrome::popup_with_icons(
                 ctx,
                 MenuKind::Context,
@@ -9553,7 +10183,7 @@ impl App {
                 pos,
                 &entries,
                 &|c: &Cmd| c.hint(),
-                &|c: &Cmd, l: &str| if columns { None } else { c.menu_icon(l) },
+                &|c: &Cmd, l: &str| if plain { None } else { c.menu_icon(l) },
             ) {
                 PopupResult::Open | PopupResult::Neighbor(_) => {}
                 PopupResult::Chosen(c) => {
@@ -9601,6 +10231,14 @@ impl App {
             .settings_page
             .as_mut()
             .and_then(|p| p.show(ui, area, keys, typing, &self.downloads, &mut tools));
+        // Save to → Delete (plan 14a): the app's question, its downloads; the draft follows.
+        if let Some(c) = self
+            .settings_page
+            .as_mut()
+            .and_then(|p| p.options.take_delete())
+        {
+            self.confirm_category_delete = Some(dialogs::DeleteCategory::new(c));
+        }
         // The Scheduler's Start now and Stop, at once (11b1). Start now applied the
         // Scheduler's draft (its Download limits too): an Options draft without changes is
         // made again from the settings now in force, so Connection shows them.
@@ -10024,15 +10662,16 @@ impl App {
         let Some(i) = self.items.iter().find(|i| i.id == id) else {
             return;
         };
-        self.selection.set(id);
         if i.status == Status::Complete {
             self.complete.push(complete_box(i));
         } else if i.live.is_none() {
-            self.start(id, true);
+            self.start(id, Show::Resume);
         } else if self.settings.show_progress && !self.progress.iter().any(|p| p.id == id) {
             self.progress
                 .push(Progress::new(id, self.settings.show_complete));
         }
+        // After its start: a failed one leaves Errors by it.
+        self.reveal(id);
     }
 
     /// Tasks → Show drop target: the box while it's on; what is dropped on it is added as if
@@ -10119,7 +10758,7 @@ impl App {
         }
     }
 
-    /// The window's place and size, the Categories pane and the node shown, kept in the
+    /// The window's place and size, kept in the
     /// settings as they change (so they come back at the next start).
     fn remember_layout(&mut self, ctx: &egui::Context) {
         // Screen readers speak the interface's language.
@@ -10129,20 +10768,6 @@ impl App {
             self.a11y_lang = lang;
         }
         let s = &mut self.settings;
-        let pane = (
-            self.show_categories,
-            [
-                self.all_open,
-                self.unfinished_open,
-                self.finished_open,
-                self.queues_open,
-            ],
-            Some(self.view),
-        );
-        if (s.show_categories, s.branches, s.view) != pane {
-            (s.show_categories, s.branches, s.view) = pane;
-            self.dirty = true;
-        }
         // Not a test instance's off-screen window, nor one zoomed for screenshots (MDM_ZOOM).
         if crate::offscreen() || crate::scale::test_zoom().is_some() {
             return;
@@ -10594,7 +11219,7 @@ impl App {
         self.dirty = true;
         self.deleter.delete(vec![doomed]);
         self.restarting.insert(id);
-        self.start(id, true);
+        self.start(id, Show::New);
     }
 
     /// Move/Rename: a Save As box at the file's place; a finished file is moved there, one
@@ -10677,24 +11302,6 @@ impl App {
         if stay {
             self.notice = Some(cant_move_notice());
         }
-    }
-
-    /// Delete a queue of the user's (not the two built-in ones); its downloads stay in the list.
-    fn delete_queue(&mut self, q: usize) {
-        if q < 2 || q >= self.queues.len() {
-            return;
-        }
-        if self.queues[q].running {
-            self.stop_queue(q);
-        }
-        self.queues.remove(q);
-        // The tree's selection follows the queues after it, and leaves the deleted one.
-        self.view = match self.view {
-            View::Queue(v) if v == q => View::All,
-            View::Queue(v) if v > q => View::Queue(v - 1),
-            v => v,
-        };
-        self.dirty = true;
     }
 
     /// IDM looks for a new version once a week; so do we (off: the switch in Check for updates). Found: the
@@ -10920,25 +11527,7 @@ impl App {
                 Outcome::Done(remove) => {
                     let cat = d.category;
                     self.confirm_category_delete = None;
-                    // Off the list first (not their files); the running ones can't go, so they
-                    // move to General with the rest.
-                    if remove {
-                        let ids: Vec<u64> = self
-                            .items
-                            .iter()
-                            .filter(|i| i.category == cat && i.live.is_none())
-                            .map(|i| i.id)
-                            .collect();
-                        self.remove_downloads(&ids, false);
-                    }
-                    crate::categories::delete(&mut self.settings, cat, &mut self.items);
-                    let gone = Some(cat);
-                    if matches!(self.view, View::Cat(c) if Some(c) == gone)
-                        || matches!(self.view, View::Unfinished(c) | View::Finished(c) if c == gone)
-                    {
-                        self.view = View::All;
-                    }
-                    self.dirty = true;
+                    self.delete_category(cat, remove);
                 }
             }
         }
@@ -10953,15 +11542,11 @@ impl App {
                 }
             }
         }
-        if let Some((q, d)) = &mut self.confirm_queue_delete {
+        if let Some((_, _, d)) = &mut self.confirm_stop {
             match d.show(ctx) {
                 Outcome::Open => {}
-                Outcome::Closed => self.confirm_queue_delete = None,
-                Outcome::Done(()) => {
-                    let q = *q;
-                    self.confirm_queue_delete = None;
-                    self.delete_queue(q);
-                }
+                Outcome::Closed => self.stop_answered(false),
+                Outcome::Done(()) => self.stop_answered(true),
             }
         }
         if let Some(d) = &mut self.add_url {
@@ -11383,7 +11968,7 @@ impl App {
             match a {
                 progress::Action::None => {}
                 progress::Action::Pause => self.stop_by_hand(id),
-                progress::Action::Resume => self.start(id, true),
+                progress::Action::Resume => self.start(id, Show::Resume),
                 progress::Action::Cancel => {
                     self.stop(id);
                     self.progress.retain(|p| p.id != id);
@@ -11875,13 +12460,10 @@ impl App {
             tracing::warn!("rss: the feeds weren't written in time");
         }
         // The last state, after what the saver has in hand.
-        if let Err(e) = self.saver.save(
-            self.next_id,
-            &self.items,
-            &self.list.layout(),
-            &self.settings,
-            &self.queues,
-        ) {
+        if let Err(e) = self
+            .saver
+            .save(self.next_id, &self.items, &self.settings, &self.queues)
+        {
             tracing::warn!("the list wasn't saved: {e}");
         } else if !self.saver.flush_until(deadline) {
             tracing::warn!("the list wasn't written in time (the disk held it)");
@@ -12520,7 +13102,6 @@ mod window_thread_tests {
         let loaded = store::Loaded {
             next_id: 100,
             items,
-            columns: None,
             settings: Settings::default(),
             queues: Vec::new(),
         };
@@ -13459,28 +14040,55 @@ mod view_menu_tests {
             show_details: details,
             ..Default::default()
         };
-        App::view_entries(false, &settings, None, 1.0, &[])
+        App::view_entries(&settings, crate::views::ListSort::default(), 1.0, &[])
     }
 
-    /// Plan 06 (requirements 4.1, 4.2): "Paste bar" right after Categories, then "Details
-    /// pane", each checked while its setting is on.
+    /// Plan 06 (requirements 4.1, 4.2), plan 14a: "Paste bar" first (Hide categories went
+    /// with the tree), then "Details pane", each checked while its setting is on.
     #[test]
-    fn the_paste_bar_and_the_details_pane_follow_categories_checked_by_their_settings() {
+    fn the_paste_bar_and_the_details_pane_come_first_checked_by_their_settings() {
         for (paste, details) in [(false, false), (true, false), (false, true), (true, true)] {
             let menu = view(paste, details);
             assert!(matches!(
                 &menu[0],
-                MenuEntry::Item(_, Cmd::ToggleCategories, ..)
-            ));
-            assert!(matches!(
-                &menu[1],
                 MenuEntry::Item("&Paste bar", Cmd::TogglePasteBar, true, on) if *on == paste
             ));
             assert!(matches!(
-                &menu[2],
+                &menu[1],
                 MenuEntry::Item("Details pa&ne", Cmd::ToggleDetails, true, on) if *on == details
             ));
+            assert!(
+                !menu
+                    .iter()
+                    .any(|e| matches!(e, MenuEntry::Item(l, ..) if l.contains("categories"))),
+                "no Hide categories"
+            );
         }
+    }
+
+    /// Plan 14a: View → Arrange files lists the five columns, the sorted one checked, and
+    /// sets the list's sort.
+    #[test]
+    fn arrange_files_lists_the_five_columns() {
+        use crate::views::{ListSort, SortCol};
+        let MenuEntry::Sub("Arrange files", true, items) = App::arrange_menu(ListSort::default())
+        else {
+            panic!("Arrange files");
+        };
+        let cols: Vec<(Cmd, bool)> = items
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Radio(_, c, true, on) => Some((*c, *on)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cols,
+            SortCol::ALL
+                .iter()
+                .map(|c| (Cmd::SortBy(*c), *c == SortCol::Added))
+                .collect::<Vec<_>>()
+        );
     }
 
     /// Requirement 4.3: no two items of the View menu share an access letter (the one after
@@ -13643,45 +14251,54 @@ mod states_routes_tests {
         i
     }
 
-    /// A search that matches nothing says so, quotes the text, and its link clears the search,
-    /// but only when the search is what hides the view's downloads: filters that hide them all
-    /// by themselves offer to clear the filters (even while the search matches), and a view
-    /// with no downloads says so; without a search, the messages are as before.
+    /// Plan 14a's empty states, in precedence: the first start; a search that hides every row
+    /// of the view (it quotes the text, Clear search); Show finished hiding them all; else
+    /// nothing in this view and type (Show everything, which resets the view and the type).
     #[test]
-    fn an_empty_search_offers_clear_search() {
+    fn the_empty_states_in_precedence() {
+        let cmds = |app: &App| {
+            app.empty_message()
+                .2
+                .iter()
+                .map(|b| b.1)
+                .collect::<Vec<_>>()
+        };
+        let first = super::route_new_url_tests::app(Vec::new());
+        assert_eq!(first.empty_message().0, "No downloads yet");
+        assert_eq!(
+            cmds(&first),
+            [Cmd::AddFromClipboard, Cmd::GetExtension],
+            "Paste a link, Get the browser extension"
+        );
         let mut app = super::route_new_url_tests::app(vec![item(1, "a.zip")]);
-        let cmd_of = |app: &App| app.empty_message().3;
-        app.list.filters[3] = Some(list::Filter::Values(vec!["Complete"]));
-        let (_, _, action, cmd, need) = app.empty_message();
-        assert_eq!(
-            (action, cmd, need),
-            ("Clear all filters", Cmd::ClearFilters, "gx-filter")
-        );
-        // The filters hide it by themselves, with or without a search that matches it.
         app.find.text = "nothing".into();
-        assert_eq!(cmd_of(&app), Cmd::ClearFilters);
-        app.find.text = "a.zip".into();
-        assert_eq!(cmd_of(&app), Cmd::ClearFilters, "the search matches");
-        // The search alone hides it.
-        app.list.filters[3] = None;
-        app.find.text = "nothing".into();
-        let (title, _, action, cmd, need) = app.empty_message();
+        let (title, _, buttons, need) = app.empty_message();
         assert!(title.contains("nothing"), "{title}");
-        assert_eq!(
-            (action, cmd, need),
-            ("Clear search", Cmd::ClearSearch, "gx-search")
-        );
+        assert_eq!((buttons[0].1, need), (Cmd::ClearSearch, "gx-search"));
         // A view with no downloads: there is nothing for the search to hide.
-        app.view = View::Finished(None);
-        assert_eq!(cmd_of(&app), Cmd::ShowAll, "an empty view, searched");
-        app.view = View::All;
+        app.settings.saved_view = View::Finished;
+        assert_eq!(cmds(&app), [Cmd::ShowEverything], "an empty view, searched");
+        app.settings.type_filter = TypeFilter::Video;
+        assert_eq!(app.empty_message().0, "Nothing here among videos");
         let ctx = egui::Context::default();
+        app.run(Cmd::ShowEverything, None, &ctx);
+        assert_eq!(
+            (app.settings.saved_view, app.settings.type_filter),
+            (View::All, TypeFilter::All)
+        );
         app.run(Cmd::ClearSearch, None, &ctx);
         assert!(!app.find.active());
-        app.view = View::Finished(None);
-        assert_eq!(cmd_of(&app), Cmd::ShowAll);
+        // Only finished downloads, Show finished off.
+        let mut done = item(2, "b.zip");
+        done.status = Status::Complete;
+        let mut app = super::route_new_url_tests::app(vec![done]);
+        app.settings.show_finished = false;
+        assert!(app.shown_ids().is_empty());
+        assert_eq!(app.empty_message().0, "Only finished downloads");
+        assert_eq!(cmds(&app), [Cmd::ToggleShowFinished]);
+        app.settings.saved_view = View::Finished;
+        assert_eq!(app.shown_ids(), [2], "Finished still lists them");
     }
-
     /// Copy address copies the addresses of the downloads that aren't torrents, one a line.
     #[test]
     fn copy_address_leaves_torrents_out() {
@@ -13716,7 +14333,7 @@ mod states_routes_tests {
     }
 }
 
-/// `App::route_new_url`'s side effects and `/show details` under a column filter, on an `App`
+/// `App::route_new_url`'s side effects and `/show details`, on an `App`
 /// built as the menus' test builds one (09r1, from 06's audit). Nothing runs: the runtime is
 /// never driven, so no dialog's look-up goes out.
 #[cfg(test)]
@@ -13733,7 +14350,6 @@ mod route_new_url_tests {
         let loaded = store::Loaded {
             next_id: 10,
             items,
-            columns: None,
             settings: Settings::default(),
             queues: Vec::new(),
         };
@@ -13876,11 +14492,10 @@ mod route_new_url_tests {
         assert_eq!(app.file_info.as_ref().map(|f| f.url.as_str()), Some(FILE));
     }
 
-    /// `/show details` with a column filter set keeps the filter and selects a download it
-    /// lets through, so the pane shows it (before, it picked the first stopped download the
-    /// filter hid, which the list then unselected).
+    /// `/show details` selects the first stopped download and reveals it: a view that hides it
+    /// goes to All, as a tray item's download is shown (plan 14a).
     #[test]
-    fn show_details_picks_a_download_the_filters_let_through() {
+    fn show_details_reveals_the_download_it_picks() {
         let ctx = egui::Context::default();
         let items = || {
             vec![
@@ -13888,52 +14503,39 @@ mod route_new_url_tests {
                 item(2, "b.zip", Status::Complete),
             ]
         };
-        // No filter: the stopped one.
         let mut app = app(items());
         app.show_named("details", &ctx);
         assert!(app.settings.show_details);
         assert_eq!(app.selection.ids(), [1]);
-
-        // No filter, the view (Finished) hides the stopped one: still the stopped one, shown
-        // in All Downloads (requirement 21.1's pick across the list).
+        assert_eq!(app.dock, Some(1), "its dock opened");
         let mut app = self::app(items());
-        app.view = View::Finished(None);
+        app.settings.saved_view = View::Finished;
         app.show_named("details", &ctx);
         assert_eq!(app.selection.ids(), [1]);
-        assert_eq!(app.view, View::All);
-
-        // Only complete downloads shown: the complete one, the filter kept.
-        let mut app = self::app(items());
-        app.list.filters[3] = Some(list::Filter::Values(vec!["Complete"]));
-        app.show_named("details", &ctx);
-        assert_eq!(app.selection.ids(), [2]);
-        assert!(app.shown_ids().contains(&2));
-        assert!(app.list.filters[3].is_some(), "the filter is kept");
-
-        // The view (Finished) shows only the complete one and the filter only stopped ones:
-        // the stopped one, shown in All Downloads under the same filter.
-        let mut app = self::app(items());
-        app.view = View::Finished(None);
-        app.list.filters[3] = Some(list::Filter::Values(vec!["Stopped"]));
-        app.show_named("details", &ctx);
-        assert_eq!(app.selection.ids(), [1]);
-        assert_eq!(app.view, View::All);
+        assert_eq!(app.settings.saved_view, View::All);
         assert!(app.shown_ids().contains(&1));
+    }
 
-        // `/show filtered` hides every download: the filters are cleared, the stopped one
-        // selected and shown, the view kept.
-        let mut app = self::app(items());
-        app.show_named("filtered", &ctx);
-        assert!(app.shown_ids().is_empty());
-        let view = app.view;
-        app.show_named("details", &ctx);
-        assert_eq!(app.selection.ids(), [1]);
-        assert!(app.shown_ids().contains(&1));
-        assert!(app.list.filters.iter().all(Option::is_none));
-        assert_eq!(app.view, view);
+    /// The names that went with the tree and the column filters are refused (do nothing).
+    #[test]
+    fn the_trees_and_the_filters_show_names_are_refused() {
+        let ctx = egui::Context::default();
+        let mut app = app(vec![item(1, "a.zip", Status::Stopped)]);
+        for name in [
+            "node:all",
+            "node:queue",
+            "category:music",
+            "columns",
+            "filter:3",
+            "filtered",
+            "unfiltered",
+        ] {
+            app.show_named(name, &ctx);
+            assert!(app.popup.is_none(), "{name}");
+            assert_eq!(app.shown_ids(), [1], "{name}");
+        }
     }
 }
-
 #[cfg(test)]
 mod old_keys_tests {
     use super::{Cmd, menu_keys_blocked, shortcut_cmd};
@@ -14257,10 +14859,11 @@ mod old_keys_tests {
                 assert_eq!(menu_keys_blocked(text_box, false, empty), text_box);
             }
         }
+        // Plan 14a: without the paste field and the selection bar, Tab goes round the list
+        // pane's stops (the tree went).
         for back in [false, true] {
-            assert_eq!(next_stop(Stop::Tree, back, false, true), Some(Stop::List));
-            assert_eq!(next_stop(Stop::List, back, false, true), Some(Stop::Tree));
-            assert_eq!(next_stop(Stop::List, back, false, false), None);
+            let to = next_stop(Stop::List, back, false, false).unwrap();
+            assert!(to != Stop::Paste && to != Stop::Bar && to != Stop::List);
         }
     }
 
@@ -14275,12 +14878,14 @@ mod old_keys_tests {
             let mut cells: [String; crate::list::COLS] = Default::default();
             cells[0] = name.into();
             crate::list::Row {
-                kind: crate::list::StatusKind::Stopped,
-                progress: None,
                 icon: crate::chrome::IconKey::Themed("ft-generic"),
-                queued: false,
                 cells,
+                state: "Stopped".into(),
+                note: String::new(),
+                error: false,
                 rate_tip: None,
+                commands: Vec::new(),
+                spoken: name.into(),
             }
         };
         let rows = [row("a.zip"), row("b.iso")];
@@ -14426,7 +15031,6 @@ mod access_key_tests {
                 item(2, "b.zip", Category::Compressed, Status::Complete),
                 torrent,
             ],
-            columns: None,
             settings: Settings::default(),
             queues: vec![main, Queue::new("Synchronization queue", true)],
         };
@@ -14449,33 +15053,24 @@ mod access_key_tests {
             "menu bar".to_string(),
             crate::chrome::menus().iter().map(|m| m.0).collect(),
         )];
-        let mut views = vec![
-            None,
-            Some(View::All),
-            Some(View::Unfinished(None)),
-            Some(View::Finished(None)),
-            Some(View::Queue(0)),
-            Some(View::Queue(1)),
-        ];
-        for c in Category::all() {
-            views.extend([
-                Some(View::Cat(c)),
-                Some(View::Unfinished(Some(c))),
-                Some(View::Finished(Some(c))),
-            ]);
-        }
         let mut popups = vec![
-            Popup::Columns,
             Popup::QueueDrop(true),
             Popup::QueueDrop(false),
             Popup::AddDrop,
             Popup::DropTarget,
             Popup::Item(None),
+            Popup::Type,
+            Popup::Display,
+            Popup::BarQueues,
         ];
         popups.extend([1, 2, 3].map(|id| Popup::Item(Some(id))));
-        popups.extend(views.into_iter().map(Popup::Node));
-        for categories in [false, true] {
-            app.show_categories = categories;
+        for finished in [false, true] {
+            app.settings.show_finished = finished;
+            // The menu on several rows too (plan 14a's multi-row menu).
+            app.selection.set(1);
+            if finished {
+                app.selection.apply(crate::selection::Pick::All, &[1, 2, 3]);
+            }
             for (i, (title, ..)) in crate::chrome::menus().into_iter().enumerate() {
                 levels(title.into(), &app.menu_entries(i), &mut out);
             }
@@ -14701,7 +15296,7 @@ mod live_save_tests {
         // downloads in the test).
         app.settings.limits_on = true;
         app.quota.blocked = true;
-        app.start(1, false);
+        app.start(1, Show::None);
         assert!(!app.saved_by_hand.contains(&1));
         assert!(app.quota.held.contains(&1));
     }
@@ -14732,7 +15327,6 @@ mod start_disk_tests {
         let loaded = store::Loaded {
             next_id: 100,
             items,
-            columns: None,
             settings: Settings::default(),
             queues: Vec::new(),
         };
@@ -14887,7 +15481,7 @@ mod start_disk_tests {
         let asked = Arc::new(Mutex::new(Vec::new()));
         app.read_resume_states(loader(gate.clone(), asked), || {});
         let at = Instant::now();
-        app.start(2, false);
+        app.start(2, Show::None);
         assert!(
             at.elapsed() < AT_ONCE,
             "the start doesn't wait for the disk"
@@ -14911,7 +15505,7 @@ mod start_disk_tests {
         for shown in [false, true] {
             let mut app = app_with(vec![row(3, dir.path().join("a.zip"), Status::Stopped)]);
             app.settings.show_progress = shown;
-            app.start(3, true);
+            app.start(3, Show::New);
             assert!(get(&app, 3).live.is_some(), "it started");
             assert_eq!(
                 app.progress.iter().any(|p| p.id == 3),
@@ -14944,7 +15538,6 @@ mod find_and_columns_tests {
         let loaded = store::Loaded {
             next_id: 100,
             items,
-            columns: None,
             settings: Settings::default(),
             queues: Vec::new(),
         };
@@ -14966,29 +15559,43 @@ mod find_and_columns_tests {
         i
     }
 
-    /// Audit 69-8: a match outside the view switches to All Downloads and is selected; a match
-    /// that All Downloads' column filters hide too leaves the view and the selection alone.
+    /// Audit 69-8, plan 14a: a match the view or the type hides goes to All and All types and is
+    /// selected; a finished match Show finished hides goes to Finished; with no match anywhere,
+    /// the view, the type and the selection stay.
     #[test]
     fn find_next_switches_views_only_to_select_a_match() {
         let mut a = app(vec![
             item(1, "a.zip", Status::Complete),
             item(2, "b.iso", Status::Stopped),
         ]);
-        a.view = View::Finished(None);
-        a.find.text = "b.iso".into();
-        // The Status filter hides Stopped everywhere: nothing to select, nothing moves.
-        list::set_value(&mut a.list, 3, "Stopped", false);
+        a.settings.saved_view = View::Finished;
+        a.settings.type_filter = TypeFilter::Video;
+        a.find.text = "nothing".into();
         a.find_next(false);
-        assert_eq!(a.view, View::Finished(None));
+        assert_eq!(
+            (a.settings.saved_view, a.settings.type_filter),
+            (View::Finished, TypeFilter::Video),
+            "no match: nothing moves"
+        );
         assert_eq!(a.selection.focus(), None);
-        // Without it: All Downloads, the match selected.
-        list::set_value(&mut a.list, 3, "Stopped", true);
+        a.find.text = "b.iso".into();
         a.find_next(false);
-        assert_eq!(a.view, View::All);
+        assert_eq!(
+            (a.settings.saved_view, a.settings.type_filter),
+            (View::All, TypeFilter::All)
+        );
         assert_eq!(a.selection.focus(), Some(2));
+        assert_eq!(a.dock, Some(2), "and opens its dock");
         // Shift+F3 wraps round to it too.
         a.find_next(true);
         assert_eq!(a.selection.focus(), Some(2));
+        // A finished match with Show finished off: the Finished view.
+        a.settings.show_finished = false;
+        a.settings.saved_view = View::Active;
+        a.find.text = "a.zip".into();
+        a.find_next(false);
+        assert_eq!(a.settings.saved_view, View::Finished);
+        assert_eq!(a.selection.focus(), Some(1));
     }
 
     /// Audit 69-r2-2: `/show mode` switches; `mode:light` and `mode:dark` only to reach that side.
@@ -15001,19 +15608,37 @@ mod find_and_columns_tests {
         }
     }
 
-    /// Audit 69-9: the column menu's command never hides File Name, Size or Status; it
-    /// toggles the others.
+    /// Plan 14a's Display options: each column and Show finished toggle, saved; Name has no
+    /// switch; a head's sort goes through a hidden column's fallback.
     #[test]
-    fn toggle_column_leaves_the_always_shown_ones() {
+    fn display_options_toggle_the_columns_and_show_finished() {
         let mut a = app(Vec::new());
         let ctx = egui::Context::default();
-        for c in [0, 2, 3] {
-            a.run(Cmd::ToggleColumn(c), None, &ctx);
-            assert!(a.list.visible[c], "column {c}");
-        }
-        let q = a.list.visible[1];
-        a.run(Cmd::ToggleColumn(1), None, &ctx);
-        assert_eq!(a.list.visible[1], !q);
+        a.run(Cmd::ToggleListColumn(list::NAME), None, &ctx);
+        assert_eq!(a.settings.list_columns, views::ListColumns::default());
+        a.run(Cmd::ToggleListColumn(list::SIZE), None, &ctx);
+        assert!(!a.settings.list_columns.size);
+        a.run(Cmd::ToggleShowFinished, None, &ctx);
+        assert!(!a.settings.show_finished);
+        a.run(Cmd::Density(views::Density::Compact), None, &ctx);
+        assert_eq!(a.settings.row_density, views::Density::Compact);
+        // Sorted by Size while it is hidden: Name, ascending, in use; the choice kept.
+        a.settings.list_sort = ListSort {
+            col: SortCol::Size,
+            ascending: false,
+        };
+        a.list.shown = views::shown_columns(a.settings.list_columns, 1200.0);
+        assert_eq!(a.sort_in_use().col, SortCol::Name);
+        a.run(Cmd::SortBy(SortCol::Added), None, &ctx);
+        assert_eq!(
+            a.settings.list_sort,
+            ListSort {
+                col: SortCol::Added,
+                ascending: false
+            }
+        );
+        a.run(Cmd::SortBy(SortCol::Added), None, &ctx);
+        assert!(a.settings.list_sort.ascending, "again: reversed");
     }
 }
 
@@ -15034,7 +15659,6 @@ mod settings_page_tests {
         let loaded = store::Loaded {
             next_id: 100,
             items,
-            columns: None,
             settings: Settings::default(),
             queues: Vec::new(),
         };
@@ -15169,13 +15793,13 @@ mod settings_page_tests {
         let mut a = app(Vec::new());
         let ctx = egui::Context::default();
         a.show_named("options:downloads", &ctx);
-        let before = a.settings.double_click_open;
-        change(&mut a, |s| s.double_click_open = !s.double_click_open);
+        let before = a.settings.show_finished;
+        change(&mut a, |s| s.show_finished = !s.show_finished);
         a.settings.show_details = !a.settings.show_details;
         let details = a.settings.show_details;
         assert!(a.settings_page.as_ref().unwrap().dirty());
         a.settings_page_event(PageEvent::Save);
-        assert_eq!(a.settings.double_click_open, !before, "the page's change");
+        assert_eq!(a.settings.show_finished, !before, "the page's change");
         assert_eq!(
             a.settings.show_details, details,
             "the change made elsewhere"
@@ -15328,15 +15952,24 @@ mod settings_page_tests {
         };
         a.run(Cmd::Scheduler, None, &ctx);
         assert_eq!(shown(&a), (Some((0, false)), false));
-        a.run(Cmd::EditQueue(1), None, &ctx);
+        // Plan 14a: the tree's Edit queue, Schedule and New queue went; the Scheduler's own
+        // controls do them.
+        fn sched(a: &mut App) -> &mut crate::scheduler::Scheduler {
+            let (queues, settings) = (a.queues.clone(), a.settings.clone());
+            a.settings_page
+                .as_mut()
+                .unwrap()
+                .show_scheduler(&queues, &settings)
+        }
+        sched(&mut a).show_queue(1, true);
         assert_eq!(shown(&a), (Some((1, true)), false), "Edit: its files");
-        a.run(Cmd::ScheduleQueue(0), None, &ctx);
+        sched(&mut a).show_queue(0, false);
         assert_eq!(shown(&a), (Some((0, false)), false), "Schedule: when");
-        a.run(Cmd::NewQueue, None, &ctx);
+        sched(&mut a).new_queue();
         assert!(shown(&a).1, "New queue... asks its name");
         assert!(a.settings_page.as_ref().unwrap().modal());
         // Audit r1: while it asks, the Scheduler's commands and names leave it as it is.
-        a.run(Cmd::EditQueue(1), None, &ctx);
+        a.run(Cmd::Scheduler, None, &ctx);
         a.show_named("scheduler:limits", &ctx);
         assert_eq!(shown(&a), (Some((0, false)), true), "held while it asks");
         a.show_named("downloads", &ctx);
@@ -15370,16 +16003,13 @@ mod settings_page_tests {
         let p = a.settings_page.as_mut().unwrap();
         p.scheduler.as_mut().unwrap().set_limits(true, 999);
         assert!(p.dirty(), "the Scheduler's change is the page's");
-        change(&mut a, |s| s.double_click_open = !s.double_click_open);
+        change(&mut a, |s| s.show_finished = !s.show_finished);
         a.settings_page_event(PageEvent::Save);
         assert!(
             a.settings.limits_on && a.settings.limits_mb == 999,
             "the Scheduler's"
         );
-        assert_eq!(
-            a.settings.double_click_open, !before.double_click_open,
-            "Options'"
-        );
+        assert_eq!(a.settings.show_finished, !before.show_finished, "Options'");
         let p = a.settings_page.as_ref().expect("the page stays");
         assert!(!p.dirty(), "fresh drafts");
         assert_eq!(p.page(), crate::options::SCHEDULER_PAGE);
@@ -15504,8 +16134,8 @@ mod settings_page_tests {
         assert_eq!(p.options.result().limits_mb, 4321, "Options shows it");
         assert_eq!(p.page(), crate::options::SCHEDULER_PAGE);
         // Options has a change of its own: its draft stays as it is (Save merges it).
-        a.run(Cmd::ScheduleQueue(1), None, &ctx);
-        change(&mut a, |s| s.double_click_open = !s.double_click_open);
+        a.run(Cmd::Scheduler, None, &ctx);
+        change(&mut a, |s| s.show_finished = !s.show_finished);
         let s = a
             .settings_page
             .as_mut()
@@ -15544,7 +16174,13 @@ mod settings_page_tests {
         }
         // Audit r1: while a small dialog of the page waits (Enter queue name), their commands
         // and names leave the page where it is.
-        a.run(Cmd::NewQueue, None, &ctx);
+        a.run(Cmd::Scheduler, None, &ctx);
+        let (queues, settings) = (a.queues.clone(), a.settings.clone());
+        a.settings_page
+            .as_mut()
+            .unwrap()
+            .show_scheduler(&queues, &settings)
+            .new_queue();
         assert!(a.settings_page.as_ref().unwrap().modal());
         a.run(Cmd::LimiterSettings, None, &ctx);
         a.show_named("speedlimit", &ctx);
@@ -15621,28 +16257,25 @@ mod settings_page_tests {
             assert!(p.dirty());
         };
         edit(&mut a);
-        change(&mut a, |s| s.double_click_open = !s.double_click_open);
+        change(&mut a, |s| s.show_finished = !s.show_finished);
         a.settings_page_event(PageEvent::Discard);
         assert_eq!(a.settings, before, "Discard: nothing set");
         assert!(!a.settings_page.as_ref().unwrap().dirty(), "fresh drafts");
         edit(&mut a);
-        change(&mut a, |s| s.double_click_open = !s.double_click_open);
+        change(&mut a, |s| s.show_finished = !s.show_finished);
         a.settings_page_event(PageEvent::Save);
         assert_eq!(a.settings.speed_limit_kb, 321, "the Speed Limiter's");
         assert_eq!(
             a.settings.torrent_keep_sharing, !before.torrent_keep_sharing,
             "Torrents'"
         );
-        assert_eq!(
-            a.settings.double_click_open, !before.double_click_open,
-            "Options'"
-        );
+        assert_eq!(a.settings.show_finished, !before.show_finished, "Options'");
         let p = a.settings_page.as_ref().expect("the page stays");
         assert!(!p.dirty(), "fresh drafts");
         assert_eq!(p.page(), crate::options::SPEED_PAGE);
         // Untouched drafts: a speed set elsewhere meanwhile isn't put back by Save.
         a.settings.speed_limit_kb = 777;
-        change(&mut a, |s| s.double_click_open = !s.double_click_open);
+        change(&mut a, |s| s.show_finished = !s.show_finished);
         a.settings_page_event(PageEvent::Save);
         assert_eq!(a.settings.speed_limit_kb, 777);
     }
@@ -15673,7 +16306,6 @@ mod delete_tests {
         let loaded = store::Loaded {
             next_id: 100,
             items,
-            columns: None,
             settings,
             queues: Vec::new(),
         };
@@ -15787,7 +16419,7 @@ mod delete_tests {
         let (items, _) = three(dir.path());
         let mut app = app_with_saved_tick(items, true);
         let ctx = egui::Context::default();
-        app.start(3, false);
+        app.start(3, Show::None);
         assert!(app.items[2].live.is_some(), "running");
         app.selection.apply(crate::selection::Pick::All, &[1, 2, 3]);
         app.run(Cmd::Remove, None, &ctx);
@@ -15911,5 +16543,808 @@ mod done_files_tests {
             found,
             vec![(own.join("CD2").join("b.bin"), 1), (own.join("a.bin"), 3)]
         );
+    }
+}
+
+/// Plan 14a's rules for the rows on an `App`: the dock's subject, the selection, the row menus,
+/// the bar's commands. Where the keys or the pointer decide, through the window's own frames.
+/// The runtime is never driven: nothing goes out.
+#[cfg(test)]
+mod row_rules_tests {
+    use super::start_disk_tests::app_with;
+    use super::*;
+    use crate::selection::Pick;
+    use egui::{Event, Key, Modifiers, PointerButton};
+
+    const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn item(id: u64, name: &str, status: Status) -> Item {
+        let url = url::Url::parse(&format!("http://127.0.0.1:9/{name}")).unwrap();
+        // A folder that isn't there: a finished row's look finds nothing, and writes nothing.
+        let dest = std::env::temp_dir()
+            .join("grabbit-row-rules-none")
+            .join(name);
+        let mut i = Item::new(id, url, dest, Category::General);
+        i.status = status;
+        i
+    }
+
+    fn torrent(id: u64, name: &str, status: Status) -> Item {
+        let mut i = item(id, name, status);
+        i.torrent = Some(
+            serde_json::from_value(serde_json::json!({ "hash": HASH, "folder": name })).unwrap(),
+        );
+        i
+    }
+
+    /// A download that failed with `why`.
+    fn failed(id: u64, name: &str, why: mdm_engine::Error) -> Item {
+        let mut i = item(id, name, Status::Error);
+        i.snap = Some(mdm_engine::Snapshot {
+            state: mdm_engine::download::State::Failed,
+            url: i.url.clone(),
+            file: None,
+            size: None,
+            downloaded: 0,
+            resumable: None,
+            segments: Vec::new(),
+            connections: Vec::new(),
+            error: None,
+            failure: Some(why),
+            events: Vec::new(),
+            server: None,
+            finishing: None,
+        });
+        i
+    }
+
+    /// The main window, a frame at a time, on a clock of its own (no click is a double one).
+    struct Win {
+        a: std::mem::ManuallyDrop<App>,
+        ctx: egui::Context,
+        now: f64,
+    }
+
+    impl Win {
+        fn new(items: Vec<Item>) -> Win {
+            let mut a = app_with(items);
+            // Name, ascending: the rows as their ids.
+            a.settings.list_sort = ListSort {
+                col: SortCol::Name,
+                ascending: true,
+            };
+            a.settings.show_details = false;
+            let mut w = Win {
+                a,
+                ctx: egui::Context::default(),
+                now: 0.0,
+            };
+            w.frame(vec![], Modifiers::NONE);
+            w
+        }
+
+        fn frame(&mut self, events: Vec<Event>, modifiers: Modifiers) {
+            self.now += 0.02;
+            let held = std::iter::once(Event::ModifiersChanged(modifiers));
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(1240.0, 700.0),
+                )),
+                time: Some(self.now),
+                events: held.chain(events).collect(),
+                ..Default::default()
+            };
+            let a = &mut self.a;
+            let mut out = self.ctx.run_ui(input, |ui| a.paint(ui));
+            out.textures_delta.clear();
+        }
+
+        fn key(&mut self, key: Key, modifiers: Modifiers) {
+            self.frame(
+                vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                modifiers,
+            );
+            self.frame(vec![], Modifiers::NONE);
+        }
+
+        fn click(&mut self, at: Pos2, button: PointerButton, modifiers: Modifiers) {
+            self.now += 2.0;
+            let press = |pressed| Event::PointerButton {
+                pos: at,
+                button,
+                pressed,
+                modifiers,
+            };
+            self.frame(vec![Event::PointerMoved(at)], modifiers);
+            self.frame(vec![press(true)], modifiers);
+            self.frame(vec![press(false)], modifiers);
+            self.frame(vec![], Modifiers::NONE);
+        }
+
+        /// A place in the middle of row `id` as the list shows it, away from its commands.
+        fn row(&mut self, id: u64) -> Pos2 {
+            let layout =
+                chrome::Layout::current(false).with_panes(self.a.settings.show_paste_bar, None);
+            let k = self.a.shown_ids().iter().position(|x| *x == id).unwrap();
+            let row_h = self.a.list.row_h;
+            let top = layout.panes_top() + LIST_HEADER_H + list::header_h();
+            pos2(layout.tree_left + 60.0, top + (k as f32 + 0.5) * row_h)
+        }
+
+        fn click_row(&mut self, id: u64, button: PointerButton, modifiers: Modifiers) {
+            let at = self.row(id);
+            self.click(at, button, modifiers);
+        }
+    }
+
+    fn three() -> Vec<Item> {
+        vec![
+            item(1, "a.zip", Status::Stopped),
+            item(2, "b.zip", Status::Stopped),
+            item(3, "c.zip", Status::Stopped),
+        ]
+    }
+
+    /// The dock shows the row last opened by a plain click, or by an arrow while it is open.
+    /// Ctrl and Shift gestures, Ctrl+A and a row's menu leave it where it is (also when
+    /// Ctrl+click deselects its row), and the keys don't open it. Escape closes it, then clears
+    /// the selection.
+    #[test]
+    fn the_docks_subject_under_each_gesture() {
+        let mut w = Win::new(three());
+        let (none, ctrl, shift) = (Modifiers::NONE, Modifiers::COMMAND, Modifiers::SHIFT);
+        let (left, right) = (PointerButton::Primary, PointerButton::Secondary);
+        // Closed: a right-click, Ctrl+click and the arrows select, and open nothing.
+        w.click_row(2, right, none);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[2][..], None));
+        assert!(matches!(w.a.popup, Some((Popup::Item(Some(2)), ..))));
+        w.a.popup = None;
+        w.click_row(1, left, ctrl);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[1, 2][..], None));
+        w.key(Key::ArrowDown, none);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[2][..], None));
+        // A plain click opens it; each of the others leaves it there.
+        w.click_row(1, left, none);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[1][..], Some(1)));
+        w.click_row(2, left, ctrl);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[1, 2][..], Some(1)));
+        w.click_row(1, left, ctrl);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[2][..], Some(1)));
+        w.click_row(3, left, shift);
+        assert_eq!(w.a.dock, Some(1), "Shift+click");
+        w.key(Key::ArrowUp, shift);
+        assert_eq!(w.a.dock, Some(1), "Shift+arrow");
+        w.key(Key::A, ctrl);
+        assert_eq!(w.a.selection.ids(), &[1, 2, 3]);
+        assert_eq!(w.a.dock, Some(1), "Ctrl+A");
+        w.key(Key::Space, ctrl);
+        assert_eq!(w.a.dock, Some(1), "Ctrl+Space");
+        w.click_row(1, left, none);
+        w.click_row(3, right, none);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[3][..], Some(1)));
+        w.a.popup = None;
+        // Open, the plain keys move it.
+        for (key, want) in [(Key::Home, 1), (Key::ArrowDown, 2), (Key::End, 3)] {
+            w.key(key, none);
+            assert_eq!(w.a.dock, Some(want), "{key:?}");
+        }
+        // Escape closes the dock, then clears the selection; with the pane hidden, at once.
+        w.a.settings.show_details = true;
+        w.key(Key::Escape, none);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[3][..], None));
+        w.key(Key::Escape, none);
+        assert!(w.a.selection.ids().is_empty());
+        w.a.settings.show_details = false;
+        w.click_row(1, left, none);
+        w.key(Key::Escape, none);
+        assert!(w.a.selection.ids().is_empty() && w.a.dock.is_none());
+    }
+
+    /// The Details pane's button acts on the download it shows, not on the whole selection.
+    #[test]
+    fn the_details_panes_button_is_for_its_download() {
+        let mut w = Win::new(three());
+        w.a.settings.show_details = true;
+        w.a.queues = queues(&[1, 2]);
+        w.a.start(1, Show::None);
+        w.a.start(2, Show::None);
+        w.a.selection.apply(Pick::All, &[1, 2]);
+        w.a.dock = Some(1);
+        w.frame(vec![], Modifiers::NONE);
+        let layout = chrome::Layout::current(false);
+        let pane = crate::panes::details_width(w.a.settings.details_width, 1240.0, 0.0);
+        let layout = layout.with_panes(w.a.settings.show_paste_bar, Some(pane));
+        let rc = egui::Rect::from_min_max(
+            pos2(layout.details_left(1240.0), layout.panes_top()),
+            pos2(1240.0, layout.list_bottom(700.0)),
+        );
+        let [first, ..] = crate::panes::details_buttons(rc);
+        w.click(first.center(), PointerButton::Primary, Modifiers::NONE);
+        assert!(w.a.stopped_by_hand.contains(&1), "its Stop");
+        assert!(!w.a.stopped_by_hand.contains(&2));
+        assert!(!w.a.one_row, "used up");
+    }
+
+    /// The selection bar gone while it has the keys (Clear the selection on it), the list has
+    /// them.
+    #[test]
+    fn the_list_takes_the_keys_when_the_bar_goes() {
+        use crate::panes::Stop;
+        let mut w = Win::new(three());
+        w.a.selection.apply(Pick::All, &[1, 2, 3]);
+        w.a.list.set_keys(true);
+        w.key(Key::F6, Modifiers::NONE);
+        assert_eq!(w.a.list_stop, Stop::Bar);
+        w.key(Key::End, Modifiers::NONE);
+        w.key(Key::Enter, Modifiers::NONE);
+        assert!(w.a.selection.ids().is_empty(), "cleared");
+        assert_eq!(w.a.list_stop, Stop::List);
+        w.key(Key::Home, Modifiers::NONE);
+        assert_eq!(w.a.selection.ids(), &[1]);
+    }
+
+    /// A failed download the list already has, resumed from its duplicate question while Errors
+    /// is shown: it leaves Errors, so the view goes where it is, selected, its dock open.
+    #[test]
+    fn a_duplicate_resumed_stays_in_sight() {
+        let mut w = Win::new(vec![
+            item(1, "a.zip", Status::Error),
+            item(2, "b.zip", Status::Error),
+        ]);
+        w.a.settings.saved_view = View::Errors;
+        w.frame(vec![], Modifiers::NONE);
+        w.a.open_or_resume(1);
+        w.frame(vec![], Modifiers::NONE);
+        assert_eq!(w.a.settings.saved_view, View::All);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[1][..], Some(1)));
+    }
+
+    /// The Sort toolbar has the keys at its own stop only, however the stop changed.
+    #[test]
+    fn the_sort_toolbars_keys_follow_the_stop() {
+        use crate::panes::Stop;
+        let mut w = Win::new(three());
+        w.a.list_stop = Stop::Sort;
+        w.frame(vec![], Modifiers::NONE);
+        assert!(w.a.list.sort_keys);
+        let sort = w.a.settings.list_sort;
+        w.a.list_stop = Stop::Bar;
+        w.key(Key::Enter, Modifiers::NONE);
+        assert!(!w.a.list.sort_keys);
+        assert_eq!(w.a.settings.list_sort, sort, "Enter is the other stop's");
+    }
+
+    /// Start and Stop sharing leave the torrents they don't apply to as they are: one that isn't
+    /// shared is not kept from sharing later, one not stopped by hand isn't started.
+    #[test]
+    fn sharing_changes_only_what_it_applies_to() {
+        let ctx = egui::Context::default();
+        let mut a = app_with(vec![
+            torrent(1, "a", Status::Complete),
+            torrent(2, "b", Status::Complete),
+        ]);
+        let other = "f".repeat(40);
+        a.items[1].torrent.as_mut().unwrap().hash = other.clone();
+        a.settings.torrent_keep_sharing = true;
+        a.selection.apply(Pick::All, &[1, 2]);
+        a.run(Cmd::TorrentSharing(false), None, &ctx);
+        assert!(a.settings.torrent_unshared.is_empty(), "neither shares");
+        a.settings.torrent_unshared = vec![other];
+        assert!(!a.can_share(&a.items[0], true) && a.can_share(&a.items[1], true));
+    }
+
+    /// A torrent added through a debrid account (made up; never asked).
+    fn add_debrid(a: &mut App, start_now: bool, quiet: bool) {
+        a.settings.debrid_on = true;
+        a.settings.debrid_torrents = true;
+        let account = mdm_debrid::Account {
+            id: 1,
+            service: mdm_debrid::ServiceKind::RealDebrid,
+            credential: mdm_debrid::Credential::Token { token: "t".into() },
+        };
+        a.debrid
+            .set_accounts(vec![account], crate::debrid::http().unwrap());
+        assert!(a.torrent_account().is_some());
+        let magnet = url::Url::parse(&format!("magnet:?xt=urn:btih:{HASH}&dn=z")).unwrap();
+        let dir = std::env::temp_dir().join("grabbit-row-rules-none");
+        a.add_remote_torrent(magnet, dir, Category::Torrents, start_now, quiet);
+    }
+
+    /// A download started as it is added leaves Waiting, where it was made: shown while that view
+    /// is, the view goes where it is, selected, its dock open.
+    #[test]
+    fn a_new_start_stays_in_sight() {
+        let mut w = Win::new(vec![item(1, "a.zip", Status::Queued)]);
+        w.a.settings.saved_view = View::Waiting;
+        w.frame(vec![], Modifiers::NONE);
+        add_debrid(&mut w.a, true, false);
+        let id = w.a.items.iter().map(|i| i.id).max().unwrap();
+        w.frame(vec![], Modifiers::NONE);
+        assert_ne!(w.a.item(id).unwrap().status, Status::Queued);
+        assert_eq!((w.a.selection.ids(), w.a.dock), (&[id][..], Some(id)));
+        assert_eq!(w.a.settings.saved_view, View::All);
+    }
+
+    /// A download started behind Download File Info, answered Download now: one that failed
+    /// meanwhile leaves Errors by its new start, one that finished and is renamed leaves
+    /// Finished; each stays in sight, selected, its dock open.
+    #[test]
+    fn an_early_start_answered_stays_in_sight() {
+        let ctx = egui::Context::default();
+        let mut w = Win::new(vec![
+            item(1, "a.zip", Status::Error),
+            item(2, "b.zip", Status::Complete),
+        ]);
+        let url = w.a.items[0].url.clone();
+        let asked = ipc::Command {
+            name: Some("a.zip".into()),
+            ..Default::default()
+        };
+        w.a.open_file_info(dialogs::NewUrl { url, login: None }, asked, &ctx);
+        let fi = w.a.file_info.take().unwrap();
+        w.a.item(1).unwrap().dest = fi.dest();
+        let seen = |w: &mut Win, id: u64, case: &str| {
+            w.frame(vec![], Modifiers::NONE);
+            assert!(w.a.item(id).unwrap().live.is_some(), "{case}: started");
+            assert_eq!(w.a.settings.saved_view, View::All, "{case}");
+            assert_eq!(
+                (w.a.selection.ids(), w.a.dock),
+                (&[id][..], Some(id)),
+                "{case}"
+            );
+        };
+        w.a.settings.saved_view = View::Errors;
+        w.a.adopt_early(&fi, 1, dialogs::Start::Now);
+        seen(&mut w, 1, "failed");
+        // Given another name: it starts over there once it has stopped.
+        w.a.settings.saved_view = View::Finished;
+        w.a.adopt_early(&fi, 2, dialogs::Start::Now);
+        assert_eq!(w.a.settings.saved_view, View::Finished);
+        w.a.finish_stopped();
+        seen(&mut w, 2, "finished, renamed");
+    }
+
+    /// A torrent added unattended (a paired device, an RSS rule) leaves the view, the search, the
+    /// selection and the dock as they are; one added in the window is shown.
+    #[test]
+    fn a_quiet_add_leaves_the_list_as_it_is() {
+        for quiet in [true, false] {
+            let mut a = app_with(three());
+            a.settings.saved_view = View::Active;
+            a.find.text = "a.zip".into();
+            a.selection.set(1);
+            a.settings.queue_panel_later = false;
+            add_debrid(&mut a, false, quiet);
+            let id = a.items.iter().map(|i| i.id).max().unwrap();
+            assert!(id > 3, "added");
+            let (view, find) = (a.settings.saved_view, a.find.text.as_str());
+            if quiet {
+                assert_eq!((view, find), (View::Active, "a.zip"));
+                assert_eq!((a.selection.ids(), a.dock), (&[1][..], None));
+            } else {
+                assert_eq!((view, find), (View::All, ""));
+                assert_eq!((a.selection.ids(), a.dock), (&[id][..], Some(id)));
+            }
+        }
+    }
+
+    /// A row that leaves the list (Find, the view, the type, Show finished, its state changing)
+    /// leaves the selection, and closes its menu and its dock; the others stay.
+    #[test]
+    fn a_row_hidden_leaves_the_selection_its_menu_and_its_dock() {
+        type Hide = (&'static str, fn(&mut App));
+        let hide: [Hide; 5] = [
+            ("Find", |a| a.find.text = "a.zip".into()),
+            ("the view", |a| {
+                a.item(2).unwrap().status = Status::Queued;
+                a.settings.saved_view = View::Active;
+            }),
+            ("the type", |a| {
+                a.item(2).unwrap().gallery = Some(crate::model::GallerySpec { limit: None });
+                a.settings.type_filter = TypeFilter::Web;
+            }),
+            ("Show finished", |a| {
+                a.item(2).unwrap().status = Status::Complete;
+                a.settings.show_finished = false;
+            }),
+            ("its state", |a| {
+                a.settings.saved_view = View::Active;
+                a.item(2).unwrap().status = Status::Complete;
+            }),
+        ];
+        for (by, hide) in hide {
+            let mut w = Win::new(three());
+            w.a.selection.apply(Pick::All, &[1, 2, 3]);
+            w.a.dock = Some(2);
+            w.a.open_popup(Popup::Item(Some(2)), pos2(300.0, 300.0));
+            hide(&mut w.a);
+            w.frame(vec![], Modifiers::NONE);
+            let left: Vec<u64> = w.a.shown_ids();
+            assert!(!left.contains(&2) && left.contains(&1), "{by}: {left:?}");
+            assert_eq!(w.a.selection.ids(), left, "{by}");
+            assert_eq!(w.a.dock, None, "{by}");
+            assert!(w.a.popup.is_none(), "{by}");
+        }
+        // Another row's dock stays.
+        let mut w = Win::new(three());
+        w.a.dock = Some(1);
+        w.a.find.text = "a.zip".into();
+        w.frame(vec![], Modifiers::NONE);
+        assert_eq!(w.a.dock, Some(1));
+    }
+
+    /// F6 reaches the toolbar and the title bar, whose arrows and Enter then work; on Options'
+    /// page, which the toolbar opens, they don't.
+    #[test]
+    fn f6_gives_the_toolbar_and_the_title_bar_the_keys() {
+        use crate::panes::Stop;
+        let none = Modifiers::NONE;
+        let mut w = Win::new(three());
+        w.key(Key::F6, none);
+        assert_eq!(w.a.list_stop, Stop::Title);
+        w.key(Key::ArrowRight, none);
+        w.key(Key::Enter, none);
+        assert_eq!(w.a.open_menu, Some(1), "the second menu");
+        w.a.open_menu = None;
+        w.key(Key::F6, none);
+        assert_eq!(w.a.list_stop, Stop::Toolbar);
+        // Add, Resume, Stop, Stop all, Delete, Delete completed, Options.
+        for _ in 0..6 {
+            w.key(Key::ArrowRight, none);
+        }
+        w.key(Key::Enter, none);
+        assert!(w.a.settings_page.is_some(), "Options");
+        assert!(!w.a.bar_has_keys(&w.ctx, Stop::Toolbar));
+        assert!(w.a.selection.ids().is_empty(), "the list had no keys");
+        // The search field is in the title bar: F6 goes on from there, its focus given up.
+        let mut w = Win::new(three());
+        let ctx = w.ctx.clone();
+        w.a.run(Cmd::Find, None, &ctx);
+        w.frame(vec![], none);
+        w.frame(vec![], none);
+        let find = crate::find::field_id();
+        assert!(ctx.memory(|m| m.has_focus(find)));
+        w.key(Key::F6, none);
+        assert_eq!(w.a.list_stop, Stop::Toolbar);
+        assert!(!ctx.memory(|m| m.has_focus(find)));
+    }
+
+    /// A menu as its labels, "-" a separator, a greyed item in brackets, a submenu with its own.
+    fn labels(entries: &[MenuEntry<Cmd>]) -> Vec<String> {
+        let shown = |l: &str, on: bool| if on { l.to_owned() } else { format!("[{l}]") };
+        entries
+            .iter()
+            .map(|e| match e {
+                MenuEntry::Item(l, _, on, _) | MenuEntry::Radio(l, _, on, _) => shown(l, *on),
+                MenuEntry::Sub(l, on, sub) => {
+                    format!("{}: {}", shown(l, *on), labels(sub).join(", "))
+                }
+                MenuEntry::Sep => "-".into(),
+            })
+            .collect()
+    }
+
+    fn menu(a: &App, id: u64) -> Vec<String> {
+        labels(&a.item_entries(Some(id)))
+    }
+
+    fn queues(main: &[u64]) -> Vec<Queue> {
+        let mut q = Queue::new("Main", false);
+        q.items = main.to_vec();
+        vec![q, Queue::new("Night", false), Queue::new("Sync", true)]
+    }
+
+    /// The menu on several rows, item by item: what they allow together, the commands for one
+    /// greyed, Delete for the idle ones.
+    #[test]
+    fn the_multi_row_menu_item_by_item() {
+        let mut a = app_with(vec![
+            item(1, "a.zip", Status::Stopped),
+            item(2, "b.zip", Status::Complete),
+            item(3, "c.zip", Status::Stopped),
+        ]);
+        a.queues = queues(&[]);
+        a.selection.apply(Pick::All, &[1, 2, 3]);
+        let want = |stop: &str, resume: &str, delete: [&str; 2]| {
+            [
+                stop,
+                resume,
+                "Open folder",
+                "-",
+                "Add to queue: Main, Night, Sync",
+                "Copy address",
+                "-",
+                "[Open]",
+                "[Open with...]",
+                "Move/Rename... (Ctrl-M)",
+                "[Redownload]",
+                "[Verify checksum...]",
+                "Extract",
+                "[Refresh download address...]",
+                "[Properties]",
+                "-",
+                delete[0],
+                delete[1],
+            ]
+            .map(str::to_owned)
+        };
+        assert_eq!(
+            menu(&a, 2),
+            want("[Stop]", "Resume", ["Delete", "Delete with files"])
+        );
+        // One of them runs: Stop too; Delete stays for the others.
+        a.start(3, Show::None);
+        assert_eq!(
+            menu(&a, 2),
+            want("Stop", "Resume", ["Delete", "Delete with files"])
+        );
+        // All of them run: nothing to resume or delete.
+        a.start(1, Show::None);
+        a.selection.apply(Pick::All, &[1, 3]);
+        let all = menu(&a, 1);
+        assert_eq!(all[..2], ["Stop", "[Resume]"]);
+        assert_eq!(all[all.len() - 2..], ["[Delete]", "[Delete with files]"]);
+        // Torrents only: no address to copy.
+        let a_torrents = {
+            let mut a = app_with(vec![
+                torrent(1, "a", Status::Stopped),
+                torrent(2, "b", Status::Stopped),
+            ]);
+            a.selection.apply(Pick::All, &[1, 2]);
+            menu(&a, 1)
+        };
+        assert!(a_torrents.contains(&"[Copy address]".to_owned()));
+    }
+
+    /// A menu's command acts on the whole selection from a row inside it, on its own row from one
+    /// outside; a hover command on its own row only.
+    #[test]
+    fn a_row_in_the_selection_acts_for_all_of_it() {
+        let ctx = egui::Context::default();
+        let mut a = app_with(three());
+        a.queues = queues(&[1, 2, 3]);
+        a.selection.apply(Pick::All, &[1, 2]);
+        assert!(
+            menu(&a, 3).contains(&"Properties".to_owned()),
+            "outside: one"
+        );
+        assert!(
+            menu(&a, 2).contains(&"[Properties]".to_owned()),
+            "inside: two"
+        );
+        a.run(Cmd::RemoveFromQueue, Some(3), &ctx);
+        assert_eq!(a.queues[0].items, [1, 2], "outside: that row");
+        a.run(Cmd::RemoveFromQueue, Some(2), &ctx);
+        assert!(a.queues[0].items.is_empty(), "inside: all of them");
+        a.queues = queues(&[1, 2, 3]);
+        a.one_row = true;
+        a.run(Cmd::RemoveFromQueue, Some(2), &ctx);
+        assert_eq!(a.queues[0].items, [1, 3], "a hover command: its own");
+        a.run(Cmd::RemoveFromQueue, Some(1), &ctx);
+        assert_eq!(a.queues[0].items, [3], "only that once");
+    }
+
+    /// Delete and Shift+Delete by their keys: one running download, or only running ones, are
+    /// refused and said; of several, the idle ones go; a finished torrent can go.
+    #[test]
+    fn delete_keys_take_the_idle_rows_only() {
+        for (shift, files) in [(Modifiers::NONE, false), (Modifiers::SHIFT, true)] {
+            let mut w = Win::new(vec![
+                item(1, "a.zip", Status::Stopped),
+                item(2, "b.zip", Status::Stopped),
+                torrent(3, "c", Status::Complete),
+            ]);
+            w.a.start(1, Show::None);
+            w.a.start(2, Show::None);
+            let said = |w: &Win| w.a.strip_note.as_ref().map(|n| n.0.clone());
+            w.a.selection.set(1);
+            w.key(Key::Delete, shift);
+            assert!(w.a.confirm_delete.is_none(), "nothing to ask about");
+            assert_eq!(said(&w).as_deref(), Some("Stop it first"));
+            w.a.selection.apply(Pick::All, &[1, 2]);
+            w.key(Key::Delete, shift);
+            assert!(w.a.confirm_delete.is_none());
+            assert_eq!(said(&w).as_deref(), Some("Stop them first"));
+            w.a.selection.apply(Pick::All, &[1, 2, 3]);
+            w.key(Key::Delete, shift);
+            let ask = w.a.confirm_delete.take().expect("asked");
+            assert_eq!((ask.ids.clone(), ask.kept, ask.files), (vec![3], 2, files));
+        }
+    }
+
+    /// The queue items by membership: Add to queue for a row in none, Move to and Remove from
+    /// queue for one in a queue (without that queue); a finished one goes only to
+    /// synchronization queues, by the command too. No New queue...
+    #[test]
+    fn the_queue_items_follow_membership() {
+        let ctx = egui::Context::default();
+        let mut a = app_with(vec![
+            item(1, "a.zip", Status::Stopped),
+            item(2, "b.zip", Status::Queued),
+            item(3, "c.zip", Status::Complete),
+        ]);
+        a.queues = queues(&[2]);
+        let queue = |a: &App, id| {
+            menu(a, id)
+                .into_iter()
+                .filter(|l| l.contains("queue"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(queue(&a, 1), ["Add to queue: Main, Night, Sync"]);
+        assert_eq!(
+            queue(&a, 2),
+            ["Move to queue: Night, Sync", "Remove from queue"]
+        );
+        assert_eq!(queue(&a, 3), ["Add to queue: Sync"]);
+        a.selection.apply(Pick::All, &[1, 2, 3]);
+        // Some in a queue, some in none: both, each for its own rows.
+        assert_eq!(
+            queue(&a, 1),
+            [
+                "Move to queue: Night, Sync",
+                "Remove from queue",
+                "Add to queue: Main, Night, Sync"
+            ]
+        );
+        a.run(Cmd::AddToQueue(1), None, &ctx);
+        assert_eq!(a.queues[1].items, [1], "the finished one stays out");
+        assert_eq!(a.queues[0].items, [2], "Add leaves the queued one");
+        a.run(Cmd::MoveToQueue(2), None, &ctx);
+        assert_eq!(a.queues[2].items, [1, 2], "Move leaves the one in none");
+        assert!(a.queues[0].items.is_empty() && a.queues[1].items.is_empty());
+        a.run(Cmd::AddToQueue(2), None, &ctx);
+        assert_eq!(a.queues[2].items, [1, 2, 3]);
+    }
+
+    /// Start sharing: only for a finished torrent stopped by hand, while Keep sharing is on.
+    #[test]
+    fn start_sharing_is_for_a_torrent_stopped_by_hand() {
+        for (status, keep, by_hand) in [
+            (Status::Complete, true, true),
+            (Status::Complete, true, false),
+            (Status::Complete, false, true),
+            (Status::Stopped, true, true),
+        ] {
+            let mut a = app_with(vec![
+                torrent(1, "a", status),
+                item(2, "b.zip", Status::Complete),
+            ]);
+            a.settings.torrent_keep_sharing = keep;
+            a.settings.torrent_unshared = by_hand.then(|| HASH.to_owned()).into_iter().collect();
+            let want = status == Status::Complete && keep && by_hand;
+            let has = |a: &App| menu(a, 1).contains(&"Start sharing".to_owned());
+            assert_eq!(has(&a), want, "{status:?} {keep} {by_hand}");
+            a.selection.apply(Pick::All, &[1, 2]);
+            assert_eq!(has(&a), want, "several: {status:?} {keep} {by_hand}");
+        }
+    }
+
+    /// A finished gallery keeps Resume after its first command; an ordinary finished download
+    /// has none.
+    #[test]
+    fn a_finished_gallery_can_resume() {
+        let mut gallery = item(1, "a", Status::Complete);
+        gallery.gallery = Some(crate::model::GallerySpec { limit: None });
+        let mut a = app_with(vec![gallery, item(2, "b.zip", Status::Complete)]);
+        a.main_files.insert(1, views::MainFile::Main);
+        a.main_files.insert(2, views::MainFile::Main);
+        assert_eq!(menu(&a, 1)[..2], ["Open", "Resume"]);
+        assert!(!menu(&a, 2).iter().any(|l| l == "Resume"));
+        // Without a main file: the folder first, and once.
+        a.main_files.insert(1, views::MainFile::FolderOnly);
+        assert_eq!(menu(&a, 1)[..3], ["Open folder", "Resume", "-"]);
+        a.main_files
+            .insert(2, views::MainFile::Gone("moved".into()));
+        assert_eq!(menu(&a, 2)[..3], ["Open folder", "[Open]", "-"]);
+    }
+
+    /// Refresh download address... where the old menu had it (stopped, waiting, failed), first
+    /// for an expired link; an error's own command comes first, Retry after it.
+    #[test]
+    fn refresh_address_and_retry_by_state() {
+        const REFRESH: &str = "Refresh download address...";
+        let mut a = app_with(vec![
+            item(1, "a.zip", Status::Stopped),
+            item(2, "b.zip", Status::Queued),
+            item(3, "c.zip", Status::Error),
+            failed(4, "d.zip", mdm_engine::Error::LinkExpired),
+            failed(5, "e.zip", mdm_engine::Error::GotWebPage),
+            item(6, "f.zip", Status::Complete),
+            item(7, "g.zip", Status::Stopped),
+        ]);
+        a.start(7, Show::None);
+        let first = [
+            "Resume",
+            "Resume",
+            "Retry",
+            REFRESH,
+            "Open in browser",
+            "Open",
+            "Stop",
+        ];
+        for (id, first) in (1..).zip(first) {
+            let m = menu(&a, id);
+            assert_eq!(m[0], first, "{id}");
+            let refresh = m.iter().filter(|l| *l == REFRESH).count();
+            assert_eq!(refresh, usize::from(id <= 5), "{id}: once, or not at all");
+            assert_eq!(m[1] == "Retry", id == 4 || id == 5, "{id}");
+        }
+    }
+
+    /// Stop on downloads whose server can't resume asks first and stops none until answered:
+    /// Keep downloading stops only the others, Stop anyway all of them. Without one of them it
+    /// doesn't ask.
+    #[test]
+    fn stop_asks_when_the_server_cant_resume() {
+        let ctx = egui::Context::default();
+        for (anyway, want) in [(false, vec![2]), (true, vec![1, 2, 3])] {
+            let mut a = app_with(three());
+            for id in 1..=3 {
+                a.start(id, Show::None);
+            }
+            a.item(1).unwrap().resumable = Some(false);
+            a.item(3).unwrap().resumable = Some(false);
+            a.selection.apply(Pick::All, &[1, 2, 3]);
+            a.run(Cmd::Stop, None, &ctx);
+            let (ask, rest, _) = a.confirm_stop.as_ref().expect("asked");
+            assert_eq!((&ask[..], &rest[..]), (&[1, 3][..], &[2][..]));
+            assert!(a.stopped_by_hand.is_empty(), "none before the answer");
+            a.stop_answered(anyway);
+            assert!(a.confirm_stop.is_none());
+            let mut stopped: Vec<u64> = a.stopped_by_hand.iter().copied().collect();
+            stopped.sort_unstable();
+            assert_eq!(stopped, want, "anyway: {anyway}");
+        }
+        let mut a = app_with(three());
+        a.start(2, Show::None);
+        a.run(Cmd::Stop, Some(2), &ctx);
+        assert!(a.confirm_stop.is_none() && a.stopped_by_hand.contains(&2));
+    }
+
+    /// A category deleted from Save to stays deleted after the page's Save, which keeps its other
+    /// unsaved edits; its downloads go to General, or off the list when that is chosen.
+    #[test]
+    fn a_category_deleted_from_save_to_stays_deleted() {
+        const ID: u32 = 987_654_322;
+        let ctx = egui::Context::default();
+        for remove in [false, true] {
+            // Given after the load, which puts a category it does not know in General.
+            let mut a = app_with(vec![item(1, "a.xyz", Status::Stopped)]);
+            a.items[0].category = Category::Custom(ID);
+            a.settings.custom_categories.push(model::CustomCategory {
+                id: ID,
+                name: "Rows test".into(),
+                types: "xyz".into(),
+                folder: None,
+            });
+            a.show_named("options:saveto", &ctx);
+            let finished = a.settings.show_finished;
+            let p = a.settings_page.as_mut().expect("the page");
+            let mut draft = p.options.result();
+            draft.show_finished = !finished;
+            p.options.set_draft(draft);
+            a.delete_category(Category::Custom(ID), remove);
+            let p = a.settings_page.as_mut().expect("the page");
+            let edited = p.options.result();
+            let mut draft = edited.clone();
+            draft.show_finished = finished;
+            p.options.set_draft(draft);
+            assert!(!p.options.dirty(), "the deletion isn't an edit");
+            p.options.set_draft(edited);
+            a.settings_page_event(crate::settingspage::PageEvent::Save);
+            let kept = a.settings.custom_categories.iter().any(|c| c.id == ID);
+            assert!(!kept, "Save doesn't bring it back");
+            assert_eq!(a.settings.show_finished, !finished, "the other edit");
+            let left: Vec<Category> = a.items.iter().map(|i| i.category).collect();
+            let want: &[Category] = if remove { &[] } else { &[Category::General] };
+            assert_eq!(left, want);
+        }
     }
 }

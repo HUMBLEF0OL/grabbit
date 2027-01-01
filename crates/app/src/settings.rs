@@ -79,8 +79,6 @@ pub struct Settings {
     pub many_connections: bool,
     /// Show the "Download complete" dialog (Options → Downloads).
     pub show_complete: bool,
-    /// List right-click → On Double click: Open (true) or Properties (IDM default).
-    pub double_click_open: bool,
     /// Ask before deleting downloads ("Don't show this dialog again" clears it). Off, Delete only
     /// takes downloads off the list: deleting files from the disk always asks (upstream #1563).
     ///
@@ -89,18 +87,23 @@ pub struct Settings {
     /// `delete_files_too`, which made every later delete (and, with this off, one never asked)
     /// take the finished files too; that key is no longer read, and goes with the next save.
     pub confirm_delete: bool,
-    /// The Categories pane's width (plan 05b: 224 by default, the mockup's), dragged with the
-    /// splitter. IDM's layout's own (`categories_width`) is read no more since plan 05.5c.
-    pub graphite_categories_width: u32,
     /// The main window as last left: position and size (x, y, width, height, in points at 100 %
     /// interface size: the system's own logical pixels), and maximized.
     pub window: Option<[i32; 4]>,
     pub window_maximized: bool,
-    /// The Categories pane shown, its branches open (All, Unfinished, Finished, Queues),
-    /// and the node last shown.
-    pub show_categories: bool,
-    pub branches: [bool; 4],
-    pub view: Option<crate::app::View>,
+    /// The list's view tab as last left (plan 14a; `view`, a node of the Categories tree, before,
+    /// is no longer read). Kept while it can't show (Sharing with nothing sharing).
+    pub saved_view: crate::views::View,
+    /// The list's Type menu: All types, Web files, Videos, Torrents.
+    pub type_filter: crate::views::TypeFilter,
+    /// The list's sort: its column and direction (Added, newest first, by default).
+    pub list_sort: crate::views::ListSort,
+    /// Display options → Rows: Comfortable or Compact.
+    pub row_density: crate::views::Density,
+    /// Display options → Columns: Transfer rate, Time left, Size, Added shown.
+    pub list_columns: crate::views::ListColumns,
+    /// Display options → Show finished downloads (on: All and the counts take them in).
+    pub show_finished: bool,
     /// View → Paste bar (plan 06): the address band under the toolbar. On by default, for
     /// existing lists too.
     pub show_paste_bar: bool,
@@ -397,14 +400,15 @@ impl Default for Settings {
             max_connections: 8,
             many_connections: false,
             show_complete: true,
-            double_click_open: false,
             confirm_delete: true,
-            graphite_categories_width: 224,
             window: None,
             window_maximized: false,
-            show_categories: true,
-            branches: [true, false, false, false],
-            view: None,
+            saved_view: crate::views::View::All,
+            type_filter: crate::views::TypeFilter::All,
+            list_sort: crate::views::ListSort::default(),
+            row_density: crate::views::Density::Comfortable,
+            list_columns: crate::views::ListColumns::default(),
+            show_finished: true,
             show_paste_bar: true,
             add_ask_where: true,
             show_details: false,
@@ -647,8 +651,8 @@ impl Settings {
     }
 
     /// `live` with the settings a dialog changed (`from` → `to`) put in, field by field: what
-    /// changed elsewhere while it was open (the toolbar's Speed Limiter, Torrent settings, the
-    /// Categories pane) is kept, not reverted to the copy the dialog started from.
+    /// changed elsewhere while it was open (the toolbar's Speed Limiter, Torrent settings,
+    /// a category deleted) is kept, not reverted to the copy the dialog started from.
     pub fn merge_changes(live: &Settings, from: &Settings, to: &Settings) -> Settings {
         let value = |s: &Settings| serde_json::to_value(s).unwrap_or_default();
         let (mut out, before, after) = (value(live), value(from), value(to));
@@ -1539,15 +1543,15 @@ mod tests {
                 0..=keys_before_plan_06().len(),
             ),
             max_connections in 1u32..=128,
-            show_categories in proptest::prelude::any::<bool>(),
-            categories_width in proptest::prelude::any::<u32>(),
+            show_finished in proptest::prelude::any::<bool>(),
+            confirm_delete in proptest::prelude::any::<bool>(),
             theme in "[a-z]{0,8}",
             unknown in proptest::prelude::any::<bool>(),
         ) {
             let source = Settings {
                 max_connections,
-                show_categories,
-                graphite_categories_width: categories_width,
+                show_finished,
+                confirm_delete,
                 theme,
                 ..Settings::default()
             };
@@ -1569,11 +1573,11 @@ mod tests {
             if has("max_connections") {
                 proptest::prop_assert_eq!(back.max_connections, max_connections);
             }
-            if has("show_categories") {
-                proptest::prop_assert_eq!(back.show_categories, show_categories);
+            if has("show_finished") {
+                proptest::prop_assert_eq!(back.show_finished, show_finished);
             }
-            if has("graphite_categories_width") {
-                proptest::prop_assert_eq!(back.graphite_categories_width, categories_width);
+            if has("confirm_delete") {
+                proptest::prop_assert_eq!(back.confirm_delete, confirm_delete);
             }
             if has("theme") {
                 proptest::prop_assert_eq!(&back.theme, &source.theme);
