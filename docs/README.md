@@ -1,6 +1,6 @@
 # Grabbit — documentation
 
-Grabbit is a free download manager for Windows 10 and 11. It is laid out the way Internet Download Manager users expect: a toolbar, categories on the left, one list of downloads and a browser extension that hands downloads to it.
+Grabbit is a free download manager for Windows 10 and 11. It is laid out the way Internet Download Manager users expect: a toolbar, one list of downloads with tabs above it and a browser extension that hands downloads to it.
 
 These pages explain each part of the program. The tutorials walk through the things people do most, one task each.
 

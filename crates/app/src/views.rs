@@ -433,6 +433,8 @@ pub struct SortKey {
 pub fn shown_rate(i: &Item, state: State) -> Option<f64> {
     match state {
         State::Sharing => i.torrent.as_ref().map(|t| t.up_speed).filter(|r| *r > 0.0),
+        // What it checks was there already: nothing comes.
+        State::Checking => None,
         _ if i.live.is_some() && !i.past_last_byte() => Some(i.rate()).filter(|r| *r > 0.0),
         _ => None,
     }
@@ -442,7 +444,8 @@ pub fn shown_rate(i: &Item, state: State) -> Option<f64> {
 pub fn seconds_left(i: &Item) -> Option<f64> {
     let total = i.size?;
     let rate = i.rate();
-    (i.status == Status::Downloading && rate > 1.0 && !i.past_last_byte())
+    let coming = !i.past_last_byte() && i.torrent_checking().is_none();
+    (i.status == Status::Downloading && rate > 1.0 && coming)
         .then(|| total.saturating_sub(i.downloaded) as f64 / rate)
 }
 
@@ -584,7 +587,12 @@ pub fn pill(running: &[(f64, Option<f64>)], narrow: bool) -> Pill {
 /// Stop asks first (Keep downloading, Stop anyway): a running file download whose server can't
 /// resume (as the progress window's `stop_asks_first`).
 pub fn cant_resume(i: &Item) -> bool {
-    i.live.is_some() && i.resumable == Some(false) && i.torrent.is_none()
+    i.live.is_some()
+        && i.resumable == Some(false)
+        && i.torrent.is_none()
+        && i.live_state().is_none()
+        && i.finishing(false).is_none()
+        && !i.past_last_byte()
 }
 
 /// What the Done window's background look found for a finished download (plan 14a's main-file

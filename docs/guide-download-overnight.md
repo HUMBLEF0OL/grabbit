@@ -17,7 +17,7 @@ For downloads already in the list:
 1. Select them (**Ctrl+click** for several).
 2. Right-click and choose **Add to queue → Main download queue**.
 
-The **Q** column now shows a queue icon for each of them.
+Once one waits for its turn, its row's note names the queue.
 
 ![Download file info with Later ringed](images/help/overnight-later.webp)
 *Later puts it in a queue instead of starting it.*
@@ -55,7 +55,7 @@ Back on the **Schedule** tab:
 2. Leave Grabbit running. Closing the main window is fine: Grabbit keeps going in the tray. Don't use **Tasks → Exit**.
 3. Make sure the computer doesn't go to sleep before the start time.
 
-At the start time the queue starts on its own. In the morning, the finished files are under **Finished** in the categories.
+At the start time the queue starts on its own. In the morning, the finished files are under the **Finished** tab.
 
 ## Next steps
 

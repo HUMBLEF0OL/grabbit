@@ -9,7 +9,7 @@
 //! - [`submit`]: what a submit does to the field, and the address it hands on.
 //! - [`ctrl_v`]: whether this frame's Ctrl+V is the paste bar's, and its text.
 //! - [`Stop`], [`next_stop`], [`current_stop`], [`tab_keys`]: the main window's Tab rotation
-//!   between the paste field, the Categories tree and the download list.
+//!   and F6 between the paste bar, the list pane's stops, the title bar and the toolbar.
 //! - [`segment_cells`]: the details pane's 8 segment cells, from the byte ranges that have come.
 //! - [`details_width`]: the details pane's drawn width, its saved width limited (D11).
 //! - [`DetailsView`], [`OneDownload`], [`Primary`], [`DetailsAction`]: what the details pane
@@ -236,6 +236,10 @@ pub enum Stop {
     List,
     /// The selection bar, while two or more rows are selected (one stop, arrows move).
     Bar,
+    /// The title bar's menus (F6 only, not in the Tab order; arrows move).
+    Title,
+    /// The toolbar (F6 only, not in the Tab order; arrows move).
+    Toolbar,
 }
 
 /// The stops in Tab order.
@@ -260,11 +264,13 @@ fn stop_shown(s: Stop, paste: bool, bar: bool) -> bool {
 }
 
 /// The next Tab stop from `from` (`back`: Shift+Tab) among the shown ones, in [`ORDER`] round;
-/// a hidden stop is skipped.
+/// a hidden stop is skipped. The title bar and the toolbar are above them all: Tab goes on to
+/// the first, Shift+Tab to the last.
 pub fn next_stop(from: Stop, back: bool, paste: bool, bar: bool) -> Option<Stop> {
-    let at = ORDER.iter().position(|s| *s == from)?;
     let n = ORDER.len();
-    (1..n)
+    let above = if back { 0 } else { n - 1 };
+    let at = ORDER.iter().position(|s| *s == from).unwrap_or(above);
+    (1..=n)
         .map(|step| {
             if back {
                 (at + n - step) % n
@@ -276,10 +282,17 @@ pub fn next_stop(from: Stop, back: bool, paste: bool, bar: bool) -> Option<Stop>
         .find(|s| stop_shown(*s, paste, bar))
 }
 
-/// F6's parts, round: the paste bar, the list pane's header (its view tabs), the list, the
-/// selection bar (from 14c the dock); a part that isn't shown is skipped. The toolbar and the
-/// title bar take no keys of their own yet, so F6 doesn't stop there.
-pub const REGIONS: [Stop; 4] = [Stop::Paste, Stop::Header, Stop::List, Stop::Bar];
+/// F6's parts, round: the toolbar, the paste bar, the list pane's header (its view tabs), the
+/// list, the selection bar (from 14c the dock), the title bar; a part that isn't shown is
+/// skipped.
+pub const REGIONS: [Stop; 6] = [
+    Stop::Toolbar,
+    Stop::Paste,
+    Stop::Header,
+    Stop::List,
+    Stop::Bar,
+    Stop::Title,
+];
 
 /// The part `s` belongs to for F6: Type, Display options and the Sort toolbar are the header's.
 fn region_of(s: Stop) -> Stop {
@@ -294,7 +307,7 @@ pub fn next_region(from: Stop, back: bool, paste: bool, bar: bool) -> Stop {
     let at = REGIONS
         .iter()
         .position(|s| *s == region_of(from))
-        .unwrap_or(2);
+        .unwrap_or(0);
     let n = REGIONS.len();
     (1..=n)
         .map(|step| {
@@ -373,7 +386,9 @@ pub fn tab_keys(ctx: &egui::Context, st: &mut PasteBar, s: TabState, from: Stop)
         cancel();
         return None;
     }
-    if focused.is_some_and(|id| id != field) {
+    // F6 leaves the search field too (in the title bar); its Tab stays egui's.
+    let find = focused == Some(crate::find::field_id()) && !s.menu_open && !s.filter_open;
+    if focused.is_some_and(|id| id != field) && !find {
         return None;
     }
     if s.menu_open || st.list_open {
@@ -387,13 +402,14 @@ pub fn tab_keys(ctx: &egui::Context, st: &mut PasteBar, s: TabState, from: Stop)
     }
     let (tab, back, f6, f6_back) = ctx.input_mut(|i| {
         // Shift first: the plain pattern (no modifiers) matches Shift too.
-        let back = i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
-        let fwd = i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
+        let back = !find && i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
+        let fwd = !find && i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
         let f6_back = i.consume_key(egui::Modifiers::SHIFT, egui::Key::F6);
         let f6 = i.consume_key(egui::Modifiers::NONE, egui::Key::F6);
         (fwd || back, back, f6 || f6_back, f6_back)
     });
     let to = if f6 {
+        let from = if find { Stop::Title } else { from };
         next_region(from, f6_back, s.paste, s.bar)
     } else if tab {
         next_stop(from, back, s.paste, s.bar)?
@@ -401,6 +417,9 @@ pub fn tab_keys(ctx: &egui::Context, st: &mut PasteBar, s: TabState, from: Stop)
         return None;
     };
     cancel();
+    if find {
+        ctx.memory_mut(|m| m.surrender_focus(crate::find::field_id()));
+    }
     match to {
         Stop::Paste => st.focus_next = true,
         _ => st.leave(ctx),
@@ -806,9 +825,9 @@ pub enum DetailsAction {
     RefreshAddress,
 }
 
-/// Open folder has a folder to open (plan 12b, C4: the row menu's rule, the Details pane's
-/// too): the download is finished, or a torrent, whose folder is there while it downloads
-/// (#354).
+/// The Details pane's Open folder has a folder to open (plan 12b, C4; the row menu always
+/// offers it, and the pane goes in 14c): the download is finished, or a torrent, whose folder
+/// is there while it downloads (#354).
 pub fn can_open_folder(item: &Item) -> bool {
     item.status == Status::Complete || item.torrent.is_some()
 }
@@ -978,8 +997,7 @@ pub fn done_ranges(item: &Item) -> Vec<(u64, u64)> {
 /// The rows (Requirement 12.3): Status always; Transfer rate while it runs (the list's
 /// column); Time left while it runs and is known; Can resume while known ("Yes" /
 /// "No"); Save to (the folder, as the progress window writes it); the Address; Queue in a
-/// queue (its name as the Categories tree shows it); Last Try Date when it was tried (the
-/// list's column).
+/// queue (its name); Last Try Date when it was tried (the list's column).
 pub fn one_download(item: &Item, live_rate: Option<f64>, queue: Option<&str>) -> OneDownload {
     let running = live_rate.is_some();
     let save_to = item
@@ -1057,7 +1075,7 @@ const PANE_BUTTON_GAP: f32 = 6.0;
 
 /// Where the details pane's buttons go in its English rect `rc`, at its bottom: the primary
 /// (Resume or Stop) and Open folder side by side, Show progress window under them across both.
-fn details_buttons(rc: Rect) -> [Rect; 3] {
+pub(crate) fn details_buttons(rc: Rect) -> [Rect; 3] {
     let (l, r) = (rc.left() + 1.0 + PANE_PAD, rc.right() - PANE_PAD);
     let low = rc.bottom() - PANE_PAD - PANE_BUTTON_H;
     let high = low - PANE_BUTTON_GAP - PANE_BUTTON_H;
@@ -2135,8 +2153,9 @@ mod tests {
         }
     }
 
-    /// F6 goes round the parts: paste bar, header, list, selection bar; from Type, Display
-    /// options or Sort it goes on from the header; hidden parts are skipped.
+    /// F6 goes round the parts: toolbar, paste bar, header, list, selection bar, title bar; from
+    /// Type, Display options or Sort it goes on from the header; hidden parts are skipped. Tab
+    /// from the two bars goes to the first stop, Shift+Tab to the last.
     #[test]
     fn f6_goes_round_the_parts() {
         use Stop::*;
@@ -2144,9 +2163,19 @@ mod tests {
         assert_eq!(next_region(Header, false, true, true), List);
         assert_eq!(next_region(Sort, false, true, true), List);
         assert_eq!(next_region(List, false, true, true), Bar);
-        assert_eq!(next_region(Bar, false, true, true), Paste);
-        assert_eq!(next_region(List, false, false, false), Header);
-        assert_eq!(next_region(Header, true, false, false), List);
+        assert_eq!(next_region(Bar, false, true, true), Title);
+        assert_eq!(next_region(Title, false, true, true), Toolbar);
+        assert_eq!(next_region(Toolbar, false, true, true), Paste);
+        assert_eq!(next_region(List, false, false, false), Title);
+        assert_eq!(next_region(Toolbar, false, false, false), Header);
+        assert_eq!(next_region(Header, true, false, false), Toolbar);
+        assert_eq!(next_region(Toolbar, true, false, false), Title);
+        for above in [Title, Toolbar] {
+            assert_eq!(next_stop(above, false, true, true), Some(Paste));
+            assert_eq!(next_stop(above, false, false, false), Some(Header));
+            assert_eq!(next_stop(above, true, true, true), Some(Bar));
+            assert_eq!(next_stop(above, true, true, false), Some(List));
+        }
         assert_eq!(next_region(Type, true, true, false), Paste);
     }
     /// The main window's parts that take the keys, as `App::paint` has them.
@@ -2289,12 +2318,14 @@ mod tests {
         assert_eq!(window(&ctx, &mut win, shift_tab, true), Some(Stop::Bar));
         assert_eq!(
             window(&ctx, &mut win, vec![press(egui::Key::F6)], true),
-            Some(Stop::Header)
+            Some(Stop::Title)
         );
-        assert_eq!(
-            window(&ctx, &mut win, vec![press(egui::Key::F6)], true),
-            Some(Stop::List)
-        );
+        for to in [Stop::Toolbar, Stop::Header, Stop::List] {
+            assert_eq!(
+                window(&ctx, &mut win, vec![press(egui::Key::F6)], true),
+                Some(to)
+            );
+        }
         let focused = |ctx: &egui::Context| ctx.memory(|m| m.focused());
         // A menu open: no move.
         win.s = TabState {
@@ -2506,7 +2537,7 @@ mod tests {
         assert_eq!(details_width(199, 1240.0, 224.0), 200.0);
         assert_eq!(details_width(100_000, 1240.0, 224.0), 620.0);
         assert_eq!(details_width(u32::MAX, 1240.0, 224.0), 620.0);
-        // A wide Categories pane: the list keeps 200, so the bound is 1000 - 500 - 200 = 300.
+        // A list that starts far in: it keeps 200, so the bound is 1000 - 500 - 200 = 300.
         assert_eq!(details_width(400, 1000.0, 500.0), 300.0);
     }
 

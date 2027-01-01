@@ -39,6 +39,7 @@ See [Browser integration](browser-integration.md).
 
 - **Category** — choose a category to see and change its settings below.
 - **New** — make your own category. **Edit...** changes the selected one: its name, file types and folder. The built-in categories (Compressed, Documents, Music, Programs, Video) can be renamed, given other file types and deleted like your own; a renamed one keeps its folder. General and Torrents change only their folder.
+- **Delete** — removes the selected category (not General or Torrents). Grabbit asks whether its downloads move to General or leave the list; their files stay where they are.
 - **Restore the built-in categories** — brings the built-in categories back as they came, after you renamed, retyped or deleted them.
 - **Automatically put in "…" category the following file types** — the file types that go to this category.
 - **Default download folder for "…" category** — the category's folder. Type a path or click the browse button (**…**) after it.

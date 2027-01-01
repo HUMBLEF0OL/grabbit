@@ -34,7 +34,8 @@ A dot on the funnel means a choice other than the defaults is set; **Clear all**
 - Click a column title to sort: **Added** for the newest, **Size** for the biggest, **Name** for A to Z. Click again to reverse.
 - With the list selected, type the first letters of a name to jump straight to it.
 
-When **F3** finds a match the tab or the type hides, the list goes to **All** and **All types** to show it.
+When **F3** finds a match the tab or the type hides, the list goes to **All** and **All types** to show it (to **Finished** when finished downloads are hidden).
+
 ## Next steps
 
 - [The download list in detail →](download-list.md)

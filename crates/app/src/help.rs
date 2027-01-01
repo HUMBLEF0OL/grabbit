@@ -966,12 +966,9 @@ const SHORTCUTS: [(&str, &str); 29] = [
     ("Shift+F10", "Open the selected download's menu"),
     (
         "Tab",
-        "Move between the paste bar, the categories and the download list",
+        "Move between the paste bar, the list's controls and the list",
     ),
-    (
-        "Shift+F10 / Menu",
-        "In the categories: the selected category's menu",
-    ),
+    ("F6 / Shift+F6", "The next / previous part of the window"),
     ("Esc", "Close a menu or dialog"),
     // View → Interface size (#262), in every window.
     (

@@ -651,8 +651,8 @@ impl Settings {
     }
 
     /// `live` with the settings a dialog changed (`from` → `to`) put in, field by field: what
-    /// changed elsewhere while it was open (the toolbar's Speed Limiter, Torrent settings, the
-    /// Categories pane) is kept, not reverted to the copy the dialog started from.
+    /// changed elsewhere while it was open (the toolbar's Speed Limiter, Torrent settings,
+    /// a category deleted) is kept, not reverted to the copy the dialog started from.
     pub fn merge_changes(live: &Settings, from: &Settings, to: &Settings) -> Settings {
         let value = |s: &Settings| serde_json::to_value(s).unwrap_or_default();
         let (mut out, before, after) = (value(live), value(from), value(to));

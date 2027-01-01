@@ -11,7 +11,7 @@ Grabbit comes with two queues:
 - **Main download queue** — where **Later**, batch downloads and imported lists go. A download leaves it when it is finished.
 - **Synchronization queue** — finished downloads stay in it instead of leaving. It is the only queue that takes finished downloads.
 
-You can add your own queues in the Scheduler, or with **New queue...** in a download's right-click menu.
+You can add your own queues in the Scheduler, with **New queue...**.
 
 ### Put downloads in a queue
 

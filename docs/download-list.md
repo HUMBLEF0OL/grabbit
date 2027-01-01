@@ -66,6 +66,7 @@ Categories are set in **Options → Save to**:
 - **Delete** — remove a category, your own or a built-in one (not General or Torrents). Grabbit asks what happens to its downloads: **Move its downloads to General**, or **Remove its downloads from the list** (a download that is running moves to General instead). Their files stay where they are either way. From then on, files of its types go to another category that has them, or to General.
 
 To bring the built-in categories back as they came, with their names, file types and folders, use **Options → Save to → Restore the built-in categories**. Your own categories, General and Torrents stay as they are.
+
 ## Dropping links and files
 
 Drag a link from a browser (or a page's text with links in it) onto the list to add it: one
@@ -78,7 +79,7 @@ and **Delete completed**.
 
 ## Opening a download
 
-- A click on a row shows its details under the list (for now, in the **Details** pane).
+- A click on a row selects it; the **Details** pane, when it is on, shows the download.
 - **Double-click** or press **Enter**: a finished download opens its file (its folder when it has
   no one main file, or the file was moved or deleted); an unfinished one shows its progress window.
 - **Alt+Enter** always opens **Properties**.
@@ -119,11 +120,11 @@ Stopping a download whose server can't resume asks first: **Keep downloading** o
 
 The pane shows the download's icon and name, how far it is, and 8 cells that fill as each eighth of the file comes in. While it runs, and after it stopped in this session, the cells say how many connections it has (a video or a torrent shows none). When its size is known, they also say how much of it has come, for example 57.96 MB of 92.00 MB. Below them come **Status**, **Transfer rate** and **Time left** (while it runs), **Can resume**, **Save to**, **Address** (never with its password), **Queue** and **Last try date**, each when it has a value. The figures change as the download runs.
 
-Its buttons are **Resume** or **Stop**, **Open folder** (greyed until the download is finished, as in the right-click menu; a torrent's folder is there while it downloads) and **Show progress window** (greyed for a finished download). A download that failed because its link expired, or because the server refused it (403) or says it is gone (410), also gets **Refresh download address...** above them: it opens the page the link came from and **Properties**, where you paste the new address.
+Its buttons are **Resume** or **Stop**, **Open folder** (greyed until the download is finished, though the right-click menu always offers it; a torrent's folder is there while it downloads) and **Show progress window** (greyed for a finished download). A download that failed because its link expired, or because the server refused it (403) or says it is gone (410), also gets **Refresh download address...** above them: it opens the page the link came from and **Properties**, where you paste the new address.
 
 With nothing selected the pane says **Select a download to see its details**; with several, how many they are and their total size.
 
-Drag the pane's edge by the list to make it wider or narrower. It is never wider than half the window, keeps the list at least 200 points wide when the window has room, and Grabbit remembers the width. The list keeps all its columns and scrolls sideways when they don't fit.
+Drag the pane's edge by the list to make it wider or narrower. It is never wider than half the window, keeps the list at least 200 points wide when the window has room, and Grabbit remembers the width. When that leaves the list narrower than 900 points, its **Size** and **Added** columns fold away.
 
 ## Verify checksum
 
@@ -141,7 +142,7 @@ Many sites publish a checksum next to the download. Right-click the download, ch
 
 ## Finding a download
 
-Type in the **Find** field in the title bar (**Ctrl+F** takes you there): the list keeps only the downloads whose name has what you typed, and the status bar says how many it shows. **Enter** or **F3** selects the next match, **Shift+F3** the one before; **Esc** clears the field. When nothing matches, the list says so and offers **Clear search**. Its funnel searches descriptions and addresses too, and shows only some statuses or sources. Step by step in [Find a download in a long list](guide-find-in-long-list.md).
+Type in the **Find** field in the title bar (**Ctrl+F** takes you there): the list keeps only the downloads whose name has what you typed, and the status bar says how many it shows. **Enter** or **F3** selects the next match, **Shift+F3** the one before; **Esc** clears the field. When nothing matches, the list says so and offers **Clear search**. Its funnel searches descriptions and addresses too; the tabs and **Type** narrow the list by state and kind. Step by step in [Find a download in a long list](guide-find-in-long-list.md).
 
 Typing the start of a name while the list has the focus jumps to the first download whose name starts with it.
 

@@ -383,8 +383,13 @@ impl OptionsDialog {
     }
 
     /// A category was deleted (Save to → Delete, its question answered): the draft drops it
-    /// too, keeping its other unsaved edits, so Save can't bring it back.
+    /// too, keeping its other unsaved edits, so Save can't bring it back; what it opened with
+    /// drops it as well, so the deletion isn't an edit to save.
     pub(crate) fn categories_from(&mut self, cat: Category, downloads: &std::path::Path) {
+        // Only the draft's are published: it may have categories not saved yet.
+        for s in [&mut self.from, &mut self.opened] {
+            crate::categories::drop_from(s, cat);
+        }
         crate::categories::delete(&mut self.s, cat, &mut []);
         let cats = Category::all();
         self.category = self.category.min(cats.len() - 1);

@@ -119,7 +119,7 @@ function Run-App([bool]$dark, [bool]$empty, [string]$more, [scriptblock]$body) {
     $main = $null
     for ($i = 0; $i -lt 60 -and -not $main; $i++) {
       Start-Sleep -Milliseconds 500
-      $main = @(Titles $app.Id | Where-Object { $_ -like "Mister Download Manager*" })[0]
+      $main = @(Titles $app.Id | Where-Object { $_ -like "Grabbit [0-9]*" })[0]
     }
     if (-not $main) { throw "no main window" }
     # The system's file icons come in the background: a first picture taken sooner missed some.
@@ -158,7 +158,8 @@ $how = @{
   "plain" = @(@(), $false); "empty" = @(@(), $false)
   "menu-0" = @(@("menu:0"), $true); "menu-1" = @(@("menu:1"), $true); "menu-2" = @(@("menu:2"), $true)
   "menu-3" = @(@("menu:3"), $true); "menu-4" = @(@("menu:4"), $true)
-  "context" = @(@("context"), $true)
+  # Twice: the first may scroll to its row in a small window, which closes a row menu.
+  "context" = @(@("context", "context"), $true)
   "blank" = @(@("context:blank"), $true)
 }
 $modes = if ($Mode) { @($Mode) } else { @("light", "dark") }

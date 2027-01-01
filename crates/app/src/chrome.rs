@@ -27,12 +27,12 @@ pub struct Layout {
     pub drop_y: f32,
     /// The status strip under the panes.
     pub strip_h: f32,
-    /// The Categories pane's frame, and the list's left edge while the pane is hidden.
+    /// The list's left edge.
     pub tree_left: f32,
-    /// The splitter between the pane and the list.
+    /// A splitter before the list (none since the Categories tree went).
     pub splitter_w: f32,
-    /// From the Categories pane's and the splitter's bottom to the strip (the list's frame
-    /// ends one row lower: its exclusive edge is `pane_gap - 1` above the strip).
+    /// From the panes' bottom to the strip (the list's frame ends one row lower: its exclusive
+    /// edge is `pane_gap - 1` above the strip).
     pub pane_gap: f32,
     /// From the list's right edge to the window's.
     pub list_right: f32,
@@ -215,7 +215,15 @@ mod a11y_tests {
         let mut nodes = Default::default();
         for _ in 0..2 {
             (nodes, _) = frame(&ctx, vec![], |ui| {
-                toolbar(ui, &Layout::GRAPHITE, Pos2::ZERO, 1240.0, &BUTTONS, None)
+                toolbar(
+                    ui,
+                    &Layout::GRAPHITE,
+                    Pos2::ZERO,
+                    1240.0,
+                    &BUTTONS,
+                    None,
+                    None,
+                )
             });
         }
         let mut want: Vec<(String, bool)> = BUTTONS
@@ -224,6 +232,53 @@ mod a11y_tests {
             .collect();
         want.sort();
         assert_eq!(named(&nodes, Role::Button), want);
+    }
+
+    /// At F6's toolbar stop (plan 14a) Enter and Space press the button that has the keys, not
+    /// a greyed one; Down opens a drop-down's menu, also a greyed one's; the toggle is last.
+    #[test]
+    fn the_toolbars_keys_press_its_button() {
+        let _fonts = crate::theme::font_tests();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let press = |at: usize, key: egui::Key| {
+            let event = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(&ctx, vec![event], |ui| {
+                toolbar(
+                    ui,
+                    &Layout::GRAPHITE,
+                    Pos2::ZERO,
+                    1240.0,
+                    &BUTTONS,
+                    details(false),
+                    Some(at),
+                )
+            })
+            .1
+        };
+        use egui::Key::{ArrowDown, Enter, Space};
+        assert!(matches!(press(4, Enter), Some(ToolbarEvent::Click(4))));
+        assert!(matches!(press(4, Space), Some(ToolbarEvent::Click(4))));
+        assert!(press(1, Enter).is_none(), "Resume is greyed");
+        assert!(press(4, ArrowDown).is_none(), "Delete has no menu");
+        assert!(matches!(
+            press(0, ArrowDown),
+            Some(ToolbarEvent::Drop(0, _))
+        ));
+        assert!(matches!(
+            press(9, ArrowDown),
+            Some(ToolbarEvent::Drop(9, _))
+        ));
+        assert!(matches!(
+            press(BUTTONS.len(), Enter),
+            Some(ToolbarEvent::Toggle)
+        ));
     }
 
     /// 04's overflow (plans/04-typeface.md): at 200 % the window is about 710 points wide, and
@@ -236,7 +291,15 @@ mod a11y_tests {
         let mut nodes = Default::default();
         for _ in 0..2 {
             (nodes, _) = frame(&ctx, vec![], |ui| {
-                toolbar(ui, &Layout::GRAPHITE, Pos2::ZERO, 710.0, &BUTTONS, None)
+                toolbar(
+                    ui,
+                    &Layout::GRAPHITE,
+                    Pos2::ZERO,
+                    710.0,
+                    &BUTTONS,
+                    None,
+                    None,
+                )
             });
         }
         let rights: Vec<f64> = nodes
@@ -296,6 +359,7 @@ mod a11y_tests {
                     1240.0,
                     &BUTTONS,
                     toggle(),
+                    None,
                 )
             });
         }
@@ -358,6 +422,7 @@ mod a11y_tests {
                 1240.0,
                 &BUTTONS,
                 details(false),
+                None,
             )
         });
         assert!(matches!(event, Some(ToolbarEvent::Toggle)));
@@ -378,7 +443,15 @@ mod a11y_tests {
         assert_eq!(plain[..], with[..10]);
         let click = click_on(&nodes, "Add");
         let (_, event) = frame(&ctx, vec![click], |ui| {
-            toolbar(ui, &Layout::GRAPHITE, Pos2::ZERO, 1240.0, &BUTTONS, None)
+            toolbar(
+                ui,
+                &Layout::GRAPHITE,
+                Pos2::ZERO,
+                1240.0,
+                &BUTTONS,
+                None,
+                None,
+            )
         });
         assert!(matches!(event, Some(ToolbarEvent::Click(0))));
     }
@@ -401,7 +474,7 @@ mod a11y_tests {
             let mut nodes = Default::default();
             for _ in 0..2 {
                 (nodes, _) = frame_wide(&ctx, ox + width, vec![], |ui| {
-                    toolbar(ui, &Layout::GRAPHITE, o, width, &BUTTONS, details(on))
+                    toolbar(ui, &Layout::GRAPHITE, o, width, &BUTTONS, details(on), None)
                 });
             }
             let buttons = toolbar_buttons(&nodes);
@@ -700,7 +773,7 @@ pub enum IconKey {
     Graphite(&'static str),
 }
 
-/// The small icons drawn by key: the icon set's (the Categories tree), Graphite's (the
+/// The small icons drawn by key: the icon set's, Graphite's (the
 /// Scheduler's queues) and the file types', which fileicons.rs draws.
 #[derive(Default)]
 pub struct ShellIcons;
@@ -2452,6 +2525,9 @@ pub fn toolbar(
     width: f32,
     buttons: &[(Icon, &str, bool)],
     toggle: Option<ToolbarToggle<'_>>,
+    // The button that has the keys (F6's toolbar stop; `buttons.len()`: the toggle): Enter or
+    // Space presses it, Down opens its menu.
+    keys: Option<usize>,
 ) -> Option<ToolbarEvent> {
     let p = ui.painter().clone();
     let c = crate::theme::colors();
@@ -2515,6 +2591,9 @@ pub fn toolbar(
     let mut x = o.x + SIDE;
     let mut event = None;
     let pointer_down = ui.input(|i| i.pointer.primary_down());
+    let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+    let pressed = keys.is_some() && (key(egui::Key::Enter) || key(egui::Key::Space));
+    let down = keys.is_some() && key(egui::Key::ArrowDown);
     for (i, (icon, label, enabled)) in buttons.iter().enumerate() {
         let full = crate::i18n::tc("toolbar", label);
         let dropdown = is_dropdown(icon);
@@ -2616,10 +2695,15 @@ pub fn toolbar(
                 s,
             );
         }
+        let has_keys = keys == Some(i);
+        if has_keys {
+            winui::focus_ring_round(&p, rc, radius);
+        }
         let on_arrow = dropdown && resp.interact_pointer_pos().is_some_and(past);
-        if resp.clicked() && (*enabled || on_arrow) {
+        let drop = has_keys && dropdown && down;
+        if (resp.clicked() && (*enabled || on_arrow)) || (has_keys && pressed && *enabled) || drop {
             // The drop-down menu's top-left: the button's start, just under it.
-            event = Some(if on_arrow {
+            event = Some(if on_arrow || drop {
                 ToolbarEvent::Drop(i, pos2(winui::mx(english.left()), top + layout.drop_y))
             } else {
                 ToolbarEvent::Click(i)
@@ -2695,7 +2779,11 @@ pub fn toolbar(
             &shown,
             c.text_secondary,
         );
-        if resp.clicked() {
+        let has_keys = keys == Some(buttons.len());
+        if has_keys {
+            winui::focus_ring_round(&p, rc, radius);
+        }
+        if resp.clicked() || (has_keys && pressed) {
             event = Some(ToolbarEvent::Toggle);
         }
     }

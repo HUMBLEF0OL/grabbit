@@ -59,7 +59,7 @@ pub struct BuiltinEdit {
     /// Its file types, as Options lists them (`MP3 FLAC`; None: the shipped ones).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub types: Option<String>,
-    /// Deleted: not in the Categories pane, Options or Download File Info, and no file goes to it.
+    /// Deleted: not in Options or Download File Info, and no file goes to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
 }
@@ -111,8 +111,7 @@ impl Category {
         Category::Torrents,
     ];
 
-    /// The named categories: the built-in ones not deleted, then the user's (as in the
-    /// Categories tree).
+    /// The named categories: the built-in ones not deleted, then the user's.
     pub fn named() -> Vec<Category> {
         let custom = CUSTOM.read().unwrap();
         Category::BUILT_IN

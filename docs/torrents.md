@@ -2,7 +2,7 @@
 
 [← Back to docs index](README.md)
 
-Grabbit downloads BitTorrent files from magnet links and `.torrent` files. Torrents appear in the same list as other downloads, marked **Torrent** in the **Source** column, and can be queued and scheduled like them.
+Grabbit downloads BitTorrent files from magnet links and `.torrent` files. Torrents appear in the same list as other downloads, with **Torrent** in their row's note, and can be queued and scheduled like them.
 
 ## Add a torrent
 
@@ -54,12 +54,15 @@ Right-click a torrent in the list and open **Torrent**:
 - **Add trackers...** — adds trackers, one address a line (`http`, `https` or `udp`). They are kept with the torrent, after the ones it has, and the **Trackers** tab shows them. A tracker on your computer or your local network is refused: Grabbit never contacts those ([why](torrent-security.md)). **OK** stays greyed until every line is a tracker it can add (point at it to see why); once you leave the box, the line that isn't is named under it.
 - **Download in order** — downloads the torrent's files from their start (see below). Click it again to go back to the rarest pieces first.
 - **First and last pieces first** — with **Download in order**, each file's first and last pieces come before the rest. It's on by default.
+
+These are in the right-click menu itself:
+
 - **Copy magnet link** — copies a magnet link for the torrent, with its trackers.
 - **Stop sharing** — on a finished torrent shared because **Keep sharing torrents after they finish** is on: it stops sending to other peers, and stays so after Grabbit restarts. **Start sharing** (in its place) shares it again; so does resuming it.
 
 The torrent's progress window has the same commands under its **Files** and **Trackers** tabs, and its **From** row's copy button copies the magnet link.
 
-Each command's outcome goes into the torrent's event log; hover its **Status** cell in the list to read it.
+Each command's outcome goes into the torrent's event log; point at its name in the list to read it.
 
 ## Download in order
 
@@ -86,7 +89,7 @@ Many sites publish their new torrents as an RSS or Atom feed. Grabbit can watch 
 - Pick a feed on the left to see its articles. An article with a torrent shows a torrent icon and its size when the feed gives it. Double-click one, or select it and click **Download...**, to open **Add torrent** with it, as for any magnet link or `.torrent` address.
 - **Refresh** fetches the selected feed now. **Remove** (or the **Delete** key) stops watching it, after asking: a rule that watched only that feed is turned off. A feed that can't be read is shown in red, and its line at the bottom says why.
 
-**Download rules** tab: a rule adds the torrents of new articles whose titles it matches, without asking.
+**Download rules** tab: a rule adds the torrents of new articles whose titles it matches, without asking. They join the list without opening a window.
 
 - **Must contain**: words the title must contain, all of them, in any order. `|` separates alternatives (`1080p|2160p`), and `*` and `?` are wildcards. Case doesn't matter.
 - **Must not contain**: words that make the rule skip an article, written the same way.
