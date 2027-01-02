@@ -25,6 +25,52 @@ Fork changes a later pick may conflict with (port those picks by hand, naming th
   `picked_gone`, `looking`, `folder_gone`), and `opening` keeps the file being opened with its
   `launch::Asked<PathBuf, Opened>`. `chrome.rs`'s popup gives the keys back to its opener on
   Escape, holds the Enter or Space that opened it, and resets on a fresh opening.
+- Plan 14a: the Categories tree, its views (`app::View`'s Cat, Unfinished, Finished, Queue) and
+  the list's column chooser, drag, resize and column filters are gone; `app::View` is now
+  `views::View` (All, Active, Sharing, Waiting, Errors, Finished) with `views::TypeFilter`, saved
+  as `Settings::saved_view` (the list file's `columns` layout and `settings.view` are no longer
+  read). The list keeps five columns (Name, Transfer rate, Time left, Size, Added): upstream
+  #357's Peers, Share ratio and Upload speed columns were dropped (their numbers are in the row's
+  note and, from 14c, the dock), as were Q, Status, Last try date, Description and Source. The
+  "On double-click" choice (`double_click_open`) is gone; `App::start` takes a three-way `Show`.
+  Find's Status and Source chips went (`find::field` no longer takes the list's state).
+- Plan 14c: the Details pane (`panes::DetailsView`, `show_details`, `details_width`, the toolbar's
+  toggle, `/show details`) and the row menu's Torrent submenu (`Cmd::TorrentFiles`,
+  `/show menu:torrent`) are gone; `dock.rs` draws one `Progress` under the list. A `Progress`
+  keeps no When done of its own: `App::when_done` has it by download (`Action::WhenDone`), and
+  `follow_show_complete` is gone. `App::start` opens no window (14d).
+  `dialogs::Complete`'s Open menu is `dialogs::Opens`, shared with the dock.
+- Plan 14d: no download has a window. Gone, each by name (a pick that only paints them is not
+  needed; one that fixes their data ports to the dock):
+  - `app.rs`: `App::progress`, `App::complete`, `App::finishing`, `complete_box`,
+    `shows_done_window`, `finished_windows`, their painting loop, `/show progress[:<tab>]`
+  - `progress.rs`: `Progress`'s window code (`body`, `draw_caption`, `caption_buttons`,
+    `on_escape`, `window_title`, `SHOWN_WHOLE`, its details, hidden and tray state) and
+    `Action`'s Cancel, Close, Hide, Pause, Resume and RefreshAddress
+  - `progress_view.rs`: the window's layout (`compact`, `body`, `footer_row`, `keep_on_screen`)
+    and the Done window's (`done_facts`, `done_layout`, `DONE_W`, `DONE_EDGE`, `DONE_BUTTON_H`)
+  - `dialogs.rs`: `Complete`, `done_footer`, `opener_press`, `notice` and `notice_seen`; kept:
+    `look_done`, `done_targets`, `main_file`, `Opens`, `drag_out`, `dragged_out`
+  - `win32.rs`: `take_hide_asked`, `HIDE_ASKED`, `SC_HIDE_TO_TRAY`, `thin_frame`'s `hide_item`,
+    `copy_file_to_clipboard`; `winui.rs`: `CaptionButton::ToTray`, `buttons_at` (`join_buttons` is
+    kept for 14e's split Open); `chrome.rs`:
+    `popup_width`; the icon `ui-to-tray`
+  - `tools/lab/progress-shots.ps1`: the dock's scenes (`/show dock:<state>`) take its pictures
+- Plan 14e: the dock's look. `dock.rs` works its places out each frame (`Geo`); no fixed `LEFT_W`,
+  `RIGHT_X`, `STRIP_W`, `TABLE_W`, and `progress::BAR_WIDTH` is gone (`glide_frame` takes the strip's
+  width). In `progress_view.rs` one `StateView` is every state's left part, Done too: `done_view`,
+  `done_lines`, `Side`, `Under`, `spoken` and `paint_name` are gone. Gone as well:
+  `Progress::queue` (the note says it), `model::Limit::after`, `dialogs::Opens::count`.
+  `winui::join_buttons` is used again, by the split Open.
+- Plan 14f: `settings.show_progress` is `show_flyout` and `show_complete` is `notify_complete` (the
+  old keys are still read). Upstream 1041's window went with its `Edit...` (`Sub::Progress`,
+  `progress_dialog`, `/show options:progress`): the flyout's own check box is the setting.
+  `App::start` is a wrapper of `App::begin`, which has upstream's `start`; a fix to starting goes in
+  `begin`. `when_done`'s exit and turning off are in `App::leave`, after a notification had its
+  time. `win32::taskbar_progress` takes a `TaskbarShows`.
+- Plan 14g: the flyout's look, all in `flyout.rs`. New: `win32::taskbar`, `winui::app_mark` (the
+  title bar's icon, drawn by `main_bar` too), `progress_view::icon_button_as`; `win32::windows_11`
+  is `pub`.
 
 | upstream | status | date | ref | upstream subject | note |
 |---|---|---|---|---|---|
@@ -401,3 +447,4 @@ Fork changes a later pick may conflict with (port those picks by hand, naming th
 | 97e31ad5810e4e4e059683e19cd4d766493b7697 | ported | 2026-11-21 | PR 117 | Video button: qualities in a menu on the page, with Video/Audio tabs and fast look-ups; HLS sizes, duplicate videos, a smooth progress bar (#449) | video button quality menu, HLS sizes, video duplicates, smooth progress bar (owner's decision) |
 | 7f19ef45a826bd68caf44bd265e47b838effccae | ported | 2026-11-21 | PR 118 | Helpers: Deno for YouTube, downloaded and checked like yt-dlp and ffmpeg (#1448, #1470) (#1471) | Deno for YouTube from Helpers, checked against its release's SHA-256 (owner's decision) |
 | e49d4cdd4fbe3eaa29bf113ec0360845b0e3f2ae | ported | 2026-11-21 | PR 118 | Proxy: yt-dlp gets it for every run, the system's setup script, a manual proxy for nothing (#1448) (#1542) | yt-dlp gets the proxy on every run; system setup script followed (same issue 1448) |
+| 38ad148c94a57b1f5b07b4ae99011d8bd1f504c8 | ported | 2027-01-01 | PR 137 | Graphics: a freeze inside a Direct3D 12 driver is remembered, so the next start draws with OpenGL (#2802) | a freeze inside a Direct3D 12 driver moves Grabbit to OpenGL from the next start (#135); noted once, before the report's window draws, and not when the window had recovered |

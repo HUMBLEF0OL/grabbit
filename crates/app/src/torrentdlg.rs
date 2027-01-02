@@ -56,7 +56,7 @@ pub struct TorrentAdd {
     /// The queue it waits in, chosen already (a paired device's, #141); None: Download Later
     /// asks as it does for any download.
     pub queue: Option<usize>,
-    /// No progress window when it starts (sent from a paired device).
+    /// Added unattended (a paired device, an RSS rule): the list's view, search, selection and dock stay as they are.
     pub quiet: bool,
 }
 
@@ -1387,7 +1387,7 @@ impl TorrentSettings {
     }
 }
 
-/// Right-click → Torrent → Add trackers… (#39): tracker addresses, one a line, for download `id`.
+/// A torrent's details → Trackers → Add trackers… (#39): tracker addresses, one a line, for download `id`.
 /// OK gives them once each is one MDM may contact (`mdm_torrent::trackers::allowed`).
 pub struct AddTrackers {
     pub id: u64,

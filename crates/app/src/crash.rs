@@ -355,7 +355,7 @@ pub fn frame_end() {
     });
 }
 
-/// A window is drawn this frame (dialogs::dialog_window, the progress windows…).
+/// A window is drawn this frame (dialogs::dialog_window…).
 pub fn window(id: &str) {
     WINDOWS.with(|w| {
         let mut w = w.borrow_mut();
@@ -891,7 +891,7 @@ mod watchdog_tests {
     }
 
     /// #1481, #1309: a main window minimized to the taskbar is out of sight as much as one hidden
-    /// in the notification area; any other window open (a dialog, a progress window) is not.
+    /// in the notification area; any other window open (a dialog) is not.
     #[test]
     fn a_minimized_window_is_out_of_sight_as_a_hidden_one() {
         assert!(

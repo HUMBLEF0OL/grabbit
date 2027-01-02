@@ -33,8 +33,8 @@ line, and **To IDM export file** writes an `.ef2` file.
 ## Nothing new to learn
 
 Grabbit is a separate program, written from scratch, but its windows are laid out the way IDM users
-expect: the toolbar, the categories, the download list, the progress window with every
-connection, queues and the Scheduler. It is free, with no trial and no sign-up.
+expect: the toolbar, the download list, each download's progress with every connection, queues and
+the Scheduler. It is free, with no trial and no sign-up.
 
 IDM is the more mature product, refined over many years. Grabbit finished faster in [our
 benchmark](/benchmark.html): a 1 GiB file in 1.0 s against IDM 6.42's 5.5 s, on the same PC and

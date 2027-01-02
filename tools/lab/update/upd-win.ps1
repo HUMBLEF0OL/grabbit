@@ -5,8 +5,8 @@
 #
 #   tools\lab\update\upd-win.ps1 -Exe target\release\grabbit.exe -Server target\release\labserver.exe
 #   ... -Only good,bad-hash         some scenarios
-#   ... -Shots -ShotDir <folder>    also Download complete and "Installing the update..." in
-#                                   en, de, ar, light and dark (the scenarios still run first)
+#   ... -Shots -ShotDir <folder>    also the main window with a finished download and
+#                                   "Installing the update..." in en, de, ar, light and dark (the scenarios still run first)
 #
 # Scenarios and what each must show (the run fails otherwise, exit code 1):
 #   good            downloaded, checked, put in place, the new copy started with /updated, the old ended
@@ -121,14 +121,11 @@ json.dump({"next_id": 1, "items": [], "version": 2, "settings": s}, open(path, "
     Start-Sleep 2
     $suffix = "$lang-" + $(if ($dark) { "dark" } else { "light" })
     if ($shots) {
-      $before = [UW]::Of([uint32]$app.Id) | ForEach-Object { $_.Key }
+      # A finished download is shown in the list (its own window went with plan 14d).
       & "$copy\grabbit.exe" /d "http://127.0.0.1:$Port/gen/2M/holiday-photos.zip" /p "$w\Downloads" /n | Out-Null
       Start-Sleep 4
-      $dc = [UW]::Of([uint32]$app.Id) | Where-Object { $before -notcontains $_.Key } | Select-Object -Last 1
-      & "$root\tools\lab\cap-own.ps1" -ProcessId $app.Id -Title $dc.Value -Out "$ShotDir\download-complete-$suffix.png" | Out-Null
-      Log "  shot download-complete-$suffix.png ($($dc.Value))"
-      [UW]::PostMessage($dc.Key, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-      Start-Sleep 1
+      & "$root\tools\lab\cap-own.ps1" -ProcessId $app.Id -Title $main.Value -Out "$ShotDir\download-complete-$suffix.png" | Out-Null
+      Log "  shot download-complete-$suffix.png ($($main.Value))"
     }
     $before = [UW]::Of([uint32]$app.Id) | ForEach-Object { $_.Key }
     & "$copy\grabbit.exe" /show updates | Out-Null

@@ -9,8 +9,8 @@
 #            ("options:connection"), "@main", "@menu:<show argument>" (a menu, over the main
 #            window), "@download:<lab server path>" (Download File Info, as a browser hands a
 #            download over), "@add:<lab server path>" (the Add window holding that address, never
-#            the clipboard's), "@complete:<path>" (the Done window), "@torrent" (Add torrent for
-#            tools/lab/Open Movie Night.torrent); "a+b" runs /show a first ("theme:graphite+@main").
+#            the clipboard's), "@torrent" (Add torrent for tools/lab/Open Movie Night.torrent);
+#            "a+b" runs /show a first ("theme:graphite+@main", "dock:running+@main").
 #            Shots with the same take share one capture.
 #   from     instead of take: a picture already in the repository (the browser's, made by
 #            tools/readme/browser-shots.mjs), and from_dark its night version if there is one
@@ -44,11 +44,11 @@ page = "getting-started.md"
 under = "The main window"
 take = "@main"
 # 1 right of the menu bar's last menu, 2 on the toolbar's rule between its delete and its
-# settings groups (x 476 since the one Add, PR 76), 3 and 4 in the empty space under the
-# categories and the list's rows.
-marks = [{ at = "MenuItem:Help", side = "right" }, { at = [476, 70, 0, 0], side = "center" }, { at = [0, 446, 223, 22], side = "center" }, { at = [224, 408, 708, 44], side = "center" }]
-alt = "The main window: the menu bar, the toolbar, the categories on the left and the download list on the right"
-caption = "1 the menu bar, 2 the toolbar, 3 the categories, 4 the download list."
+# settings groups (x 476 since the one Add, PR 76), 3 after the views and the Type button, 4 in the
+# first row's room after its name, 5 in the room at the details' foot.
+marks = [{ at = "MenuItem:Help", side = "right" }, { at = [476, 70, 0, 0], side = "center" }, { at = [560, 172, 0, 0], side = "center" }, { at = [480, 252, 0, 0], side = "center" }, { at = [300, 530, 0, 0], side = "center" }]
+alt = "The main window: the menu bar, the toolbar, the paste bar, the views, the download list and a download's details under it"
+caption = "1 the menu bar, 2 the toolbar, 3 the views, 4 the download list, 5 the chosen download's details."
 
 [[shot]]
 id = "view-dark-mode"
@@ -57,8 +57,8 @@ under = "Dark mode"
 take = "@main"
 # The status strip's end: the button's name changes with the mode, so a rectangle (1x pixels,
 # as the rest of this list).
-crop = [750, 500, 0, 0]
-marks = [{ at = [1051, 564, 26, 22], side = "top" }]
+crop = [750, 554, 0, 0]
+ring = [[1054, 566, 20, 18]]
 alt = "The status bar under the list, with the light/dark button at its right end"
 caption = "The moon switches Grabbit to dark mode; in dark mode a sun switches it back."
 
@@ -70,6 +70,14 @@ take = "@menu:menu:3:theme"
 crop = { around = ["MenuItem:View", "Draw with", "Open themes folder"], pad = 12 }
 alt = "View → Theme open: Graphite, Add a theme file... and Open themes folder"
 caption = "View → Theme switches at once, keeping the layout."
+
+[[shot]]
+id = "tray-downloads"
+page = "getting-started.md"
+under = "The tray icon"
+take = "flyout:finished"
+alt = "The small Downloads window: a finished file with Open and Open folder, two downloads coming in with Stop, what waits, and Open the list"
+caption = "The small window over the notification area: what finished or failed first, then what is coming in."
 
 # ---- Adding downloads ---------------------------------------------------------------------------
 
@@ -135,17 +143,17 @@ caption = "Click a download link in the browser: Download file info opens in Gra
 id = "catch-progress"
 page = "browser-integration.md"
 under = "What it takes"
-take = "progress"
-alt = "The progress window of a download coming in over several connections"
-caption = "Download now: the progress window shows it coming in."
+take = "dock:running+@main"
+alt = "A download's details under the list as it comes in over several connections"
+caption = "Download now: its details under the list show it coming in."
 
 [[shot]]
 id = "catch-complete"
 page = "browser-integration.md"
 under = "What it takes"
-take = "@complete:gen/2M/release-notes-2026.pdf"
-ring = ["Open"]
-alt = "The Done window, with Open and its arrow, Open folder and Close"
+take = "dock:done+@main"
+ring = ["Open garden-plans.pdf"]
+alt = "A finished download's details under the list, with Open and its arrow"
 caption = "Done: Open the file, or Open folder."
 
 [[shot]]
@@ -205,8 +213,8 @@ id = "video-progress"
 page = "video.md"
 under = "Start a video download"
 from = "docs/images/progress-video.webp"
-alt = "A video's progress window while yt-dlp brings it in"
-caption = "It downloads like any other file, in its own row and window."
+alt = "A video's details under the list while yt-dlp brings it in"
+caption = "It downloads like any other file, in its own row."
 
 [[shot]]
 id = "video-helpers"
@@ -251,17 +259,17 @@ id = "torrent-files"
 page = "torrents.md"
 under = "Add a torrent"
 from = "docs/images/progress-torrent.webp"
-alt = "A torrent's progress window: how far it is, with its pieces lit in the strip"
-caption = "Its progress window: the pieces it has light up in the strip."
+alt = "A torrent's details under the list: how far it is, with its pieces lit in the strip"
+caption = "Its details: the pieces it has light up in the strip."
 
 [[shot]]
 id = "torrent-pieces"
 page = "torrents.md"
 under = "Add a torrent"
-# Plan 13: the window's Details (the Pieces tab is gone; the strip is the piece map).
+# The details with their Peers tab open (docs-shots.ps1); the strip is the piece map.
 from = "docs/images/progress-torrent-details.webp"
-alt = "A torrent's progress window with its details: its pieces, peers and limits, and its files"
-caption = "Show details: the torrent's numbers, its files, peers and trackers."
+alt = "A torrent's details with the Peers tab open: who its pieces come from"
+caption = "The tabs beside it: the torrent's numbers, its files, peers and trackers."
 
 [[shot]]
 id = "rss-feeds"
@@ -295,32 +303,6 @@ alt = "The Scheduler: the queues on the left with Download limits, the selected 
 caption = "1 the queues, 2 Download limits, 3 the queue's schedule, 4 its files."
 
 # ---- Download list ------------------------------------------------------------------------------
-
-[[shot]]
-id = "list-columns"
-page = "download-list.md"
-under = "Columns"
-take = "@main"
-crop = [224, 148, 0, 310]
-alt = "The download list with its columns: Source, File name, Q, Size and Status, and more to the right"
-caption = "Click a column title to sort; its funnel filters."
-
-[[shot]]
-id = "list-categories"
-page = "download-list.md"
-under = "Categories"
-take = "@main"
-crop = { around = ["Tree:Categories"], pad = 0 }
-alt = "The Categories pane: All downloads with a category per file type, Unfinished, Finished and Queues"
-caption = "All downloads, Unfinished, Finished and Queues, each by category."
-
-[[shot]]
-id = "category-properties"
-page = "download-list.md"
-under = "Categories"
-take = "category:music"
-alt = "A category's properties: its name, file types and folder"
-caption = "Right-click a category → Properties: its name, file types and folder."
 
 [[shot]]
 id = "properties"
@@ -403,8 +385,8 @@ page = "options.md"
 under = "Downloads"
 take = "options:downloads+@main"
 crop = { around = ["Pane:Options"], pad = 0 }
-alt = "Options on its Downloads page: the start download dialog, Download complete and duplicate links"
-caption = "Downloads: which windows show, and what a duplicate link does."
+alt = "Options on its Downloads page: the start download dialog, the notification of a finished download and duplicate links"
+caption = "Downloads: what shows, and what a duplicate link does."
 
 [[shot]]
 id = "options-connection"
@@ -493,17 +475,17 @@ caption = "Check the folder, then Download now."
 id = "first-progress"
 page = "guide-first-download.md"
 under = "Steps"
-take = "progress"
-alt = "The progress window: how far it is, the time left, a strip of the file's parts and the speed"
-caption = "The progress window shows it coming in."
+take = "dock:running+@main"
+alt = "A download's details under the list: how far it is, the time left, a strip of the file's parts and the speed"
+caption = "Its details under the list show it coming in."
 
 [[shot]]
 id = "first-complete"
 page = "guide-first-download.md"
 under = "Steps"
-take = "@complete:gen/2M/release-notes-2026.pdf"
-ring = ["Open", "Open folder"]
-alt = "The Done window with Open and Open folder"
+take = "dock:done+@main"
+ring = ["Open garden-plans.pdf", "Open folder:"]
+alt = "A finished download's details under the list, with Open and its folder"
 caption = "Done: Open the file, or Open folder."
 
 [[shot]]
@@ -603,7 +585,7 @@ id = "vfp-progress"
 page = "guide-video-from-page.md"
 under = "Steps"
 from = "docs/images/progress-video.webp"
-alt = "A video's progress window"
+alt = "A video's details under the list"
 caption = "It downloads like any other file."
 
 [[shot]]
@@ -624,7 +606,7 @@ caption = "Test browser integration... says whether the browser reaches Grabbit.
 id = "site-theme-graphite"
 page = "website/content/themes.toml"
 take = "@main"
-# The title bar, the menus, the toolbar, the categories and the list's rows: the theme's look.
+# The title bar, the menus, the toolbar, the views and the list's first row: the theme's look.
 crop = [0, 0, 930, 300]
 alt = "The main window in the Graphite theme"
 caption = "Graphite"

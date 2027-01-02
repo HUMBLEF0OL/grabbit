@@ -21,7 +21,7 @@ use crate::theme::themed;
 
 // The active theme's colours (crate::palette, #45).
 themed! {
-    /// Light values from the light progress dialog's table (light-dialogs.md): track #f0f0f0,
+    /// Light values from the light dialogs' table (light-dialogs.md): track #f0f0f0,
     /// thumb #858585; corner not captured [?].
     TRACK => scroll_track;
     pub CORNER => scroll_corner;
@@ -266,7 +266,7 @@ pub fn bar(
     *pos != before
 }
 
-/// A thin vertical bar over `track` (any width; the download window's tables, 6 points): no
+/// A thin vertical bar over `track` (any width; the details dock's tables, 6 points): no
 /// arrows, a rounded thumb as wide as the track, in the bar's inks (hot, pressed). Dragging the
 /// thumb moves it; a press on the track pages, again while held. `total`, `page` and `pos` as
 /// [`bar`]'s; true when `pos` changed.
@@ -335,18 +335,4 @@ pub fn thin(ui: &mut Ui, id: egui::Id, track: Rect, total: f32, page: f32, pos: 
     );
     ui.painter().rect_filled(rc, track.width() / 2.0, ink);
     *pos != before
-}
-
-/// The 17 × 17 square where a vertical and a horizontal bar meet, its top-left at English
-/// (`x`, `y`) — at the bottom-left in RTL, where the vertical bar is.
-pub fn corner(ui: &Ui, x: f32, y: f32) {
-    let x = crate::winui::at(pos2(x, y), THICK).x;
-    fill(
-        ui.painter(),
-        x,
-        y,
-        x + THICK - 1.0,
-        y + THICK - 1.0,
-        CORNER(),
-    );
 }

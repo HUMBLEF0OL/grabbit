@@ -15,7 +15,7 @@ No. Grabbit is an independent program written from scratch in Rust, with no conn
 
 ### How is Grabbit different from IDM? {#mdm-vs-idm}
 
-The layout is familiar on purpose: the toolbar, the categories, the download list, the progress window with every connection, queues and the scheduler. The differences: Grabbit is free and open source, downloads BitTorrent and magnet links in the same list, and finished faster in [our benchmark](/benchmark.html). IDM is the more mature product, refined over many years. See the full [comparison](/idm-alternative.html).
+The layout is familiar on purpose: the toolbar, the download list, each download's progress with every connection, queues and the scheduler. The differences: Grabbit is free and open source, downloads BitTorrent and magnet links in the same list, and finished faster in [our benchmark](/benchmark.html). IDM is the more mature product, refined over many years. See the full [comparison](/idm-alternative.html).
 
 ### Is it safe? Does it contain adware or spyware? {#is-it-safe}
 
@@ -85,7 +85,7 @@ Yes. Grabbit writes its progress as it goes, so after a lost connection, a crash
 
 ### Can I limit the download speed? {#speed-limit}
 
-Yes: for one download from its progress window, or for everything with **Downloads → Speed Limiter**. See [Keep some speed for everything else](/help/guide-keep-speed-for-everything-else.html).
+Yes: for one download from its details, or for everything with **Downloads → Speed Limiter**. See [Keep some speed for everything else](/help/guide-keep-speed-for-everything-else.html).
 
 ### Can it download overnight or on a schedule? {#schedule}
 

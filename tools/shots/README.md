@@ -40,9 +40,7 @@ left over, or a picture is over 300 KB (#186's budget).
 The published pictures are taken on a stock Windows, so the file icons in them are Windows' own
 and not those of programs someone installed: push the branch to `docs-shots/<name>` (or run
 **Actions → Docs screenshots**). The workflow takes the README's and the docs' windows light and
-dark (`tools/lab/docs-shots.ps1`), a video's and a torrent's progress window
-(`tools/lab/progress-shots.ps1`, its own yt-dlp and a swarm on the runner) and this list's raw
-pictures, and returns them as the `docs-shots` artifact. Then, from the repository's root:
+dark (`tools/lab/docs-shots.ps1`) and this list's raw pictures, and returns them as the `docs-shots` artifact. Then, from the repository's root:
 
 ```powershell
 gh run download <run id> -n docs-shots -D target\docs-shots-run

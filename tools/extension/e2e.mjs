@@ -26,7 +26,7 @@
 // streams found only when asked, by the button and the media list, a text decoy never), media (the
 // toolbar button's list of the media a tab loaded: streams, files, a protected stream; #38),
 // qualities (the button's menu: a stream's qualities looked up by the app, with their sizes; the
-// one picked downloads with its progress window only, the main window hidden; E2E_SHOTS=<folder>
+// one picked downloads with no window at all, the main one hidden; E2E_SHOTS=<folder>
 // saves pictures of it), video (shown, clicked, dragged, kept; "never on the site" in the last
 // browser; the button's clicks go through its menu's "Open in..." to the Download video window),
 // panelOptions (the button follows Options in
@@ -2122,7 +2122,7 @@ const CASES = {
 
   // The button's qualities' menu on a stream's player: the click has the app look the stream up
   // (yt-dlp), the menu lists its qualities with their sizes (estimated from the variants'
-  // bitrate and the stream's length), and the one picked downloads with only its progress window:
+  // bitrate and the stream's length), and the one picked downloads with no window:
   // the app, started in the notification area (as with the session), keeps its main window
   // hidden, and no Download video window opens. Needs a yt-dlp, as streams does, and an ffmpeg:
   // the lab's stream has its sound apart (EXT-X-MEDIA), and without ffmpeg to put them together
@@ -2138,7 +2138,6 @@ const CASES = {
       await until("the test instance, in the notification area", 20000, () => mdmList().then(() => true, () => false));
       const pid = appPid();
       const main = (titles) => titles.filter((x) => /^Grabbit \d/.test(x));
-      const progress = (titles) => titles.find((x) => /^\d+% /.test(x));
       const at = appWindows(pid);
       if (main(at).length) throw new Error(`started in the notification area, its main window shows (${at.join(", ")})`);
       await t.session.navigate(`${LAB}/page?hls=1`);
@@ -2210,19 +2209,19 @@ const CASES = {
       if (!row) throw new Error(`no 720p in the Video tab: ${JSON.stringify(pictures.rows.map((r) => r.name))}`);
       const picked = Date.now();
       await t.session.mouse(row.x, row.y, "click");
-      // The app downloads the stream's manifest, with only the download's progress window.
+      // The app downloads the stream's manifest, and no window opens for it (plan 14d).
       const item = await until("the quality picked, in the app's list", 15000, async () => (await mdmList()).find((d) => !before.has(d.id)));
       if (item.url !== `${LAB}/hls/master.m3u8`) throw new Error(`the app downloads ${item.url}, not the stream's manifest`);
-      const opened = await until("the download's progress window", 15000, () => progress(appWindows(pid)));
+      const started = await until("the download started", 15000, async () =>
+        (await mdmList()).find((d) => d.id === item.id && /^(downloading|complete)$/i.test(d.status)));
       const startMs = Date.now() - picked;
       if (await t.session.picks()) throw new Error("the menu stayed open after the pick");
       // A moment more: nothing else comes up after it.
       await sleep(1500);
-      const after = appWindows(pid);
-      if (main(after).length) throw new Error(`the main window showed (${after.join(", ")})`);
-      if (after.includes(VIDEO_WINDOW)) throw new Error("the Download video window opened too");
+      const after = appWindows(pid).filter((x) => !at.includes(x));
+      if (after.length) throw new Error(`a window opened (${after.join(", ")})`);
       const list = (rs) => rs.map((r) => `${r.name}${r.size ? ` ${r.size}` : ""}`).join(", ");
-      return `${looked ? "looking, then " : ""}Video tab ${pictures.rows.length} (${list(pictures.rows)}), Audio tab ${sounds.rows.length} (${list(sounds.rows)}); "${row.name}" picked: ${item.file} (${item.status}) with its progress window "${opened}" only, the main window hidden; click to rows ${rowsMs} ms, pick to first progress ${startMs} ms`;
+      return `${looked ? "looking, then " : ""}Video tab ${pictures.rows.length} (${list(pictures.rows)}), Audio tab ${sounds.rows.length} (${list(sounds.rows)}); "${row.name}" picked: ${item.file} (${started.status}) with no window; click to rows ${rowsMs} ms, pick to its start ${startMs} ms`;
     } finally {
       // The next case starts the app as usual.
       await stopApp();

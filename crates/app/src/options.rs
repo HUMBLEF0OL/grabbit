@@ -22,7 +22,7 @@ pub const DUPLICATE: [&str; 4] = [
     crate::i18n::mark("Add the duplicate with a numbered file name"),
     crate::i18n::mark("Add the duplicate and overwrite the existing file"),
     crate::i18n::mark(
-        "If existing file is complete, show download complete dialog; otherwise resume it.",
+        "If the existing file is complete, select it in the list; otherwise resume it",
     ),
 ];
 const SOUND_EVENTS: [&str; 4] = [
@@ -42,9 +42,6 @@ enum Sub {
     Panels(bool, String, String),
     /// General → Keys...: (also take the files the browser would open).
     Keys(bool),
-    /// Downloads → Customize "Download progress" dialog → Edit... (upstream 1041): (show it
-    /// when a download starts).
-    Progress(bool),
     /// General → Test browser integration...: the checks, as found when it opened.
     Test(Vec<crate::extension::Check>),
     /// File types → "Don't start downloading automatically from the following addresses" →
@@ -210,6 +207,9 @@ pub struct OptionsDialog {
     cat_edit: Option<crate::categories::CategoryDialog>,
     /// Save to → Restore the built-in categories: its question (#93).
     restore_ask: Option<crate::dialogs::Confirm>,
+    /// Save to → Delete (plan 14a): the category to delete, for the app to ask about and do
+    /// (`take_delete`): its question and its downloads are the app's.
+    delete_asked: Option<Category>,
     /// Connection caps the engine learned, shown as "(auto)" rows under Exceptions.
     learned: Vec<(String, u32)>,
     /// 7-Zip's program (Archives: RAR goes through it), looked for when the window opens.
@@ -303,14 +303,12 @@ impl OptionsDialog {
         self
     }
 
-    /// With General → Test browser integration's window over it, Accounts → Add's, or
-    /// Downloads → Customize "Download progress" dialog's (`/show options:test`,
-    /// `options:account`, `options:progress`: screenshots, #192, upstream 1041).
+    /// With General → Test browser integration's window over it, or Accounts → Add's
+    /// (`/show options:test`, `options:account`: screenshots, #192).
     pub fn with_window(mut self, name: &str) -> Self {
         match name {
             "test" => self.sub = Some(Sub::Test(crate::extension::checks(&self.s))),
             "account" => self.sub = Some(Sub::Account(AccountEdit::default())),
-            "progress" => self.sub = Some(Sub::Progress(self.s.show_progress)),
             _ => {}
         }
         self
@@ -342,6 +340,7 @@ impl OptionsDialog {
             set_up_seen: 0,
             cat_edit: None,
             restore_ask: None,
+            delete_asked: None,
             learned,
             seven_zip: crate::extractq::seven_zip(),
             adapters: None,
@@ -370,6 +369,26 @@ impl OptionsDialog {
     /// The page shown (the numbers in `PAGES`).
     pub(crate) fn page(&self) -> usize {
         self.page
+    }
+
+    /// Save to → Delete was pressed on this category: the app asks (`dialogs::DeleteCategory`)
+    /// and deletes it. Once.
+    pub(crate) fn take_delete(&mut self) -> Option<Category> {
+        self.delete_asked.take()
+    }
+
+    /// A category was deleted (Save to → Delete, its question answered): the draft drops it
+    /// too, keeping its other unsaved edits, so Save can't bring it back; what it opened with
+    /// drops it as well, so the deletion isn't an edit to save.
+    pub(crate) fn categories_from(&mut self, cat: Category, downloads: &std::path::Path) {
+        // Only the draft's are published: it may have categories not saved yet.
+        for s in [&mut self.from, &mut self.opened] {
+            crate::categories::drop_from(s, cat);
+        }
+        crate::categories::delete(&mut self.s, cat, &mut []);
+        let cats = Category::all();
+        self.category = self.category.min(cats.len() - 1);
+        self.cat_dir = display_dir(&self.s.category_dir(cats[self.category], downloads));
     }
 
     /// Remote → Pair a device... is open: the remote control shows a pairing code.
@@ -532,10 +551,10 @@ impl OptionsDialog {
                 &mut s.confirm_delete,
                 crate::i18n::mark("Confirm before deleting downloads"),
             ),
-            // MDM's (#63): Minimize hides the main window and progress windows in the tray too.
+            // MDM's (#63): Minimize hides the main window in the tray.
             (
                 &mut s.minimize_to_tray,
-                // i18n: checkbox: the Minimize button hides MDM's windows to the notification area (system tray) instead of the taskbar
+                // i18n: checkbox: the Minimize button hides the main window to the notification area (system tray) instead of the taskbar
                 crate::i18n::mark("Minimize to the notification area"),
             ),
             // MDM's: the × hides the window in the notification area, or quits.
@@ -848,15 +867,20 @@ impl OptionsDialog {
         let dir_line = with_category(crate::i18n::t(
             "Default download folder for \"{category}\" category",
         ));
-        // New / Edit... (D-021): a category of the user's; a built-in one's folder. One width for
-        // both, as wide as the longer label in this language (#192), after the list.
+        // New / Edit... / Delete (D-021, plan 14a): a category of the user's; a built-in one's
+        // folder; deleting one (not General nor Torrents). One width for the three, as wide as
+        // the longest label in this language (#192), after the list.
         let col_w = winui::button_fit_width(
             &p,
-            winui::widest_label(&p, &["New", "Edit..."]),
+            winui::widest_label(&p, &["New", "Edit...", "Delete"]),
             73.0,
-            142.0,
+            120.0,
         );
-        let (edit_x, new_x) = (right - col_w, right - 2.0 * col_w - 8.0);
+        let (delete_x, edit_x, new_x) = (
+            right - col_w,
+            right - 2.0 * col_w - 8.0,
+            right - 3.0 * col_w - 16.0,
+        );
         // The mock's wide form (240): Category, the folder, the temporary directory. A long
         // category name widens the folder's label only so far: the list keeps 120, the label is
         // cut with "..." (whole on hover).
@@ -908,6 +932,25 @@ impl OptionsDialog {
             let cat = cats[self.category];
             let folder = self.s.category_dir(cat, downloads);
             self.cat_edit = Some(crate::categories::CategoryDialog::edit(cat, &folder));
+        }
+        let deletable = cats[self.category].editable();
+        if winui::button_light(
+            ui,
+            r(o, delete_x, 110.0, col_w, h),
+            // i18n: verb: deletes the category
+            "Delete",
+            if deletable {
+                ButtonKind::Normal
+            } else {
+                ButtonKind::Disabled
+            },
+            false,
+        )
+        .clicked()
+            && deletable
+        {
+            self.commit_cat_dir(downloads);
+            self.delete_asked = Some(cats[self.category]);
         }
         // The category chosen this frame names the rows after it.
         let cat = cats[self.category];
@@ -1101,30 +1144,11 @@ impl OptionsDialog {
                 winui::full_on_hover(ui, rect, ("downloads-caption", top as i32), s);
             }
         };
-        caption(
-            ui,
-            88.0,
-            crate::i18n::t("Customize \"Download progress\" dialog"),
-            LIGHT_TEXT(),
-        );
-        // Whether a download's progress window opens when it starts (upstream 1041).
-        if winui::button_light(
-            ui,
-            r(o, edit_x, 88.0, edit_w, h),
-            // i18n: verb: edit the item
-            "Edit...",
-            ButtonKind::Normal,
-            false,
-        )
-        .clicked()
-        {
-            self.sub = Some(Sub::Progress(self.s.show_progress));
-        }
         let s = &mut self.s;
         // The mock's check boxes, 22 apart (closer than its 30, so the page fits its area).
         winui::checkbox_light(
             ui,
-            o + vec2(left, 126.0),
+            o + vec2(left, 88.0),
             &mut s.show_start_dialog,
             "Show start download dialog",
             true,
@@ -1132,26 +1156,27 @@ impl OptionsDialog {
         let on = s.show_start_dialog;
         winui::checkbox_light(
             ui,
-            o + vec2(left + 24.0, 148.0),
+            o + vec2(left + 24.0, 110.0),
             &mut s.only_add_to_queue,
             "Do not start downloading, only add files to the queue",
             !on,
         );
-        winui::checkbox_light(
-            ui,
-            o + vec2(left, 170.0),
-            &mut s.show_complete,
-            "Show download complete dialog",
-            true,
-        );
+        // Under the two it is about: every download that completes is notified, a queue's too.
         text(
             &p,
             o.x + left,
-            o.y + winui::baseline_in(190.0, 16.0),
+            o.y + winui::baseline_in(130.0, 16.0),
             crate::i18n::t("Note: these settings don't relate to queue processing"),
             LIGHT_TEXT(),
         );
-        winui::rule(&p, o, left, 214.0, w);
+        winui::checkbox_light(
+            ui,
+            o + vec2(left, 152.0),
+            &mut s.notify_complete,
+            "Notify me when a download completes",
+            true,
+        );
+        winui::rule(&p, o, left, 176.0, w);
         let checks: [(&mut bool, &str); 4] = [
             (
                 &mut s.start_immediately,
@@ -1171,17 +1196,17 @@ impl OptionsDialog {
             ),
         ];
         for (i, (v, label)) in checks.into_iter().enumerate() {
-            winui::checkbox_light(ui, o + vec2(left, 222.0 + 22.0 * i as f32), v, label, true);
+            winui::checkbox_light(ui, o + vec2(left, 184.0 + 22.0 * i as f32), v, label, true);
         }
-        winui::rule(&p, o, left, 311.0, w);
+        winui::rule(&p, o, left, 273.0, w);
         // The mock's wide form (240): the duplicate's choice and the User-Agent.
         let dup = "If a duplicate download link is added:";
         let agent = "User-Agent for manually added downloads:";
         let fx = winui::form(&p, left, &[dup, agent], true);
-        winui::form_label(&p, o, left, 319.0, h, dup, true);
+        winui::form_label(&p, o, left, 281.0, h, dup, true);
         if let Some(i) = winui::combo_light(
             ui,
-            r(o, fx, 319.0, right - fx, h),
+            r(o, fx, 281.0, right - fx, h),
             &DUPLICATE,
             s.duplicate_action as usize,
             true,
@@ -1189,7 +1214,7 @@ impl OptionsDialog {
         ) {
             s.duplicate_action = i as u8;
         }
-        winui::form_label(&p, o, left, 359.0, h, agent, true);
+        winui::form_label(&p, o, left, 321.0, h, agent, true);
         // Automatic (upstream issue 668), at the row's end: the default browser's User-Agent,
         // shown read-only in the box; unticked, the box's own text.
         // i18n: checkbox: the User-Agent is the default browser's, which MDM finds itself
@@ -1212,7 +1237,7 @@ impl OptionsDialog {
         let was = self.ua_auto;
         winui::checkbox_light(
             ui,
-            o + vec2(auto_x, winui::baseline_in(359.0, h) - 10.0),
+            o + vec2(auto_x, winui::baseline_in(321.0, h) - 10.0),
             &mut self.ua_auto,
             automatic,
             true,
@@ -1226,7 +1251,7 @@ impl OptionsDialog {
                 agent.clone()
             };
         }
-        let rc = r(o, fx, 359.0, auto_x - 12.0 - fx, h);
+        let rc = r(o, fx, 321.0, auto_x - 12.0 - fx, h);
         // A browser found implies looked for: not looked for yet is still looking.
         let looking = !mdm_engine::agent::looked_for();
         if self.ua_auto && looking {
@@ -1235,7 +1260,7 @@ impl OptionsDialog {
             crate::torrentdlg::loading(
                 ui,
                 rc.left() + 5.0,
-                o.y + winui::baseline_in(359.0, h),
+                o.y + winui::baseline_in(321.0, h),
                 crate::i18n::t("Looking for your default browser..."),
                 LIGHT_DISABLED(),
                 rc.right() - 5.0,
@@ -1246,17 +1271,17 @@ impl OptionsDialog {
         } else {
             winui::edit_light(ui, rc, &mut s.user_agent, true, false);
         }
-        winui::rule(&p, o, left, 399.0, w);
+        winui::rule(&p, o, left, 361.0, w);
         // Greyed, as its button: not built yet.
         caption(
             ui,
-            407.0,
+            369.0,
             crate::i18n::t("Virus checking settings"),
             LIGHT_DISABLED(),
         );
         winui::button_light(
             ui,
-            r(o, edit_x, 407.0, edit_w, h),
+            r(o, edit_x, 369.0, edit_w, h),
             // i18n: verb: edit the item
             "Edit...",
             ButtonKind::Disabled,
@@ -3584,23 +3609,6 @@ impl OptionsDialog {
                     Outcome::Closed => {}
                 }
             }
-            Sub::Progress(mut shown) => {
-                let out = window(
-                    ctx,
-                    "opt-progress",
-                    // i18n: window title: Options → Downloads → Edit... (the progress window's settings)
-                    "Download progress dialog",
-                    [PROGRESS_W, PROGRESS_BODY + winui::FOOTER_H],
-                    false,
-                    LIGHT_BG(),
-                    |ui, o| progress_dialog(ui, o, &mut shown),
-                );
-                match out {
-                    Outcome::Open => self.sub = Some(Sub::Progress(shown)),
-                    Outcome::Done(()) => self.s.show_progress = shown,
-                    Outcome::Closed => {}
-                }
-            }
             Sub::Test(mut checks) => {
                 // The mockup's layout: a status icon and a line per check, the footer with the
                 // fixes at its start.
@@ -4249,37 +4257,6 @@ fn read_sites_file(path: &std::path::Path) -> std::io::Result<String> {
         .take(1 << 20)
         .read_to_end(&mut text)?;
     String::from_utf8(text).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-}
-
-/// Downloads → Customize "Download progress" dialog's size: Keys' layout (a sentence, the
-/// check box, the footer).
-const PROGRESS_W: f32 = 400.0;
-const PROGRESS_BODY: f32 = 96.0;
-
-/// Downloads → Customize "Download progress" dialog → Edit... (upstream 1041): whether a
-/// download's progress window opens when it starts, and where to find it when it doesn't.
-fn progress_dialog(ui: &mut Ui, o: Pos2, shown: &mut bool) -> Outcome<()> {
-    let p = ui.painter().clone();
-    let e = winui::EDGE;
-    let lines = winui::paragraph(
-        &p,
-        o.x + e,
-        o.y + 29.0,
-        crate::i18n::t(
-            "Without the progress window, downloads go on in the main window's list. Double-click one there to see its progress.",
-        ),
-        LIGHT_TEXT(),
-        o.x + PROGRESS_W - e,
-        LINE,
-    );
-    winui::checkbox_light(
-        ui,
-        o + vec2(e, 16.0 + lines.max(2) as f32 * LINE + 16.0),
-        shown,
-        "Show download progress dialog when a download starts",
-        true,
-    );
-    ok_cancel(ui, o, PROGRESS_W, PROGRESS_BODY, true)
 }
 
 /// A sub-dialog's footer at English `y` across `w`: Cancel, OK* (OK greyed until `valid`).
@@ -5349,90 +5326,5 @@ mod tests {
         let (back, added) = mdm_ipc::capture::merge_sites("", &text);
         assert_eq!((back.as_str(), added), (sites, 2));
         assert_eq!(mdm_ipc::capture::merge_sites(sites, &text).1, 0);
-    }
-
-    /// The centre of the topmost control with `role` and `label` that takes clicks.
-    fn control_at(tree: &TreeUpdate, role: Role, label: &str) -> Pos2 {
-        tree.nodes
-            .iter()
-            .filter(|(_, n)| n.role() == role && n.label() == Some(label) && !n.is_disabled())
-            .filter_map(|(_, n)| n.bounds())
-            .map(|b| {
-                Rect::from_min_max(
-                    pos2(b.x0 as f32, b.y0 as f32),
-                    pos2(b.x1 as f32, b.y1 as f32),
-                )
-            })
-            .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
-            .unwrap_or_else(|| panic!("no {role:?} {label:?}"))
-            .center()
-    }
-
-    /// Upstream 1041: Downloads → Customize "Download progress" dialog → Edit... opens its
-    /// dialog with the setting as it is (it was greyed and did nothing).
-    #[test]
-    fn edit_opens_the_download_progress_dialog() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let s = Settings {
-            show_progress: false,
-            ..Settings::default()
-        };
-        let mut d = OptionsDialog::new(&s, &std::env::temp_dir(), vec![]).on_page(3);
-        page_pass(&ctx, &mut d, vec![]);
-        let tree = page_pass(&ctx, &mut d, vec![]);
-        let edit = control_at(&tree, Role::Button, "Edit...");
-        assert!(d.sub.is_none());
-        page_pass(&ctx, &mut d, button(edit, true));
-        page_pass(&ctx, &mut d, button(edit, false));
-        assert!(matches!(d.sub, Some(Sub::Progress(false))));
-    }
-
-    /// Upstream 1041: its check box turns the progress window off, and OK (Enter) keeps it.
-    #[test]
-    fn the_download_progress_dialog_turns_the_window_off() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let mut shown = true;
-        let mut pass = |events| {
-            let mut out = Outcome::Open;
-            let mut o = ctx.run_ui(input(events), |ui| {
-                out = progress_dialog(ui, Pos2::ZERO, &mut shown)
-            });
-            o.textures_delta.clear();
-            (
-                out,
-                o.platform_output.accesskit_update.expect("AccessKit is on"),
-            )
-        };
-        pass(vec![]);
-        let (_, tree) = pass(vec![]);
-        let check = control_at(
-            &tree,
-            Role::CheckBox,
-            "Show download progress dialog when a download starts",
-        );
-        pass(button(check, true));
-        let (out, _) = pass(button(check, false));
-        assert!(matches!(out, Outcome::Open));
-        let (_, tree) = pass(vec![]);
-        let ticked = tree
-            .nodes
-            .iter()
-            .find(|(_, n)| n.role() == Role::CheckBox)
-            .and_then(|(_, n)| n.toggled());
-        assert_eq!(
-            ticked,
-            Some(egui::accesskit::Toggled::False),
-            "the click unticks it"
-        );
-        let (out, tree) = pass(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        let after = tree
-            .nodes
-            .iter()
-            .find(|(_, n)| n.role() == Role::CheckBox)
-            .map(|(id, n)| (n.toggled(), *id == tree.focus));
-        assert!(matches!(out, Outcome::Done(())), "{after:?}");
-        assert!(!shown, "{after:?}");
     }
 }

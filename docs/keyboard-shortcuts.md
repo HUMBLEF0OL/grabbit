@@ -7,9 +7,8 @@ keys beside it.
 
 Everything can be done from the keyboard, and Grabbit works with screen readers (such as
 Narrator and NVDA on Windows): its windows, dialogs and menus tell them what each control is
-and its state, and the download list reads each download's name, status and size. The
-**Categories** pane reads as a tree (each category with its count, open or shut, selected or
-not), and the menu bar and every right-click menu as menus whose items can be run from there.
+and its state, and the download list reads each download's name, status and size. The menu bar and every
+right-click menu read as menus whose items can be run from there.
 
 ## Adding and finding
 
@@ -32,13 +31,14 @@ In the paste bar's address box, **Enter** does what its button says, **Esc** lea
 
 | Keys | What they do |
 |---|---|
-| **Enter** | Open the selected download (a double-click follows right-click → **On double-click**) |
+| **Enter** | Open the selected download: a finished one's file (its folder without one main file), an unfinished one's details, with its command ready; a double-click does the same |
+| **Esc** | Close the details; again, clear the selection |
 | **Alt+Enter** | **Properties** of the selected download |
 | **Ctrl+M** or **F2** | Move or rename the selected download |
 | **Shift+F10** or the **Menu** key | Open the selected download's menu |
 | **Delete** | Delete the selected downloads from the list (asks first, unless you turned the question off; their files stay unless you tick the box) |
 | **Shift+Delete** | Delete the selected downloads and their files; finished files go to the Recycle Bin (always asks first) |
-| **Ctrl+C** | Copy the selected downloads' addresses (a torrent's: right-click → **Torrent** → **Copy magnet link**) |
+| **Ctrl+C** | Copy the selected downloads' addresses (a torrent's: right-click → **Copy magnet link**) |
 
 ## Selecting
 
@@ -54,12 +54,18 @@ In the paste bar's address box, **Enter** does what its button says, **Esc** lea
 | **Ctrl+Space** | Select or unselect the download with the dotted outline |
 | **Page Up** / **Page Down** | Move a page up / down |
 | **Home** / **End** | Select the first / last download |
-| **Tab** / **Shift+Tab** | Move between the paste bar, the categories and the download list (**Shift+Tab** goes back) |
 
-When the paste bar is hidden, **Tab** moves between the categories and the download list.
+## Moving around the window
 
-In the **Categories** tree, **Up** / **Down** choose a node, **Left** / **Right** close and open
-a branch, and **Home** / **End** go to the first / last node.
+| Keys | What they do |
+|---|---|
+| **Tab** / **Shift+Tab** | The next / previous stop: the paste bar, the tabs above the list, **Type**, **Display options**, the column titles, the list, the bar over its end while two or more downloads are selected, and the open details' buttons, tabs and boxes |
+| **F6** / **Shift+F6** | The next / previous part of the window: the toolbar, the paste bar, the tabs above the list, the list, the bar over its end, the details, the title bar's menus |
+| **Left** / **Right** | On the tabs: show the next / previous one. On the column titles, the toolbar, the title bar's menus or the bar over the list: move along it |
+| **Enter** or **Space** | On a column title: sort by it (again: reversed). On a button: press it. On a menu: open it |
+| **Down** | On the toolbar's **Add**, **Start queue** and **Stop queue**: open its menu. On a menu: open it |
+
+A part that isn't shown (the paste bar hidden, fewer than two downloads selected) is skipped.
 
 ## Menus and windows
 
@@ -73,9 +79,6 @@ a branch, and **Home** / **End** go to the first / last node.
 | **Enter**, or an item's underlined letter | Run the highlighted item |
 | **Esc** | Close a menu or dialog (an open drop-down list first) |
 | **Enter** | In **Download file info**: **Download now** |
-| **Tab** | Move between the paste bar, the categories and the download list |
-| **Up** / **Down**, **Left** / **Right** | In the **Categories** pane: the next category; close or open a branch |
-| **Shift+F10** or the **Menu** key | In the **Categories** pane: the selected category's menu (**Properties**, **Add category...**, **Delete**) |
 | **Ctrl++** / **Ctrl+−** | Make everything larger / smaller, in every window (**View → Interface size**, 100 % to 200 %) |
 | **Ctrl+0** | Everything at its normal size (100 %) |
 

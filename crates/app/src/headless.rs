@@ -111,7 +111,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     }
     // No one to ask: nothing opens a window.
     s.show_start_dialog = false;
-    s.show_complete = false;
+    s.notify_complete = false;
     let hosts = setting(&args, "hosts", "MDM_REMOTE_HOSTS");
     crate::remote::set_hosts(hosts.as_deref());
     let downloads = setting(&args, "downloads", "MDM_DOWNLOADS").map(PathBuf::from);

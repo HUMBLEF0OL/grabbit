@@ -34,30 +34,46 @@ pub const NEEDS: &[(&str, &str)] = &[
         "tb-add-torrent",
         "Menus: Open a .torrent file; a magnet link",
     ),
-    ("tb-resume", "Toolbar: Resume"),
-    ("tb-stop", "Toolbar: Stop"),
+    (
+        "tb-resume",
+        "Resume, Start sharing; the downloads window over the tray",
+    ),
+    (
+        "tb-stop",
+        "Stop, Stop sharing; the downloads window over the tray",
+    ),
     ("tb-stop-all", "Toolbar: Stop all"),
-    ("tb-delete", "Toolbar: Delete"),
+    ("tb-delete", "Delete, Delete with files"),
     ("tb-delete-completed", "Toolbar: Delete completed"),
     ("tb-options", "Toolbar: Options"),
     ("tb-scheduler", "Toolbar: Scheduler"),
     ("tb-start-queue", "Toolbar: Start queue"),
     ("tb-stop-queue", "Toolbar: Stop queue"),
-    ("cat-all", "Categories: All downloads"),
+    ("cat-all", "The list's Type button and menu: All types"),
     ("cat-compressed", "Categories: Compressed"),
     ("cat-documents", "Categories: Documents (and General)"),
     ("cat-music", "Categories: Music"),
     ("cat-programs", "Categories: Programs"),
-    ("cat-video", "Categories: Video"),
-    ("cat-torrents", "Categories: Torrents"),
-    ("cat-unfinished", "Categories: Unfinished"),
-    ("cat-finished", "Categories: Finished"),
-    ("cat-queues", "Categories: Queues"),
+    (
+        "cat-video",
+        "Categories: Video; the Type button and menu: Videos; Add: a video",
+    ),
+    (
+        "cat-torrents",
+        "Categories: Torrents; the Type button and menu: Torrents",
+    ),
+    (
+        "cat-queues",
+        "The queue items: Add to queue, Move to queue, Remove from queue",
+    ),
     (
         "cat-folder",
         "A folder (a category of your own, a torrent's folder)",
     ),
-    ("cat-folder-open", "An open folder"),
+    (
+        "cat-folder-open",
+        "Open folder; the downloads window over the tray; the details dock: Saved to",
+    ),
     (
         "misc-emblem-ok",
         "The check badge (Finished, a synchronized queue)",
@@ -80,17 +96,18 @@ pub const NEEDS: &[(&str, &str)] = &[
     ("ft-disk-image", "Disk images (iso, dmg…)"),
     ("ft-font", "Fonts"),
     ("ft-torrent", "Torrent files"),
-    ("st-complete", "Status: complete"),
-    ("st-downloading", "Status: downloading"),
-    ("st-paused", "Status: paused"),
-    ("st-queued", "Status: queued"),
-    ("st-error", "Status: failed"),
-    ("st-seeding", "Status: seeding"),
+    (
+        "st-complete",
+        "Complete: Verify checksum, galleries, Options",
+    ),
+    ("st-error", "Failed: Verify checksum, galleries, Options"),
     ("ui-minimize", "Title bar: Minimize"),
     ("ui-maximize", "Title bar: Maximize"),
     ("ui-restore", "Title bar: Restore"),
-    ("ui-close", "Title bar: Close"),
-    ("ui-to-tray", "Title bar: Hide to the notification area"),
+    (
+        "ui-close",
+        "Title bar: Close; the selection bar: Clear the selection; the details dock: Close details; the downloads window over the tray: Close",
+    ),
 ];
 
 /// Icons only the Graphite layout draws (`[controls] chrome = "graphite"`): its menu rows,
@@ -106,23 +123,31 @@ pub const EXTRAS: &[(&str, &str)] = &[
         "Download: the paste bar's button, updates, the drop target",
     ),
     ("gx-search", "Find, Find next, Look up"),
-    ("gx-sidebar", "Toolbar: the details pane"),
-    ("gx-refresh", "Synchronization queue, Redownload"),
+    (
+        "gx-refresh",
+        "Synchronization queue, Redownload, Retry, Refresh download address; the downloads window over the tray",
+    ),
     ("gx-gauge", "Download limits, Speed Limiter"),
-    ("gx-filter", "A filtered column, Clear all filters"),
-    ("gx-window", "Show progress window, Open Grabbit"),
-    ("gx-external", "Open"),
+    ("gx-filter", "Find's search options"),
+    (
+        "gx-external",
+        "Open, Open in browser; the downloads window over the tray",
+    ),
     ("gx-apps", "Open with..."),
     ("gx-edit", "Move/Rename, Edit queue"),
     ("gx-shield", "Verify checksum, Options: Proxy / SOCKS"),
     ("gx-info", "Properties, Help contents"),
     ("gx-plus", "Add: a category, a queue"),
-    ("gx-minus", "Remove from queue"),
-    ("gx-dots", "Browse (…)"),
-    ("gx-grip", "Download complete: the drag handle"),
-    ("gx-pointer", "On double-click"),
+    ("gx-dots", "Browse (…), a download's More"),
+    (
+        "gx-grip",
+        "The details dock: the drag handle of a finished download's name",
+    ),
     ("gx-hash", "Add batch download"),
-    ("gx-copy", "Add batch download from clipboard"),
+    (
+        "gx-copy",
+        "Add batch download from clipboard, Copy address, Copy magnet link",
+    ),
     ("gx-rss", "RSS feeds"),
     ("gx-upload", "Export"),
     ("gx-merge", "Video helpers (joining streams)"),
@@ -130,10 +155,13 @@ pub const EXTRAS: &[(&str, &str)] = &[
     ("gx-browser", "A browser extension"),
     ("gx-bug", "Report a problem"),
     ("gx-keyboard", "Keyboard shortcuts"),
-    ("gx-world", "Home page, Options: Regional"),
+    (
+        "gx-world",
+        "Home page, Options: Regional; the Type button and menu: Web files",
+    ),
     ("gx-send", "Tell a friend"),
     ("gx-gift", "Support Grabbit"),
-    ("gx-adjust", "Options: General"),
+    ("gx-adjust", "Options: General; the list's Display options"),
     ("gx-network", "Options: Connection"),
     ("gx-device", "Options: Remote"),
     ("gx-key", "Options: Site logins"),
@@ -371,9 +399,9 @@ static SETS: LazyLock<Mutex<HashMap<String, Arc<Set>>>> = LazyLock::new(|| {
     // pixels; SOURCES.txt says which icon each is. Written by
     // design/graphite/source/export_icons.py.
     let graphite = builtin_files!("graphite";
-        16: ["cat-all.svg", "cat-compressed.svg", "cat-documents.svg", "cat-finished.svg",
+        16: ["cat-all.svg", "cat-compressed.svg", "cat-documents.svg",
             "cat-folder-open.svg", "cat-folder.svg", "cat-music.svg", "cat-programs.svg",
-            "cat-queues.svg", "cat-torrents.svg", "cat-unfinished.svg", "cat-video.svg",
+            "cat-queues.svg", "cat-torrents.svg", "cat-video.svg",
             "ft-archive.svg", "ft-audio.svg", "ft-code.svg", "ft-disk-image.svg", "ft-document.svg",
             "ft-executable.svg", "ft-font.svg", "ft-generic.svg", "ft-image.svg", "ft-pdf.svg",
             "ft-presentation.svg", "ft-spreadsheet.svg", "ft-text.svg", "ft-torrent.svg",
@@ -383,21 +411,19 @@ static SETS: LazyLock<Mutex<HashMap<String, Arc<Set>>>> = LazyLock::new(|| {
             "gx-device.svg", "gx-dots.svg", "gx-download.svg", "gx-edit.svg", "gx-external.svg",
             "gx-filter.svg", "gx-gauge.svg", "gx-gift.svg", "gx-grip.svg", "gx-hash.svg",
             "gx-info.svg", "gx-key.svg", "gx-keyboard.svg", "gx-link.svg", "gx-merge.svg",
-            "gx-minus.svg", "gx-network.svg", "gx-plus.svg", "gx-pointer.svg", "gx-power.svg", "gx-puzzle.svg",
+            "gx-network.svg", "gx-plus.svg", "gx-power.svg", "gx-puzzle.svg",
             "gx-refresh.svg", "gx-rss.svg", "gx-search.svg", "gx-send.svg", "gx-shield.svg",
-            "gx-sidebar.svg", "gx-sun.svg", "gx-moon.svg", "gx-upload.svg", "gx-user.svg", "gx-volume.svg",
-            "gx-window.svg",
+            "gx-sun.svg", "gx-moon.svg", "gx-upload.svg", "gx-user.svg", "gx-volume.svg",
             "gx-world.svg",
             "misc-down.svg", "misc-emblem-ok.svg", "misc-remove.svg", "misc-up.svg",
-            "st-complete.svg", "st-downloading.svg", "st-error.svg", "st-paused.svg",
-            "st-queued.svg", "st-seeding.svg", "tb-add.svg", "tb-add-torrent.svg", "tb-add-url.svg",
+            "st-complete.svg", "st-error.svg",
+            "tb-add.svg", "tb-add-torrent.svg", "tb-add-url.svg",
             "tb-delete-completed.svg", "tb-delete.svg", "tb-options.svg", "tb-resume.svg",
             "tb-scheduler.svg", "tb-start-queue.svg", "tb-stop-all.svg", "tb-stop-queue.svg",
-            "tb-stop.svg", "ui-close.svg", "ui-maximize.svg", "ui-minimize.svg", "ui-restore.svg",
-            "ui-to-tray.svg"];
-        24: ["cat-all.svg", "cat-compressed.svg", "cat-documents.svg", "cat-finished.svg",
+            "tb-stop.svg", "ui-close.svg", "ui-maximize.svg", "ui-minimize.svg", "ui-restore.svg"];
+        24: ["cat-all.svg", "cat-compressed.svg", "cat-documents.svg",
             "cat-folder-open.svg", "cat-folder.svg", "cat-music.svg", "cat-programs.svg",
-            "cat-queues.svg", "cat-torrents.svg", "cat-unfinished.svg", "cat-video.svg",
+            "cat-queues.svg", "cat-torrents.svg", "cat-video.svg",
             "ft-archive.svg", "ft-audio.svg", "ft-code.svg", "ft-disk-image.svg", "ft-document.svg",
             "ft-executable.svg", "ft-font.svg", "ft-generic.svg", "ft-image.svg", "ft-pdf.svg",
             "ft-presentation.svg", "ft-spreadsheet.svg", "ft-text.svg", "ft-torrent.svg",
@@ -407,18 +433,16 @@ static SETS: LazyLock<Mutex<HashMap<String, Arc<Set>>>> = LazyLock::new(|| {
             "gx-device.svg", "gx-dots.svg", "gx-download.svg", "gx-edit.svg", "gx-external.svg",
             "gx-filter.svg", "gx-gauge.svg", "gx-gift.svg", "gx-grip.svg", "gx-hash.svg",
             "gx-info.svg", "gx-key.svg", "gx-keyboard.svg", "gx-link.svg", "gx-merge.svg",
-            "gx-minus.svg", "gx-network.svg", "gx-plus.svg", "gx-pointer.svg", "gx-power.svg", "gx-puzzle.svg",
+            "gx-network.svg", "gx-plus.svg", "gx-power.svg", "gx-puzzle.svg",
             "gx-refresh.svg", "gx-rss.svg", "gx-search.svg", "gx-send.svg", "gx-shield.svg",
-            "gx-sidebar.svg", "gx-sun.svg", "gx-moon.svg", "gx-upload.svg", "gx-user.svg", "gx-volume.svg",
-            "gx-window.svg",
+            "gx-sun.svg", "gx-moon.svg", "gx-upload.svg", "gx-user.svg", "gx-volume.svg",
             "gx-world.svg",
             "misc-down.svg", "misc-emblem-ok.svg", "misc-remove.svg", "misc-up.svg",
-            "st-complete.svg", "st-downloading.svg", "st-error.svg", "st-paused.svg",
-            "st-queued.svg", "st-seeding.svg", "tb-add.svg", "tb-add-torrent.svg", "tb-add-url.svg",
+            "st-complete.svg", "st-error.svg",
+            "tb-add.svg", "tb-add-torrent.svg", "tb-add-url.svg",
             "tb-delete-completed.svg", "tb-delete.svg", "tb-options.svg", "tb-resume.svg",
             "tb-scheduler.svg", "tb-start-queue.svg", "tb-stop-all.svg", "tb-stop-queue.svg",
-            "tb-stop.svg", "ui-close.svg", "ui-maximize.svg", "ui-minimize.svg", "ui-restore.svg",
-            "ui-to-tray.svg"]);
+            "tb-stop.svg", "ui-close.svg", "ui-maximize.svg", "ui-minimize.svg", "ui-restore.svg"]);
     sets.insert(
         "graphite".to_owned(),
         Arc::new(Set::from_files(graphite, true)),
@@ -818,7 +842,9 @@ mod tests {
         let n = ids.len();
         ids.dedup();
         assert_eq!(ids.len(), n, "an id twice");
-        assert_eq!(EXTRAS.len(), 44);
+        // Plan 14a: gx-pointer (On double-click) and gx-minus (Remove from queue) went; 14c:
+        // gx-sidebar and gx-window (the Details pane's).
+        assert_eq!(EXTRAS.len(), 40);
         let graphite = set("graphite").unwrap();
         for (extra, _) in EXTRAS {
             assert!(extra.starts_with("gx-"), "{extra}");

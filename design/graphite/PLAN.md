@@ -113,6 +113,20 @@ A phase is ticked when its PR is merged into `dev` on origin (00, Paperwork).
 - [x] 11 Options in the main window (complete: 11a PR 79, 11b1 PR 80, 11b2 PR 81, merged
       2026-11-19; 11c Appearance not wanted; the moved windows' help pictures retaken in the
       closing PR)
+- [x] 14a The list's model (plan 14: views, Type menu, sort, Display options, row menus, the
+      selection bar; merged, PR 136)
+- [x] 14b The list's look (the ring glyph, rows, header, Display options, selection bar, Stop's
+      question, empty views, `/show list:<scene>`; merged into `dev` without a PR)
+- [x] 14c The details dock (in place of the Details pane; starts open it; When done by download;
+      `/show dock:<state>[:<tab>]`)
+- [x] 14d The progress and Done windows retired (no download opens a window; `/show progress`
+      refused; the shot scripts take the dock's scenes)
+- [x] 14e The dock's look (one line over a thin strip, the area graph, framed tables, stacked below
+      900 points, its rise)
+- [x] 14f Flyout, notifications, taskbar, When done (the small Downloads window over the tray, Windows
+      notifications, the red taskbar button; `/show flyout:<state>`)
+- [x] 14g The flyout's look (the boards' rows, cards, quiet commands and footer; at the tray's
+  corner for a taskbar on any side; the help pictures of the list and the details retaken)
 
 ## What is in this folder
 

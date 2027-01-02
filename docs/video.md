@@ -17,8 +17,8 @@ Any other page address that turns out to be a web page, not a file, is offered t
    *Paste the page's address and click Look up.*
 2. ![The video window after Look up: the qualities with their sizes, Save to, File name and Subtitles](images/help/video-qualities.webp)
    *Pick a quality, then Download now.*
-3. ![A video's progress window while yt-dlp brings it in](images/help/video-progress.webp)
-   *It downloads like any other file, in its own row and window.*
+3. ![A video's details under the list while yt-dlp brings it in](images/help/video-progress.webp)
+   *It downloads like any other file, in its own row.*
 
 ## yt-dlp and ffmpeg
 
@@ -62,15 +62,15 @@ If the list stays short, your own yt-dlp may be too old for YouTube: click **Use
 4. Choose **Subtitles** if you want them (see below).
 5. Click **Download now**, or **Later** to add it to the list without starting.
 
-The video then downloads like any other file, with its own row in the list and its progress window.
+The video then downloads like any other file, with its own row in the list and its details under it.
 
 ## How a video comes down
 
 yt-dlp looks the page up and picks the quality's video and sound. Grabbit's own downloader then brings each of them in, one after the other, the way it downloads any file:
 
-- **Over several connections**: as many as **Options → Connection** gives a file. The progress window counts the whole video as one, its strip one plain fill; **Show details** shows its speed over the last minute.
+- **Over several connections**: as many as **Options → Connection** gives a file. Its details count the whole video as one, its strip one plain fill, with its speed over the last minute.
 - **A stream sent in many small pieces** (HLS, DASH, as most sites other than YouTube send theirs) comes down that many pieces at once, each kept on disk as it arrives, then joined in order into one file, as yt-dlp joins them. Pieces encrypted with AES-128 are decrypted with the key the stream's playlist names. When their addresses expire, Grabbit asks yt-dlp for the stream's new list and carries on with the pieces still missing.
-- **Under your speed limits**: the **Speed Limiter**'s, the video's own (its progress window's **Limit**, under **Show details**), and the limit for all downloads together. A change applies at once.
+- **Under your speed limits**: the **Speed Limiter**'s, the video's own (the **Limit** row of its details), and the limit for all downloads together. A change applies at once.
 - **Paused and resumed** like a file, also after quitting Grabbit: it carries on from the bytes already saved.
 - **When an address stops working**: a video's addresses are signed and expire after a few hours (YouTube's after six). Grabbit asks yt-dlp for a fresh one for the same quality and carries on from where it stopped.
 
@@ -78,7 +78,7 @@ Then yt-dlp does what it does after a download: it joins the video and its sound
 
 YouTube serves each connection's long requests slowly, so Grabbit asks for the video in pieces of 10 MB at most, as yt-dlp does, and several at once.
 
-Some videos yt-dlp still downloads by itself, over its own connection, and the progress window says so:
+Some videos yt-dlp still downloads by itself, over its own connection, and its details say so:
 
 - a live stream still being recorded ([Recording a live stream](#recording-a-live-stream));
 - a stream sent over RTMP, RTSP, MMS or FTP;
@@ -88,15 +88,15 @@ For those, a new speed limit starts the download again with it, from where it wa
 
 ### Recording a live stream {#recording-a-live-stream}
 
-A live stream, a broadcast still going on, is recorded by yt-dlp with ffmpeg into an unfinished file, so Grabbit can't know its length. While it records, the progress window says **Recording...**, and the amount and the speed under its strip follow the size of what has been recorded so far.
+A live stream, a broadcast still going on, is recorded by yt-dlp with ffmpeg into an unfinished file, so Grabbit can't know its length. While it records, its details say **Recording...** under the strip, and the amount and the speed over it follow the size of what has been recorded so far.
 
-- **Recording... shows from the moment the recorder opens its file**, once it has connected to the stream (a few seconds after the download starts; until then the window says **Connecting...**; a stream that can't be reached never gets there). The amount shows what has reached the disk, and the recorder writes it in blocks of 256 KB, so it stays at 0 KB until the first block is written (that can take a while on a stream of low bitrate), then grows block by block. **Stop and save** before the first block keeps nothing yet: the download is left stopped, with its empty file, for **Resume** to record anew. An empty unfinished file an earlier run left is removed when the recording starts again (it holds nothing), so a resumed recording shows **Recording...** from the same moment.
-- **Stop and save** is what the progress window's pause button reads for a live stream that is recording. It, **Stop** and **Stop all** in the list (toolbar and menus), a queue's stop (by hand or at its scheduled stop time) and the phone page's pause all end the recording and keep it. Grabbit makes the recording an MP4 itself, as yt-dlp does when a live stream ends: the streams are copied as they are, nothing is converted. The window says **Saving...** meanwhile, and the download is then **Complete**, as when a live stream ends by itself: the queue goes on and the completion notice and actions run.
+- **Recording... shows from the moment the recorder opens its file**, once it has connected to the stream (a few seconds after the download starts; until then its details say **Connecting...**; a stream that can't be reached never gets there). The amount shows what has reached the disk, and the recorder writes it in blocks of 256 KB, so until the first block is written (that can take a while on a stream of low bitrate) there is none and **Recording...** is in its place, large, over the strip; then it grows block by block. **Stop** before the first block keeps nothing yet: the download is left stopped, with its empty file, for **Resume** to record anew. An empty unfinished file an earlier run left is removed when the recording starts again (it holds nothing), so a resumed recording shows **Recording...** from the same moment.
+- **Stopping a live stream that is recording saves it.** **Stop** in its details and in the list, **Stop all** (toolbar and menus), a queue's stop (by hand or at its scheduled stop time) and the phone page's pause all end the recording and keep it. Grabbit makes the recording an MP4 itself, as yt-dlp does when a live stream ends: the streams are copied as they are, nothing is converted. Its details say **Saving...** meanwhile, and the download is then **Complete**, as when a live stream ends by itself: the queue goes on and the completion notice and actions run.
 - **The last moments may be missing:** at most the last 1 MiB the recorder hadn't written yet. That is a few seconds of video, and up to about a minute for a stream with sound only.
 - **If the MP4 can't be made**, the recording is kept as an MPEG-TS file (`.ts`), which most players open. If that can't be done either, the download says so and the unfinished file stays as it is.
 - **The recording is removed only when the MP4 holds all of it**: as long as the recording to within a second, its picture and its sound each too (ffprobe's durations; without them, at least 90 % of the recording's size). A shorter MP4 is kept with the recording beside it, as `My stream (recording 1).ts`, and the download's log says why (if the recording can't be renamed, the log says so: it stays as the unfinished file).
 - **A recording in several parts** (a picture and a sound part yt-dlp left apart) is made one MP4 with all of them. If they can't be joined, the download says so and every part stays as it is.
-- **Cancel** in the progress window only stops the download: the recording stays in its unfinished file. So does reaching a [download limit](queues-and-scheduler.md#download-limits), which counts a recording as it grows and stops it as it stops other downloads. **Resume**, or Grabbit starting the download again by itself (after a network adapter change or the download limit, or a queue that starts when Grabbit opens), records the stream anew. It first sets the earlier recording aside, next to it, as `My stream (recording 1).ts` (then `(recording 2)`, and so on), so nothing is recorded over; so it does when the stream has ended meanwhile and the download goes on as a normal video. (An unfinished MPEG-TS file yt-dlp downloads directly, without its resume state, is taken for a recording the same way: it starts over, what it had kept aside.) If that file can't be set aside, Grabbit doesn't record over it and says so.
+- Reaching a [download limit](queues-and-scheduler.md#download-limits), which counts a recording as it grows, stops it as it stops other downloads: the recording stays in its unfinished file. **Resume**, or Grabbit starting the download again by itself (after a network adapter change or the download limit, or a queue that starts when Grabbit opens), records the stream anew. It first sets the earlier recording aside, next to it, as `My stream (recording 1).ts` (then `(recording 2)`, and so on), so nothing is recorded over; so it does when the stream has ended meanwhile and the download goes on as a normal video. (An unfinished MPEG-TS file yt-dlp downloads directly, without its resume state, is taken for a recording the same way: it starts over, what it had kept aside.) If that file can't be set aside, Grabbit doesn't record over it and says so.
 - These kept recordings aren't the download's own files: **Delete** with its files leaves them.
 - Closing Grabbit while a live stream records, or while it saves one, stops it without saving: the recording stays in its unfinished file (a half-made MP4 is left as `<name>.temp.mp4`, which **Delete** with its files removes), and it is set aside when the download starts again. The command line (`grabbit-cli`) doesn't save a live stream this way.
 - A live stream saved by a queue's stop counts as complete, so a daily queue doesn't start it again the next day.
@@ -114,7 +114,7 @@ When the video has subtitles, the **Subtitles** list offers them: the uploader's
 
 Grabbit offers the same choice again for the next video when it has that language.
 
-A site may refuse subtitles when it's asked too often: YouTube does, most of all for its translated captions. The video is saved all the same. Grabbit asks for the subtitles once more after 20 seconds, and if they still don't come, the **Done** window (under **Saved to**) and the download's log say which ones are missing and why. Try them again later. When subtitles meant to go inside the video only come on that second try, they're saved beside it instead.
+A site may refuse subtitles when it's asked too often: YouTube does, most of all for its translated captions. The video is saved all the same. Grabbit asks for the subtitles once more after 20 seconds, and if they still don't come, the download's details and its log say which ones are missing and why. Try them again later. When subtitles meant to go inside the video only come on that second try, they're saved beside it instead.
 
 ## Playlists and channels
 
@@ -137,7 +137,7 @@ A page address that points at one video inside a playlist or a mix (for example 
 
 ## Speed limits
 
-Videos keep to the [Speed Limiter](connections-and-speed.md#speed-limiter): the limit for one file, a video's own limit (the **Limit** row of its progress window's details), and the limit for all downloads together, which they share with every other download. Grabbit's own downloader brings them in, so a change applies at once, as for a file.
+Videos keep to the [Speed Limiter](connections-and-speed.md#speed-limiter): the limit for one file, a video's own limit (the **Limit** row of its details), and the limit for all downloads together, which they share with every other download. Grabbit's own downloader brings them in, so a change applies at once, as for a file.
 
 A video yt-dlp downloads by itself ([How a video comes down](#how-a-video-comes-down)) takes a limit only as it starts: when you turn the limiter on or off, change its settings or the video's own limit, Grabbit stops it and starts it again with the new limit, and it goes on from where it was (the log says "Stopped: the speed limit changed; starting again with it"). A live stream that is recording is the exception: restarting it would cut the recording, so it keeps recording and takes the limit the next time it starts. Under the limit for all downloads, such videos share it evenly: when another starts, the ones running with more than their share start again with it; when one ends, the others keep theirs. A gallery's pictures that Grabbit brings in follow a change at once; what gallery-dl still fetches itself starts again with the new limit, skipping the files already saved. Other changes (torrents taking more or less of the limit for all downloads, **Only while I'm using the computer**) apply to the next one that starts.
 
@@ -191,7 +191,7 @@ Some sites, YouTube among them, send each viewer to a nearby video server, somet
 
 ## If a video won't download
 
-- Hover over the download's **Status**, or open its progress window, to read yt-dlp's message.
+- Read yt-dlp's message beside the download's name in the list (point at it to see all of it), or click the download to open its details.
 - **No video this can download on that page** means yt-dlp found nothing on the page. Check that the address is the video's own page.
 - **This video needs you to be signed in**, or the site wants you signed in: see [Sites that want you signed in](#sites-that-want-you-signed-in).
 - Sites change often, and a newer yt-dlp usually fixes it. Grabbit keeps its own yt-dlp up to date: once a session, when the video window opens, it fetches the newest release in the background (checked against yt-dlp's signature, never older; the one before is kept). So quit Grabbit (**Tasks → Exit**), start it again, open the video window, wait a moment, and try again. A yt-dlp you chose with **Use another program...** is yours to update (`yt-dlp -U`).

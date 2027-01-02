@@ -6,29 +6,29 @@
 
 Every download keeps a log of its recent events: retries, redirects, the server's answers and errors.
 
-- Hover over the download's **Status** in the list to see them.
-- Or open its progress window (double-click an unfinished download). The connection table shows what each connection is doing, and **Retrying** with the reason when one fails.
+- Point at the download's name in the list to see the latest ones. After an error, the reason is beside the name.
+- Click the download: in its details under the list, **Connections** shows what each connection is doing, and **Retrying** with the reason when one fails.
 - **File properties** (**Alt+Enter**) shows **Last try** and its **Result**.
 
 ## A download says Error
 
-1. Read the reason (hover over **Status**).
+1. Read the reason beside its name (point at it to see all of it).
 2. Select the download and click **Resume**. Many errors are a server or connection having a bad moment.
 3. If the link has expired (common for links from sites you sign in to, or links with a time limit in them), get a new one: right-click → **Refresh download address...**. See [Resume a broken download](guide-resume-broken-download.md).
 4. If it says **the file changed on the server**, the file isn't the one Grabbit started with. Right-click → **Redownload** to start again from the beginning.
 5. If it says **Google Drive won't give this file now**, Drive's download limit for that file was reached. See [Google Drive links](adding-downloads.md#google-drive-links).
-6. If it says **the site sent a web page instead of the file**, the link led to the site's own page: a file host's countdown, a captcha, a **Download** button to press, or a sign-in. Grabbit never saves that page as your file. Click **Open in browser** in the download's progress window (or open the link yourself), finish there, and when the browser starts the real download, Grabbit's extension hands it to Grabbit. Without the extension, let the browser download it.
+6. If it says **the site sent a web page instead of the file**, the link led to the site's own page: a file host's countdown, a captcha, a **Download** button to press, or a sign-in. Grabbit never saves that page as your file. Click **Open in browser** in the download's details (or open the link yourself), finish there, and when the browser starts the real download, Grabbit's extension hands it to Grabbit. Without the extension, let the browser download it.
 7. If it says **this site lets only browsers through**, the site's bot check (Cloudflare's, for one) turned Grabbit away. Grabbit has already asked once more connecting the way your browser does, with your browser's cookies for that site, and once under its own name (some checks let a program that says what it is through), and the site still wants its check answered in a browser. Hold **Alt** as you click the link: the browser opens it in the tab, runs the site's check there ("Just a moment...", sometimes a box to tick), and keeps the download that comes after it. Grabbit leaves that download alone for a minute after your click. See [Browser integration](browser-integration.md#keys-to-force-or-prevent-capture).
 
 ## A download starts over instead of resuming
 
-- Look at **Can resume** in the progress window (click **Show details**). **No** means the server can't send a file in parts, so Grabbit can't continue it later.
+- Look at **Can resume** in the download's details (click it in the list). **No** means the server can't send a file in parts, so Grabbit can't continue it later.
 - Some servers report a new date for the same file every time. Tick **Options → Downloads → Ignore file modification time changes when resuming a download**.
 
 ## Downloads are slow
 
 - Check that the Speed Limiter is off: **Downloads → Speed Limiter → Turn off**. Also look at **Downloads → Speed Limiter → Settings → Limit all downloads together to**, which applies even with the limiter off.
-- Check the download's own **Limit** in its progress window (**Show details**).
+- Check the download's own **Limit** in its details (click it in the list).
 - Check **Options → Connection**. A low **Default maximum connections**, or an exception for the server, means fewer connections. Rows marked **(auto)** are servers that refused more connections; Grabbit can't do more there.
 - Check **Download limits** in the Scheduler. When the limit is reached, downloads wait with **Waiting: the download limit is reached (Scheduler)**.
 
@@ -86,6 +86,7 @@ Grabbit draws its windows with Direct3D 12. A graphics driver can still misbehav
 - If neither can start, Grabbit draws with a software renderer (Microsoft's), so the window still opens (Remote Desktop, a virtual machine without a graphics driver). It works, but keeps the processor busier while a window changes.
 - When OpenGL fails on a card without Direct3D 12, Grabbit draws with Direct3D on Microsoft's software renderer (WARP) from the next start, and **View → Draw with** says why: OpenGL couldn't start, it is too old to draw Grabbit (older than 3.0, such as Intel's first HD Graphics, whose OpenGL 2.1 drew Grabbit's windows as garbage), its first window didn't show within 10 seconds, or Grabbit froze inside the graphics driver while OpenGL showed a frame (the older Intel HD Graphics and AMD Radeon cards' drivers did). Grabbit tries OpenGL again after a driver update or a while (never by time for one too old), and choosing **OpenGL** there tries it again at the next start.
 - If the graphics card is reset while Grabbit runs (a driver update), Grabbit starts again by itself. Lost twice in 10 minutes, it goes back to OpenGL, and **View → Draw with** says why.
+- If the window freezes inside the graphics card's Direct3D 12 driver (Intel's, NVIDIA's or AMD's), Grabbit draws with OpenGL from the next start, and **View → Draw with** says why. It tries Direct3D again after a graphics driver update or a month, and choosing **Direct3D** there tries it again at the next start.
 - Updating the graphics driver from the card maker's site (Intel, AMD or NVIDIA) fixes many of these problems.
 - A freeze whose report shows the window thread inside the graphics driver as it shows a frame (`ig4icd64.dll` or `ig9icd64.dll` for Intel, `nvoglv64.dll` for NVIDIA, `atio6axx.dll` for AMD, under `opengl32.dll`) is the driver's OpenGL stuck, not Grabbit: choose **View → Draw with → Direct3D** (the default) and restart Grabbit, and update the graphics driver. If **Draw with** says Direct3D didn't start there, the line under it says why; Grabbit then remembers the freeze and draws with WARP from the next start.
 - A freeze or crash report says which one was drawing, on which graphics card and driver, and why that one (chosen, the default, or the other one failing), on its `Drawing with:` line near the top: include it when you report a problem. A freeze report also says whether Grabbit was busy, waiting, or hardly ran at all (a computer too busy to run it); see [Crash reports](crash-reports.md).

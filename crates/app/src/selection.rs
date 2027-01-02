@@ -26,7 +26,7 @@ pub enum Pick {
     Clear,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Selection {
     /// Selected downloads, in the order they were selected.
     ids: Vec<u64>,
@@ -37,6 +37,11 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// The keys go on from download `id`'s row; what is selected stays.
+    pub fn focus_on(&mut self, id: u64) {
+        (self.focus, self.anchor) = (Some(id), Some(id));
+    }
+
     /// `rows`: the ids of the list's rows as shown.
     pub fn apply(&mut self, pick: Pick, rows: &[u64]) {
         let at = |i: usize| rows.get(i).copied();
@@ -115,6 +120,13 @@ impl Selection {
         self.ids = vec![id];
         self.focus = Some(id);
         self.anchor = Some(id);
+    }
+
+    /// These downloads, in the list's order; the first has the focus.
+    pub fn set_all(&mut self, ids: &[u64]) {
+        self.ids = ids.to_vec();
+        self.focus = ids.first().copied();
+        self.anchor = self.focus;
     }
 
     /// The list as shown now (another view, a filter, a sort): what isn't shown stops being

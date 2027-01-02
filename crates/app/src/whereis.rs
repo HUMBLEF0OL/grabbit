@@ -1,5 +1,5 @@
-//! Where a download's server is (#140): one line, shared by Download File Info, the progress
-//! window and Properties. The country's flag and name (`mdm_geo`: DB-IP's offline table, looked up
+//! Where a download's server is (#140): one line, shared by Download File Info, the details
+//! dock and Properties. The country's flag and name (`mdm_geo`: DB-IP's offline table, looked up
 //! on this computer, never asked of anyone), and the round trip the download's own connections
 //! measured (`mdm_engine::Server`), coloured near / medium / far with the word beside it. Its
 //! tooltip: the address, a CDN or a proxy said as such, how the time is measured, and DB-IP's
@@ -291,6 +291,11 @@ pub fn line(ui: &Ui, x: f32, baseline: f32, right: f32, seen: Option<&Seen>, id:
         (right - time_w).max(at + 30.0),
     );
     let mut all = shown.map_or(rc, |s| s.union(rc));
+    // As it reads, for screen readers: "Germany, about 20 ms (near)".
+    let said = match &time {
+        Some((t, _)) => format!("{words}, {t}"), // not translated: two texts
+        None => words.clone(),
+    };
     if let Some((t, colour)) = time {
         let after = at + rc.width() + 6.0;
         let dot = winui::separator_dot(&p, after, baseline, winui::MUTED());
@@ -302,8 +307,10 @@ pub fn line(ui: &Ui, x: f32, baseline: f32, right: f32, seen: Option<&Seen>, id:
     } else {
         tooltip(seen)
     };
-    ui.interact(all, egui::Id::unique(("server-line", id)), Sense::hover())
-        .on_hover_text(full);
+    let resp = ui.interact(all, egui::Id::unique(("server-line", id)), Sense::hover());
+    let role = egui::Role::Label;
+    winui::expose(&resp, role, &winui::literal(&said), true, None);
+    resp.on_hover_text(full);
 }
 
 #[cfg(test)]

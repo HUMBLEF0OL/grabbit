@@ -2,69 +2,70 @@
 
 [← Back to docs index](README.md)
 
-## The progress window
+## A download's progress
 
-Each running download has its own progress window. It opens when the download starts (unless you turned that off in **Options → Downloads → Customize "Download progress" dialog → Edit...**); to open it again, double-click the download in the list.
+A download shows its progress in its [details](download-list.md#a-downloads-details), under the list: click it there. One you start while the main window is hidden in the notification area shows in a small window over it, unless you turned that off. In the tray icon's menu, **Downloads** opens that window with every running download, a queue's too, and **Downloads in progress** opens one's details in the main window. See [The tray icon](getting-started.md#the-tray-icon).
 
-![The progress window](images/progress.webp)
+![A download's details under the list: how far it is, its strip, its speed and the Info tab](images/progress.webp)
 
-It shows the file's name (and, when it isn't simply downloading, its state: **Stopped**, **Waiting**, **Stopped by an error** and so on), then:
+The details show the file's name, with where it comes from beside it (a finished one's folder), then:
 
-- How far it is, large, with the time left beside it.
+- How far it is, large, or its state (**Stopped**, **Waiting**, **Error** and so on). On the same
+  line, how much has come of the whole and the speed (**2.38 of 5.80 GB, 18.400 MB/s**), and the
+  time left.
 - A strip of the whole file. The file is split into parts that download side by side; each part
   has its own place in the strip, as wide as its share of the file, filled as far as it has come,
   with a small mark where it is being written now. With many small parts the strip is one
   plain fill. A torrent's strip shows its pieces: the brighter a place, the more of its pieces
   are in. A video's strip is one plain fill.
-- How much has come of the whole (**2.38 of 5.80 GB**), and the speed.
+- **Speed, last 60 s**: a graph of the last minute, with the limit as a dashed line, so you can
+  see whether the limit holds the download back. It starts empty when the details open.
+
+In a window narrower than 900 points, **Info** and the other tabs are under these instead of beside
+them.
 
 Each state has its own look:
 
-- **Stopped**: the strip turns grey and the percent dims; **Resumes where it stopped** when the
-  server allows it.
-- **Stopped by an error**: the part still missing is hatched in red, and the reason is in its
-  own line under the strip, such as **The download link has expired (HTTP 403).**
+- **Stopped**: the strip turns grey, with how much is in and its percent beside the word.
+- **Error**: the part still missing is hatched in red, how much is kept is beside the word, and the
+  reason is under the strip, with what to do about it, such as **The download link has expired
+  (HTTP 403). Refresh the download address and it carries on from 41%.**
 - **Size not known**: the server didn't say how big the file is, so the reading is how much has
   come, with the speed beside it, and there is no time estimate.
-- **Waiting**: the queue it waits in, such as **in Main queue**.
-- **Finishing** once every byte is in (**Writing the file**), **Joining picture and sound** for
-  a video, or **Checking files** for a torrent (the bytes checked, then it downloads what's
-  missing).
+- **Waiting**: the queue it waits in, and its size.
+- **Done**: where the file is, and its size.
+- Once every byte is in: **Writing the file**, or **Joining picture and sound** for a video. A
+  torrent says **Checking files** while it checks its bytes, then downloads what's missing.
 - **At Real-Debrid** (or your service): how far your debrid service has come; then the files
   come here at full speed.
 - **Sharing**, for a finished torrent: its ratio, what it sent and to how many peers.
 - **Got a web page**: the site sent a page (a waiting page, a check) instead of the file; open it
   in your browser.
 
-**Show details** widens the window to the right (it moves left if it would run past the screen's edge); **Hide details** makes it narrow again. On the left:
+**Info** has:
 
-- **Saved to** — the folder; its button shows the download there.
-- **From** — the download's address; its button copies it.
+- **Saved to** — the folder; click it to show the download there.
+- **From** — the download's address; click it to copy it.
 - **Server** — where the server is, and how near. See [Where the server is](#where-the-server-is).
 - **Can resume** — **Yes** if the server lets Grabbit continue the download later, **No** if it doesn't.
 - **Limit** — a limit for this download only. See [For one download](#for-one-download).
-- **When done** — what happens when this download finishes: **Show the Done window**, **Do nothing**, **Exit Grabbit**, **Shut down**, **Sleep** or **Hibernate**. With the last three, **Force apps to close** keeps other programs from holding it up.
+- **When done** — what happens when this download finishes: **Notify me** (a Windows notification), **Do nothing**, **Exit Grabbit**, **Shut down**, **Sleep** or **Hibernate**. With the last three, **Force apps to close** keeps other programs from holding it up. All but **Do nothing** notify you first.
 
 A video shows **Format** and **Downloaded by** in place of **Server** and **Can resume**.
 
-On the right, **Speed, last 60 s**: a graph of the last minute, with the limit as a dashed line,
-so you can see whether the limit holds the download back. It starts empty when the window opens.
-Under it, **Connections**: one row per connection, with its number, how much it has received and
+**Connections** has one row per connection, with its number, how much it has received and
 its speed, or what it is doing (receiving ones first, then those retrying, connecting, and done).
 
 The buttons:
 
 - **Stop** stops the download and keeps what it has; **Resume** continues it. When the server can't resume (**Can resume: No**), **Stop** asks first, since the download would start over: **Keep downloading** or **Stop anyway**.
 - A failed download offers **Retry**, or **Refresh download address...** when its link expired or was refused. When the site sent a web page instead of the file, **Open in browser** gets past it.
-- **Cancel** stops the download and closes the window. The download stays in the list and can be resumed.
-- Closing the window with its close box, or pressing **Esc**, keeps the download running.
-- **Hide to the notification area** (a short dash with an arrow down to the corner; on Windows in
-  the title bar, left of Minimize) puts the window in the notification area; **Downloads in
-  progress** in the tray icon's menu brings it back. See [The tray icon](getting-started.md#the-tray-icon).
+- **×**, or **Esc**, closes the details; the download goes on.
+
 
 ## Where the server is
 
-**Download file info**, the progress window and **Properties** show where a download's server is: its country's flag and name, then the time a round trip to it takes, such as **about 24 ms (near)**.
+**Download file info**, a download's details and **Properties** show where a download's server is: its country's flag and name, then the time a round trip to it takes, such as **about 24 ms (near)**.
 
 - **Near** (green): under 60 ms, usually the same country or the next one.
 - **Medium** (amber): 60 to 150 ms, usually the same continent.
@@ -79,18 +80,16 @@ How Grabbit knows:
 - **A server on your computer or your local network** shows as such, with no flag.
 - **Through a proxy**, Grabbit only sees the proxy, so it says **through a proxy** (with the proxy's country when it knows it) instead of guessing the server's. A VPN that works at the system level can't be seen: the country is then the server's, but the time includes the VPN's detour.
 - **A content delivery network** (Cloudflare, Amazon CloudFront, Fastly, Akamai and others) serves a file from a server near you, not from the site owner's. The tooltip says so: the place is the network's server, not where the site is.
-- Torrents and galleries have no single server of Grabbit's own (peers, or the many a gallery's pictures come from), so their windows don't show one. A video in one file shows the server it comes from.
+- Torrents and galleries have no single server of Grabbit's own (peers, or the many a gallery's pictures come from), so their details don't show one. A video in one file shows the server it comes from.
 
 **Properties** keeps what the last run saw, so a finished download still shows where it came from.
 
 ## When a download finishes
 
-The **Done** window shows the file's name, its size, how many files it saved (when there are
-several) and where: click the folder under **Saved to** to see it there. Choose **Open** (its
-arrow has **Open with...**), **Open folder** or **Close**; **Enter** runs the filled one, **Esc**
-closes the window. A download saved as a folder, such as a torrent of several files, opens its main file, the one it is mostly made of, and **Open folder** shows that file in the folder; when there is no main file, **Open folder** opens the folder and **Open file** lists its largest files. If the file was moved or deleted since, the window says so under **Saved to** and **Open folder** becomes the default. You can also drag the file's name at the top of the window into Explorer, an email or a chat to drop the file there, or reach it with **Tab** and press **Ctrl+C** to copy the file, then paste it in a folder. As when you drag a file in Explorer, a folder on the same drive gets the file moved there and another drive gets a copy (hold **Shift** to move it, **Ctrl** to copy it). The download follows a moved file: the list and **Open** find it in its new place. The window shows above your other programs until you click it, without taking the keyboard from the one you're typing in.
+The list shows it finished, and [its details](download-list.md#a-downloads-details) have **Open** (its
+arrow has the largest files and **Open with...**) and, after **Saved to**, its folder: click it to see the file there. A download saved as a folder, such as a torrent of several files, opens its main file, the one it is mostly made of, and its folder shows that file; when there is no main file, **Open folder** opens the folder and **Open file** lists its largest files. If the file was moved or deleted since, the details say so, with **Open folder** in its place.
 
-Tick **Don't show this window again** to stop seeing it. It can be turned back on in **Options → Downloads → Show download complete dialog**.
+You can also drag the file's name at the top of its details into Explorer, an email or a chat to drop the file there. As when you drag a file in Explorer, a folder on the same drive gets the file moved there and another drive gets a copy (hold **Shift** to move it, **Ctrl** to copy it). The download follows a moved file: the list and **Open** find it in its new place.
 
 ## How Grabbit uses connections
 
@@ -108,10 +107,10 @@ Each connection writes straight into the file's place on disk, in a part file na
 
 A download resumes where it stopped: after you stop it, after the connection drops, or after Windows or Grabbit crashes. Grabbit saves how far each part has got as it goes.
 
-- A connection that fails is retried on its own. The progress window's table shows **Retrying** and the reason.
+- A connection that fails is retried on its own. **Connections**, in its details, shows **Retrying** and the reason.
 - To continue a stopped download, select it and click **Resume** on the toolbar (or **File → Resume**).
 - Before continuing, Grabbit checks that the file on the server is still the same. If it changed, the download stops with **the file changed on the server**. Use **Redownload** to start again from the beginning.
-- If **Can resume** (under **Show details**) is **No**, the server can't send a file in parts. Grabbit then downloads it over one connection, and a download that stops has to start over.
+- If **Can resume** (in the download's details) is **No**, the server can't send a file in parts. Grabbit then downloads it over one connection, and a download that stops has to start over.
 
 [Resume a broken download](guide-resume-broken-download.md) covers expired links too.
 
@@ -158,7 +157,7 @@ Tick **Only while I'm using the computer** to apply it only while you use the mo
 
 ### For one download
 
-In the download's progress window, click **Show details**:
+Click the download in the list; its details open under it:
 
 1. In the **Limit** row, tick **Limit to**.
 2. Type the speed in KB/s. The new limit applies once typed.

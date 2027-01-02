@@ -11,7 +11,7 @@ Grabbit comes with two queues:
 - **Main download queue** — where **Later**, batch downloads and imported lists go. A download leaves it when it is finished.
 - **Synchronization queue** — finished downloads stay in it instead of leaving. It is the only queue that takes finished downloads.
 
-You can add your own queues in the Scheduler, or with **New queue...** in a download's right-click menu.
+You can add your own queues in the Scheduler, with **New queue...**.
 
 ### Put downloads in a queue
 
@@ -19,19 +19,19 @@ You can add your own queues in the Scheduler, or with **New queue...** in a down
 - Or select downloads in the list, right-click and choose **Add to queue**, then the queue. A download that is already in a queue shows **Move to queue** instead.
 - To take a download out of its queue, right-click it and choose **Remove from queue**. The download stays in the list.
 
-The **Q** column shows which downloads are in a queue. Under **Queues** in the categories pane, select a queue to see only its downloads.
+A download that hasn't started yet is under the **Waiting** tab, its row naming the queue it waits in; one stopped part-way stays under **Active**, a failed one under **Errors**. Right-click a download for **Add to queue**, **Move to queue** and **Remove from queue**; the Scheduler edits each queue's files.
 
 ### Start and stop a queue
 
 - **Start queue** and **Stop queue** on the toolbar start and stop the **Main download queue**. The arrow next to each button lists every queue.
 - **Downloads → Start queue** and **Downloads → Stop queue** list them too.
-- Or right-click a queue under **Queues** and choose **Start now** or **Stop**.
+- Or open the **Scheduler**, choose the queue and click **Start now** or **Stop**.
 
 A running queue starts its downloads in list order, a few at a time (four by default). When one fails, it moves to the end of the queue and is tried again 30 seconds later. The queue stops when nothing is left to download.
 
 ## The Scheduler
 
-Open it with **Scheduler** on the toolbar or **Downloads → Scheduler**. Right-clicking a queue and choosing **Schedule** or **Edit queue** opens it on that queue. It opens in the main window, as a section of [Options](options.md) listed under **Tools**, in place of the download list; the toolbar, the paste bar and the status bar stay, and downloads keep running. **← Downloads** (or **Esc**, or **Alt+Left**) goes back to the list.
+Open it with **Scheduler** on the toolbar or **Downloads → Scheduler**. It opens in the main window, as a section of [Options](options.md) listed under **Tools**, in place of the download list; the toolbar, the paste bar and the status bar stay, and downloads keep running. **← Downloads** (or **Esc**, or **Alt+Left**) goes back to the list.
 
 ![The Scheduler: the queues on the left with Download limits, the selected queue's Schedule tab on the right](images/help/scheduler.webp)
 *1 the queues, 2 Download limits, 3 the queue's schedule, 4 its files.*

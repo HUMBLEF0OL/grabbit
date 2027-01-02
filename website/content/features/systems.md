@@ -9,7 +9,7 @@ group: app
 order: 340
 since: 0.1.0
 shot: /assets/screens/main-light.webp
-shot_alt: The main window on Windows 11: the toolbar, the categories on the left and the download list on the right
+shot_alt: The main window on Windows 11: the toolbar, the paste bar, the download list and a download's details under it
 where: The download page: pick your system's file
 help: getting-started.md#choose-a-download
 ---

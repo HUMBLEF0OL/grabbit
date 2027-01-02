@@ -32,6 +32,16 @@ APP = REPO / "crates" / "app" / "assets" / "themes" / "graphite" / "icons"
 NEEDS_RS = REPO / "crates" / "app" / "src" / "themeicons.rs"
 SIZES = (16, 24)
 STROKE_WIDTH = "1.75"
+# Mapped for the prototype (graphite.html draws them) and no longer a need of the app's.
+PROTOTYPE_ONLY = {
+    "cat-unfinished",
+    "cat-finished",
+    "st-downloading",
+    "st-paused",
+    "st-queued",
+    "st-seeding",
+    "ui-to-tray",
+}
 EMPTY_PATH = '<path stroke="none" d="M0 0h24v24H0z" fill="none"/>'
 
 
@@ -55,10 +65,11 @@ def needs(const: str = "NEEDS") -> list[str]:
 
 
 def mapping() -> dict[str, str]:
-    """need -> Tabler outline name: iconmap.py's first column, then gen3.py's REFINE."""
+    """need -> Tabler outline name: iconmap.py's first column, then gen3.py's REFINE, without
+    the names only the prototype draws."""
     names = {need: pair[0] for need, pair in literal(HERE / "iconmap.py", "MAP").items()}
     names.update(literal(HERE / "gen3.py", "REFINE"))
-    return names
+    return {need: name for need, name in names.items() if need not in PROTOTYPE_ONLY}
 
 
 def extra_mapping(extras: list[str]) -> dict[str, str]:

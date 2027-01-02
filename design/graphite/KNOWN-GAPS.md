@@ -19,13 +19,14 @@ Plans and PRs link here instead of explaining a missing check again.
 - **What:** CLAUDE.md rule 6 asks each changed window in pictures, before and after, light and
   dark. The upstream-port batches were merged with their checks as proof and these pictures
   still owed:
-  - PR 39: **View → Draw with**'s reason line; the progress window's error for a file host's
-    page (**Open in browser**).
+  - PR 39: **View → Draw with**'s reason line; the error for a file host's page (**Open in
+    browser**), in the details dock since plan 14d (`/show dock:webpage`).
   - PR 41: **Options → Save to**'s new **Mark downloaded files as coming from the internet**
     row (the temporary-folder row below it moved down 22 px); **Download video** with a
-    sound-only choice (Music's folder) and with a title that has line breaks; the progress
-    window's connections row while yt-dlp works; the notice when a file dragged out of
-    **Download complete** was moved elsewhere.
+    sound-only choice (Music's folder) and with a title that has line breaks; the
+    notice when a file dragged out was moved elsewhere, in the details dock since plan 14d
+    (`/show dock:moved`). (The progress window's connections row while yt-dlp works went with
+    that window.)
   - PR 42: **Options → Downloads**' User-Agent row with its new **Automatic** box;
     **Download video**'s JavaScript-runtime note for YouTube.
 - **Until then:** the PRs' test output stands in for them (each window's logic is tested).

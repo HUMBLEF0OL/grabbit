@@ -317,6 +317,7 @@ pub fn pane<R>(
     let view = ui.max_rect();
     let (need_v, need_h) = bars(content, view.size(), ui.ctx().pixels_per_point());
     if !need_v && !need_h {
+        let _place = crate::winui::Place::enter(id, view.min);
         return body(ui, view.min);
     }
     let trail_bar = if need_v { THICK } else { 0.0 };
@@ -344,7 +345,10 @@ pub fn pane<R>(
             .viewport(|v| v.this_pass.widgets.get_layer(layer).count())
     };
     let first = count();
-    let out = body(&mut inner, at);
+    let out = {
+        let _place = crate::winui::Place::enter(id, at);
+        body(&mut inner, at)
+    };
     let drawn = first..count();
 
     // The control the keyboard just focused (Tab), into view.
@@ -436,16 +440,22 @@ pub fn pane<R>(
     out
 }
 
+/// Whether `content` points don't fit in `view`, so a scroll bar shows.
+///
+/// One device pixel over is the window's client rounded down at the interface size (520 points at
+/// 125 % is 650 px, and the client came back 649), not content left out: both bars showed over a
+/// window whose content was wholly visible (#672). Counted in whole device pixels, so the
+/// conversion's float noise can't tip it either way.
+pub(crate) fn over(content: f32, view: f32, ppp: f32) -> bool {
+    ((content - view) * ppp).round() > 1.0
+}
+
 /// Which scroll bars a `content` needs in `view`: (vertical, horizontal), both in points, with
 /// `ppp` device pixels to a point. A bar takes room from the other direction, which can make
 /// that one needed too.
 fn bars(content: Vec2, view: Vec2, ppp: f32) -> (bool, bool) {
     use crate::scrollbar::THICK;
-    // One device pixel over is the window's client rounded down at the interface size (520
-    // points at 125 % is 650 px, and the client came back 649), not content left out: both bars
-    // showed over a window whose content was wholly visible (#672). Counted in whole device
-    // pixels, so the conversion's float noise can't tip it either way.
-    let over = |content: f32, view: f32| ((content - view) * ppp).round() > 1.0;
+    let over = |content: f32, view: f32| over(content, view, ppp);
     let mut v = over(content.y, view.y);
     let h = over(content.x, view.x - if v { THICK } else { 0.0 });
     v = v || (h && over(content.y, view.y - THICK));

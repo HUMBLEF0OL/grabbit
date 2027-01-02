@@ -2,7 +2,7 @@
 
 [← Back to docs index](README.md)
 
-Grabbit downloads BitTorrent files from magnet links and `.torrent` files. Torrents appear in the same list as other downloads, marked **Torrent** in the **Source** column, and can be queued and scheduled like them.
+Grabbit downloads BitTorrent files from magnet links and `.torrent` files. Torrents appear in the same list as other downloads, with **Torrent** in their row's note, and can be queued and scheduled like them.
 
 ## Add a torrent
 
@@ -18,10 +18,10 @@ Grabbit downloads BitTorrent files from magnet links and `.torrent` files. Torre
 
 1. ![Add torrent with a torrent's files as a folder tree, the folder they go to, and Download now](images/help/torrent-add.webp)
    *Untick what you don't want, then Download now.*
-2. ![A torrent's progress window: how far it is, with its pieces lit in the strip](images/help/torrent-files.webp)
-   *Its progress window: the pieces it has light up in the strip.*
-3. ![A torrent's progress window with its details: its pieces, peers and limits, and its files](images/help/torrent-pieces.webp)
-   *Show details: the torrent's numbers, its files, peers and trackers.*
+2. ![A torrent's details under the list: how far it is, with its pieces lit in the strip](images/help/torrent-files.webp)
+   *Its details: the pieces it has light up in the strip.*
+3. ![A torrent's details with the Peers tab open: who its pieces come from](images/help/torrent-pieces.webp)
+   *The tabs beside it: the torrent's numbers, its files, peers and trackers.*
 
 You can also paste a magnet link into the paste bar (its button says **Add torrent**), drop a magnet link or a `.torrent` file on the main window, or drop a magnet link or a `.torrent` file on the drop target (**Tasks → Show drop target**). If a torrent is already in the list, Grabbit says so instead of adding it twice.
 
@@ -35,37 +35,40 @@ Grabbit refuses a torrent with file names your system can't write safely, says w
 
 ## While it downloads
 
-Double-click the torrent in the list to open its progress window. Its strip is the torrent's map of pieces, each place brighter the more of its pieces are in. **Show details** widens the window to the right. On the left are the folder it's saved in, **From** (the copy button copies its magnet link; point at **Magnet link**, or move to it with Tab, for its info hash), its peers (connected and known), what it sent and its **Ratio**, its pieces (how many are here, of how many, and their size: a torrent waiting on its last piece shows it there), **Limit** and **When done**. What was sent adds up over all of the torrent's runs: it doesn't start again at 0 after a pause or a restart of Grabbit. On the right are three tabs:
+Click the torrent in the list to open its details. Its strip is the torrent's map of pieces, each place brighter the more of its pieces are in. **Info** lists the folder it's saved in, **From** (click **Magnet link** to copy it; point at it for its info hash), its peers (connected and known), what it sent and its **Ratio**, its pieces (how many are here, of how many, and their size: a torrent waiting on its last piece shows it there), **Limit** and **When done**. What was sent adds up over all of the torrent's runs: it doesn't start again at 0 after a pause or a restart of Grabbit. The other tabs:
 
-- **Files** — each file, its size and how much of it is done. Files you unticked show **Skipped**. Tick or untick a file's box to change what is downloaded, even while the torrent runs. At least one file stays ticked. If you untick everything still missing, the torrent finishes. If a finished torrent that isn't running gets a file back, it waits as stopped until you resume it, so nothing downloads unseen. Under the list: **Download in order** and **First and last pieces first**; **Recheck files** is at the end of the tabs' row (see [Torrent commands](#torrent-commands)).
+- **Files** — each file, its size and how much of it is done. Files you unticked show **Skipped**. Tick or untick a file's box to change what is downloaded, even while the torrent runs. At least one file stays ticked. If you untick everything still missing, the torrent finishes. For a stopped torrent, or a finished one no longer shared, choose its files in **Properties → Files...**; a finished one that gets a file back there waits as stopped until you resume it, so nothing downloads unseen. Under the list: **Download in order** and **First and last pieces first**; then **Recheck files** (see [Torrent commands](#torrent-commands)).
 - **Peers** — the computers you are downloading from, with how much you received from and sent to each.
 - **Trackers** — the torrent's trackers. With none, Grabbit still finds peers without them (from the DHT and other peers). Under the list: **Add trackers...** and **Ask trackers again**.
 
-The details stay once the torrent has finished, for as long as it is shared.
+These three are filled while the torrent runs, and once it has finished for as long as it is shared; **Info** always is.
 
-A torrent's **Limit** row has **Down**, its download limit, and **Up**, a limit on what it sends. The upload limit is kept with the torrent: it applies again whenever the torrent runs or shares. A torrent can't be held under 16 KB/s either way. Beside **Show the Done window** and **Do nothing**, **When done** says **Then keeps sharing** when **Keep sharing torrents after they finish** is on.
+A torrent's **Limit** row has **Down**, its download limit, and **Up**, a limit on what it sends. The upload limit is kept with the torrent: it applies again whenever the torrent runs or shares. A torrent can't be held under 16 KB/s either way. Beside **Notify me** and **Do nothing**, **When done** says **Then keeps sharing** when **Keep sharing torrents after they finish** is on.
 
 ## Torrent commands
 
-Right-click a torrent in the list and open **Torrent**:
+In the torrent's details, under its **Files** and **Trackers** tabs:
 
 - **Recheck files** — reads every piece of the torrent's files and checks it, for example after you moved files in or a disk had errors. A running torrent goes on afterwards and fetches what is missing. A stopped one stays stopped. Its event log says how much was found: a finished torrent with a damaged piece becomes stopped, and resuming it fetches the piece again.
 - **Ask trackers again** — asks the torrent's trackers for peers again now, instead of waiting for their next round. It works while the torrent runs or is shared.
 - **Add trackers...** — adds trackers, one address a line (`http`, `https` or `udp`). They are kept with the torrent, after the ones it has, and the **Trackers** tab shows them. A tracker on your computer or your local network is refused: Grabbit never contacts those ([why](torrent-security.md)). **OK** stays greyed until every line is a tracker it can add (point at it to see why); once you leave the box, the line that isn't is named under it.
 - **Download in order** — downloads the torrent's files from their start (see below). Click it again to go back to the rarest pieces first.
 - **First and last pieces first** — with **Download in order**, each file's first and last pieces come before the rest. It's on by default.
+
+These are in the right-click menu itself:
+
 - **Copy magnet link** — copies a magnet link for the torrent, with its trackers.
 - **Stop sharing** — on a finished torrent shared because **Keep sharing torrents after they finish** is on: it stops sending to other peers, and stays so after Grabbit restarts. **Start sharing** (in its place) shares it again; so does resuming it.
 
-The torrent's progress window has the same commands under its **Files** and **Trackers** tabs, and its **From** row's copy button copies the magnet link.
+**Magnet link** in the **From** row of the torrent's details copies it too.
 
-Each command's outcome goes into the torrent's event log; hover its **Status** cell in the list to read it.
+Each command's outcome goes into the torrent's event log; point at its name in the list to read it.
 
 ## Download in order
 
 By default Grabbit downloads the pieces that the fewest peers have first, as BitTorrent programs usually do. That way a piece only one peer has is fetched before that peer leaves, and Grabbit can pass it on to others sooner. On Grabbit's test swarms it finished just as fast as downloading in order, and it was the only order that finished when a scarce piece's only holder left.
 
-**Download in order** gets a file's start first instead, so you can watch a video while it downloads: open it in your player once the first part is in. Tick it in **Add torrent**, or choose **Torrent → Download in order** in the list's right-click menu, any time, even while it runs. The next pieces asked for follow the new order.
+**Download in order** gets a file's start first instead, so you can watch a video while it downloads: open it in your player once the first part is in. Tick it in **Add torrent**, or under **Files** in the torrent's details, any time, even while it runs. The next pieces asked for follow the new order.
 
 - With **First and last pieces first** (on by default), each file's last pieces come early too. Most video files keep their index at the end, and a player reads it before anything plays.
 - Several files are downloaded one after another, sorted by name.
@@ -86,7 +89,7 @@ Many sites publish their new torrents as an RSS or Atom feed. Grabbit can watch 
 - Pick a feed on the left to see its articles. An article with a torrent shows a torrent icon and its size when the feed gives it. Double-click one, or select it and click **Download...**, to open **Add torrent** with it, as for any magnet link or `.torrent` address.
 - **Refresh** fetches the selected feed now. **Remove** (or the **Delete** key) stops watching it, after asking: a rule that watched only that feed is turned off. A feed that can't be read is shown in red, and its line at the bottom says why.
 
-**Download rules** tab: a rule adds the torrents of new articles whose titles it matches, without asking.
+**Download rules** tab: a rule adds the torrents of new articles whose titles it matches, without asking. They join the list without opening a window.
 
 - **Must contain**: words the title must contain, all of them, in any order. `|` separates alternatives (`1080p|2160p`), and `*` and `?` are wildcards. Case doesn't matter.
 - **Must not contain**: words that make the rule skip an article, written the same way.
@@ -113,7 +116,7 @@ Choose **Downloads → Options**, then **Torrents** under **Tools** in the list 
   - **Stop sharing after sharing for … minutes** — or once it has been shared that long, over all its runs. Off by default.
 
   A torrent stopped by one of these says so in its event log, and isn't shared again when Grabbit starts. Raise or turn off the limit to share it again.
-- **Limit uploading for all torrents to** — off by default. Caps what all your torrents together send to other peers, while they download and while they share. A torrent's own upload limit, in its progress window, applies on top of it.
+- **Limit uploading for all torrents to** — off by default. Caps what all your torrents together send to other peers, while they download and while they share. A torrent's own upload limit, in its details, applies on top of it.
 - **Open magnet links and .torrent files with Grabbit** — Windows then opens magnet links in your browser and `.torrent` files in Explorer with Grabbit. This is for your Windows account only. It also lists Grabbit in Windows' **Settings → Apps → Default apps** for `MAGNET` and `.torrent`. A program already chosen there (or in **Open with**) stays first, because Windows lets only you change that choice: when you turn the setting on and Windows still opens them with another program, Grabbit says which and opens its own **Default apps** page, where you set **MAGNET** and **.torrent** to Grabbit. Firefox can keep a choice of its own for magnet links: when **magnet** is listed in its **Settings → General → Applications**, set its action to Grabbit (shown as the default once Windows has it) or to **Always ask**. The setup can turn it on for you. It also decides whether the browser hands `.torrent` downloads to Grabbit: off, they stay with the browser for your own torrent program, even with `TORRENT` in **Options → File types**. It starts as you chose in the setup; a portable copy, or a Grabbit updated from 1.0.0, starts with it on when Windows already opens `.torrent` files with this Grabbit (or you had ticked it), off otherwise. From then on it stays as you leave it.
 
 The same section has the network switches (incoming connections, the port, UPnP, the DHT, a SOCKS5 proxy) and the blocklist: see [Torrents and your security](torrent-security.md).

@@ -1,7 +1,7 @@
 //! Torrents in the app (M15, D-014). One librqbit session for the whole app, started the first
 //! time a torrent needs it (no listening port or DHT for people who never use torrents). Each
 //! torrent download is a [`Run`]: it starts the session if needed, adds or resumes its torrent,
-//! and reads its progress for the list and the progress window, as the engine's downloads do.
+//! and reads its progress for the list and the details dock, as the engine's downloads do.
 //!
 //! The download list is the truth: the session restores nothing when it starts (its engine
 //! opens only the files Grabbit checked, `torrent_ownership`); each torrent is added again when
@@ -146,7 +146,7 @@ pub fn share_ratio(sent: u64, done: u64) -> f64 {
     }
 }
 
-/// [`share_ratio`] as the interface writes it, in the list and the progress window's General tab:
+/// [`share_ratio`] as the interface writes it, in the list and the details dock:
 /// two decimals, `0.00` while it has nothing.
 pub fn share_ratio_text(sent: u64, done: u64) -> String {
     crate::i18n::decimal(share_ratio(sent, done), 2)
@@ -532,7 +532,8 @@ pub struct Host {
     outcomes: Arc<Mutex<Vec<Outcome>>>,
 }
 
-/// A torrent action (#39): the list's right-click menu (Torrent), or the Files tab.
+/// A torrent action (#39): the details' Files and Trackers tabs, the Add trackers window, or the
+/// Torrent files window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
     /// Read and check every piece again.
@@ -1031,7 +1032,7 @@ pub struct Run {
     /// Its files' Mark-of-the-Web (#40): 0 not yet, 1 once librqbit created them, 2 finished.
     marked: Arc<std::sync::atomic::AtomicU8>,
     /// Its own limits, bytes/s, (download, upload): the download one from the Speed Limiter's
-    /// "for one file" or the progress window, the upload one from the progress window
+    /// "for one file" or its details, the upload one from its details
     /// (`TorrentSpec::upload_limit`). Set on the torrent once it is in the session, and again
     /// on each change.
     limit: Arc<Mutex<(Option<u64>, Option<u64>)>>,
@@ -1061,7 +1062,8 @@ fn mark_files(folder: &Path, files: &[mdm_torrent::FileEntry]) {
     }
 }
 
-/// What the progress window's torrent tabs show.
+/// What the details dock's torrent tabs show.
+#[derive(Clone)]
 pub struct Details {
     /// Each file (padding left out): its index in the torrent's list, its entry, chosen?,
     /// bytes there.
@@ -1322,10 +1324,10 @@ impl Run {
         t.seen(&self.hash).map(|s| s.fetched)
     }
 
-    /// Its [`Details`] ([`details_of`]; `full`: with its files, peers and trackers).
-    pub fn details(&self, full: bool) -> Details {
+    /// Its [`Details`] ([`details_of`]).
+    pub fn details(&self) -> Details {
         self.session()
-            .and_then(|t| details_of(&t, &self.hash, full))
+            .and_then(|t| details_of(&t, &self.hash))
             .unwrap_or(Details {
                 files: Vec::new(),
                 piece_length: 0,
@@ -1337,22 +1339,11 @@ impl Run {
     }
 }
 
-/// What the progress window's torrent tabs show for `hash`, from the session: a `Run`'s
+/// What the details dock's torrent tabs show for `hash`, from the session: a `Run`'s
 /// torrent, or a finished one still shared without a `Run` (None: not in the session). As last
-/// read: the window's thread never waits on librqbit (#693). Not `full` (the compact window):
-/// its pieces and numbers only, not a copy of its files, peers and trackers every frame.
-pub fn details_of(t: &Torrents, hash: &str, full: bool) -> Option<Details> {
+/// read: the window's thread never waits on librqbit (#693).
+pub fn details_of(t: &Torrents, hash: &str) -> Option<Details> {
     let stats = t.seen(hash)?;
-    if !full {
-        return Some(Details {
-            files: Vec::new(),
-            piece_length: 0,
-            peers: Vec::new(),
-            trackers: Vec::new(),
-            pieces: t.seen_pieces(hash),
-            stats: Some(stats),
-        });
-    }
     let done = stats.file_done.clone();
     let (entries, chosen, piece_length) = t.seen_files(hash).unwrap_or_default();
     let swarm = t.seen_swarm(hash);

@@ -495,7 +495,7 @@ fn row_into_view(off: f32, row: egui::Rangef, room: f32) -> f32 {
 /// panes' place in Graphite's layout.
 #[cfg(test)]
 fn min_area() -> Rect {
-    let layout = crate::chrome::Layout::GRAPHITE.with_panes(true, None);
+    let layout = crate::chrome::Layout::GRAPHITE.with_panes(true);
     Rect::from_min_max(
         pos2(0.0, layout.panes_top()),
         pos2(600.0, layout.strip_top(300.0)),

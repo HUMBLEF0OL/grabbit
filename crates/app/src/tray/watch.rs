@@ -1,7 +1,7 @@
 //! What the shell says of MDM's notification-area icon, asked off the window's thread (#747).
 //! Windows' questions about an icon wait for Explorer: for seconds when it is busy (8 s in #747,
 //! the window frozen meanwhile). So a thread of its own asks ([`Watch`]), every [`EVERY`], and
-//! sets the icon's tip too; the window takes the last answer ([`Watch::latest`]), which never
+//! sets the icon's tip and shows its notifications too; the window takes the last answer ([`Watch::latest`]), which never
 //! waits, and is woken when it changes. The rule of the clipboard's reads (`clipboard.rs`) and the
 //! torrents' numbers (#693).
 //!
@@ -107,6 +107,17 @@ pub trait Port: Send + 'static {
     fn ask(&mut self) -> Shell;
     /// Set the icon's tip; false if the shell didn't take it.
     fn tip(&mut self, tip: &str) -> bool;
+    /// Show a notification from the icon; false if the shell didn't take it.
+    fn balloon(&mut self, balloon: &Balloon) -> bool;
+}
+
+/// A notification from the icon (plan 14f): its download, and what it says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Balloon {
+    pub download: u64,
+    pub kind: crate::win32::BalloonKind,
+    pub title: String,
+    pub text: String,
 }
 
 /// The thread that asks the shell; the window reads its last answer.
@@ -116,7 +127,7 @@ pub struct Watch {
 
 struct Shared {
     state: Mutex<State>,
-    /// A new tip to set, or the watch closed.
+    /// A new tip to set, a notification to show, or the watch closed.
     told: Condvar,
 }
 
@@ -126,6 +137,9 @@ struct State {
     /// The tip the window wants, and its number (one more for each).
     tip: Option<String>,
     tip_number: u64,
+    /// Notifications to show, and the download of the last one shown.
+    balloons: std::collections::VecDeque<Balloon>,
+    shown: Option<u64>,
     closed: bool,
 }
 
@@ -200,12 +214,13 @@ impl Watch {
                             wake();
                         }
                     }
-                    let (tip, number) = {
-                        let s = worker.lock();
+                    let (tip, number, balloons) = {
+                        let mut s = worker.lock();
                         if s.closed {
                             return;
                         }
-                        (s.tip.clone(), s.tip_number)
+                        let balloons = std::mem::take(&mut s.balloons);
+                        (s.tip.clone(), s.tip_number, balloons)
                     };
                     let held = matches!(last, Some(Shell::Answered { held: true, .. }));
                     if let Some(tip) = tip
@@ -215,10 +230,18 @@ impl Watch {
                     {
                         set = Some(number);
                     }
-                    // Until the next question, or a new tip (one the shell didn't take is tried
+                    // None waits for an icon to come: it would tell of something long past.
+                    for balloon in balloons {
+                        if held && port.balloon(&balloon) {
+                            worker.lock().shown = Some(balloon.download);
+                        } else {
+                            tracing::info!("tray icon: a notification wasn't shown");
+                        }
+                    }
+                    // Until the next question, a notification, or a new tip (one the shell didn't take is tried
                     // again with the next question).
                     let mut s = worker.lock();
-                    while !s.closed && s.tip_number == number {
+                    while !s.closed && s.tip_number == number && s.balloons.is_empty() {
                         let left = next.saturating_duration_since(Instant::now());
                         if left.is_zero() {
                             break;
@@ -257,6 +280,18 @@ impl Watch {
             self.shared.told.notify_one();
         }
         true
+    }
+
+    /// Have `balloon` shown, if the shell holds the icon. Waits for nothing but the watcher's
+    /// short writes (it never holds the lock while it asks the shell).
+    pub fn balloon(&self, balloon: Balloon) {
+        self.shared.lock().balloons.push_back(balloon);
+        self.shared.told.notify_one();
+    }
+
+    /// The download of the last notification shown (Windows shows one at a time).
+    pub fn last_balloon(&self) -> Option<u64> {
+        self.shared.lock().shown
     }
 }
 
@@ -374,6 +409,7 @@ mod tests {
         asked: mpsc::Sender<()>,
         tips: mpsc::Sender<String>,
         take_tips: bool,
+        balloons: Option<mpsc::Sender<u64>>,
     }
 
     impl Port for Fake {
@@ -384,6 +420,11 @@ mod tests {
         fn tip(&mut self, tip: &str) -> bool {
             let _ = self.tips.send(tip.to_owned());
             self.take_tips
+        }
+        fn balloon(&mut self, balloon: &Balloon) -> bool {
+            self.balloons
+                .as_ref()
+                .is_some_and(|b| b.send(balloon.download).is_ok())
         }
     }
 
@@ -414,6 +455,7 @@ mod tests {
                 asked,
                 tips,
                 take_tips,
+                balloons: None,
             },
             answer,
             was_asked,
@@ -506,6 +548,41 @@ mod tests {
             tipped.recv_timeout(Duration::from_secs(5)).unwrap(),
             "Grabbit 2"
         );
+    }
+
+    /// Notifications go in turn while the shell holds the icon, each once, and the last shown is
+    /// the one a click opens; with no icon none is shown, then or later.
+    #[test]
+    fn notifications_are_shown_while_the_icon_is_held() {
+        let (mut port, answer, was_asked, _tipped) = fake(true);
+        let (tx, shown) = mpsc::channel();
+        port.balloons = Some(tx);
+        let w = Watch::every(QUICK, port, || {});
+        let balloon = |download| Balloon {
+            download,
+            kind: crate::win32::BalloonKind::Info,
+            title: String::new(),
+            text: String::new(),
+        };
+        let wait = Duration::from_secs(5);
+        was_asked.recv_timeout(wait).unwrap();
+        w.balloon(balloon(1));
+        answer.send(NONE).unwrap();
+        was_asked.recv_timeout(wait).unwrap();
+        answer.send(HELD).unwrap();
+        // The next question waits for its answer after the first round with the icon held.
+        was_asked.recv_timeout(wait).unwrap();
+        assert!(shown.try_recv().is_err(), "no icon yet");
+        assert_eq!(w.last_balloon(), None);
+        w.balloon(balloon(2));
+        w.balloon(balloon(3));
+        answer.send(HELD).unwrap();
+        assert_eq!(shown.recv_timeout(wait), Ok(2));
+        assert_eq!(shown.recv_timeout(wait), Ok(3));
+        was_asked.recv_timeout(wait).unwrap();
+        assert_eq!(w.last_balloon(), Some(3));
+        answer.send(HELD).unwrap();
+        assert!(shown.recv_timeout(Duration::from_millis(200)).is_err());
     }
 
     /// "Gone" is dated from the first of an unbroken run of such answers: one answer that isn't

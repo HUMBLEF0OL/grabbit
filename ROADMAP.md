@@ -1,6 +1,6 @@
 # Roadmap
 
-What's done for version 1.1.0, what's being built, and what's planned.
+What's done for version 1.2.0, what's being built, and what's planned.
 Each item links to its issue, where the details and the discussion are. Released changes are in
 [CHANGELOG.md](CHANGELOG.md). Ideas and bug reports are welcome in
 [Issues](https://github.com/HUMBLEF0OL/grabbit/issues).
@@ -745,6 +745,39 @@ upstream fixes and features of 2026-11-21.
   and drops the empty file-count line of a single file; "Don't show this window again" and
   Options reach progress windows already open whose When done wasn't changed by hand.
 
+## Version 1.2.0
+
+Released 2027-01-02: the download list redesigned, with a download's details in it instead of
+windows of their own (plan 14), and fixes.
+
+- ✅ The download list redesigned; details in the list instead of per-download windows (plan 14,
+  `design/graphite/plans/14-download-list.md`). Done: the list's model (14a): view tabs (All,
+  Active, Sharing, Waiting, Errors, Finished) and a Type menu in place of the Categories tree,
+  five columns sorted by a click on their heads, Display options (row height, columns, Show
+  finished downloads), each row's state, note and hover commands, a menu by the row's state, a
+  bar for several selected rows, the empty states, Stop's question where the server can't
+  resume, F6, and Delete for a category in Options → Save to; and its look (14b): a ring for each
+  row's state, icon commands, the header with the total rate, the floating selection bar, and
+  Stop's question at the Stop pressed; and the details dock under the list (14c) in place of the
+  Details pane, its toolbar button and the Torrent submenu: a download's command, progress, Info,
+  connections, and a torrent's files, peers and trackers; a start with the window shown opens it
+  instead of a progress window; and the progress and Done windows are gone (14d): a download that
+  starts or finishes shows in the list alone; and the dock's look (14e): the progress on one line
+  over a thin strip, a filled speed graph, framed tables, its parts one under the other in a
+  narrow window; and a small window over the tray for downloads started while Grabbit is hidden
+  there, a Windows notification for each finish and failure, and a red taskbar button while a
+  download is failed (14f); and the small window's look (14g): the list's rings, quiet commands,
+  what finished or failed on a card, at the notification area's corner whatever side the taskbar
+  is on, and the help pages' pictures of the list and the details taken again; and the website's pages
+  and pictures
+- ✅ A download started early behind Download File Info, given another name or folder and left
+  for Later, is started by its queue under its new name, never under its old one (by a queue, a
+  download limit's end or a network adapter coming back); its finished file was deleted
+- ✅ Screen readers read where a download's server is and how near; it was painted only
+- ✅ A freeze inside a Direct3D 12 graphics driver (Intel's, NVIDIA's, AMD's) moves Grabbit to
+  OpenGL from the next start, as a freeze inside OpenGL's driver already did
+  ([#135](https://github.com/HUMBLEF0OL/grabbit/issues/135), upstream issue 847)
+
 ## Being worked on
 
 These ship in a later version, when they're ready.
@@ -757,8 +790,9 @@ These ship in a later version, when they're ready.
 - 🔄 In English, the list's dates on the system's 12- or 24-hour clock
   ([#392](https://github.com/anefzaoui/misterdownloadmanager/issues/392)): in review
 - 🔄 Help: when an antivirus or VirusTotal flags MDM
-- 🔄 A torrent's upload speed, peers and share ratio as columns in the download list
-  ([#357](https://github.com/anefzaoui/misterdownloadmanager/issues/357)): the last one in review
+- 🔄 A torrent's upload speed, peers and share ratio in the download list
+  ([#357](https://github.com/anefzaoui/misterdownloadmanager/issues/357)): they are now in the
+  row's note and the details (plan 14), no longer as columns
 - 🔄 The browser extension's media list naming a file after its page, as an option: in review
 - ✅ A new look, "Graphite": a theme with its own colours, icons and typeface, the main window
   and every dialog restyled, with an optional paste bar and details pane; the plan and mockups are
@@ -863,10 +897,10 @@ These ship in a later version, when they're ready.
 
 ### Bugs being looked into
 
-- 🔄 A progress window's title bar buttons not answering
+- ✅ A progress window's title bar buttons not answering
   ([#540](https://github.com/anefzaoui/misterdownloadmanager/issues/540)): a window with a title of
-  256 characters or more got the system's title bar above MDM's own; that part is fixed, in review.
-  Still to find: whether the reporter's window was one of them
+  256 characters or more got the system's title bar above MDM's own; that part is fixed,
+  and the progress window itself is gone (plan 14d)
 - 🔄 The video button still showing after it was switched off, or its site listed, in Options
   ([#532](https://github.com/anefzaoui/misterdownloadmanager/issues/532)): fix in review
 - 🔄 The browser tests: the video button's focus case ran after the one that turns the button
@@ -941,7 +975,7 @@ These ship in a later version, when they're ready.
   ([#354](https://github.com/anefzaoui/misterdownloadmanager/issues/354)): fix in review
 - 🔄 Export and Import for the sites the download button stays off
   ([#424](https://github.com/anefzaoui/misterdownloadmanager/issues/424)): fix in review
-- 🔄 Videos in the progress window: no percentage when the size isn't known, and the real file
+- 🔄 Videos in a download's details: no percentage when the size isn't known, and the real file
   size at the end: fix in review
 - 🔄 X (Twitter) videos from the media list named after the tab instead of a random file name
   ([#493](https://github.com/anefzaoui/misterdownloadmanager/issues/493)): fix in review

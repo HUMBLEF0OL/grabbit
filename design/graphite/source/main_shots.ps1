@@ -9,9 +9,13 @@
 #   powershell -ExecutionPolicy Bypass -File design\graphite\source\main_shots.ps1 -Bin target\05-before -Out target\05a\before
 #
 # Pictures: <Out>\<theme>\<state>[-dark].png. States: plain (the list), empty (a first start),
-# nocats (the Categories pane hidden), wide (the pane 220 wide, Graphite's 300), menu-0 .. menu-4 (Tasks, File,
-# Downloads, View, Help), context (a download's right-click menu), and with -Extra the states
-# 05b's /show commands open (blank, node, queue, columns, filter, filtered). The toolbar's
+# menu-0 .. menu-4 (Tasks, File, Downloads, View, Help), context (a download's right-click menu),
+# and with -Extra the list's blank space's menu (blank) and the list's boards with made-up
+# downloads (/show list:<scene>, plan 14b): list-main, list-many, list-torrents, list-empty,
+# list-nomatch, list-nothing, list-onlyfinished, list-options, list-menu, list-confirm,
+# list-narrow (last: it makes the window narrower), and a download's details under the list
+# (/show dock:<state>[:<tab>], plan 14c) as dock-<state>[-<tab>]. Plan 14a took out the Categories tree's
+# and the column filters' states (nocats, wide, node, queue, columns, filter, filtered). The toolbar's
 # drop-down menus have no /show: only chrome.rs's layout_tests check their place.
 param(
   [Parameter(Mandatory)][string]$Bin,
@@ -33,8 +37,15 @@ if (-not (Test-Path $exe)) { throw "no $exe" }
 if (Test-Path $Work) { throw "$Work exists: give -Work a folder that doesn't (the run deletes it)" }
 $Themes = @($Themes | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $States = @($States | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-$all = @("plain", "menu-0", "menu-1", "menu-2", "menu-3", "menu-4", "context", "empty", "nocats", "wide")
-if ($Extra) { $all += @("blank", "node", "queue", "columns", "filter", "filtered") }
+$all = @("plain", "menu-0", "menu-1", "menu-2", "menu-3", "menu-4", "context", "empty")
+# An unknown size's arc turns while it is drawn: these pictures may differ by it.
+$scenes = @("main", "many", "torrents", "empty", "nomatch", "nothing", "onlyfinished", "options", "menu", "confirm", "narrow")
+$docks = @("running", "running:connections", "torrent", "torrent:files", "torrent:peers", "torrent:trackers", "video",
+  "error", "expired", "done", "done-nomain", "moved", "folder-gone", "torrent-done", "notice", "merging", "helper",
+  "joining", "stopped", "unknown-size", "waiting", "finishing", "checking", "sharing", "webpage", "service", "cant-resume")
+if ($Extra) {
+  $all += @("blank") + @($docks | ForEach-Object { "dock-$_" -replace ":", "-" }) + @($scenes | ForEach-Object { "list-$_" })
+}
 if ($States.Count) {
   $unknown = @($States | Where-Object { $all -notcontains $_ })
   if ($unknown.Count) { throw "no such state (or one of -Extra's without -Extra): $($unknown -join ', ')" }
@@ -119,7 +130,7 @@ function Run-App([bool]$dark, [bool]$empty, [string]$more, [scriptblock]$body) {
     $main = $null
     for ($i = 0; $i -lt 60 -and -not $main; $i++) {
       Start-Sleep -Milliseconds 500
-      $main = @(Titles $app.Id | Where-Object { $_ -like "Mister Download Manager*" })[0]
+      $main = @(Titles $app.Id | Where-Object { $_ -like "Grabbit [0-9]*" })[0]
     }
     if (-not $main) { throw "no main window" }
     # The system's file icons come in the background: a first picture taken sooner missed some.
@@ -136,8 +147,8 @@ function Run-App([bool]$dark, [bool]$empty, [string]$more, [scriptblock]$body) {
 }
 
 # cap-own.ps1 until two pictures in a row are the same (nothing still painting), up to 10 s;
-# throws when none comes or it never settles.
-function Capture([int]$procId, [string]$title, [string]$file) {
+# throws when none comes or it never settles (`moving`: something in it always does, 2 s will do).
+function Capture([int]$procId, [string]$title, [string]$file, [bool]$moving) {
   $by = if ($title) { @{ Title = [WildcardPattern]::Escape($title) } } else { @{} }
   Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
   $prev = $null
@@ -146,6 +157,7 @@ function Capture([int]$procId, [string]$title, [string]$file) {
     try { & (Join-Path $lab "cap-own.ps1") -ProcessId $procId @by -Out $file | Out-Null } catch { continue }
     $hash = (Get-FileHash $file -Algorithm SHA256).Hash
     if ($hash -eq $prev) { return }
+    if ($moving -and $try -ge 3) { return }
     $prev = $hash
   }
   if (-not (Test-Path $file)) { throw "$(Split-Path -Leaf $file): no picture" }
@@ -155,20 +167,21 @@ function Capture([int]$procId, [string]$title, [string]$file) {
 # Each state: the /show commands that open it (none: the main window as it is) and whether the
 # picture is every window of ours composed (a menu over the main window).
 $how = @{
-  "plain" = @(@(), $false); "empty" = @(@(), $false); "nocats" = @(@(), $false); "wide" = @(@(), $false)
+  "plain" = @(@(), $false); "empty" = @(@(), $false)
   "menu-0" = @(@("menu:0"), $true); "menu-1" = @(@("menu:1"), $true); "menu-2" = @(@("menu:2"), $true)
   "menu-3" = @(@("menu:3"), $true); "menu-4" = @(@("menu:4"), $true)
-  "context" = @(@("context"), $true)
-  "blank" = @(@("context:blank"), $true); "node" = @(@("node:all"), $true)
-  "queue" = @(@("node:queue"), $true); "columns" = @(@("columns"), $true)
-  "filter" = @(@("filter:3"), $false); "filtered" = @(@("filtered"), $false)
+  # Twice: the first may scroll to its row in a small window, which closes a row menu.
+  "context" = @(@("context", "context"), $true)
+  "blank" = @(@("context:blank"), $true)
 }
+foreach ($s in $scenes) { $how["list-$s"] = @(@("list:$s"), ($s -eq "menu")) }
+foreach ($s in $docks) { $how["dock-$s" -replace ":", "-"] = @(@("dock:$s"), $false) }
 $modes = if ($Mode) { @($Mode) } else { @("light", "dark") }
 foreach ($m in $modes) {
   $dark = $m -eq "dark"
   $suffix = if ($dark) { "-dark" } else { "" }
   # The states that need a start of their own (another list or other settings), and the rest.
-  $own = @{ "empty" = @($true, ""); "nocats" = @($false, ',"show_categories":false'); "wide" = @($false, ',"categories_width":220,"graphite_categories_width":300') }
+  $own = @{ "empty" = @($true, "") }
   $runs = @(,@($false, "", @($all | Where-Object { -not $own.ContainsKey($_) })))
   foreach ($s in $all | Where-Object { $own.ContainsKey($_) }) { $runs += ,@($own[$s][0], $own[$s][1], @($s)) }
   foreach ($run in $runs) {
@@ -191,13 +204,12 @@ foreach ($m in $modes) {
           Start-Sleep -Milliseconds 800
           $file = Join-Path $dir "$s$suffix.png"
           $title = if ($composed) { "" } else { $main }
-          Capture $app.Id $title $file
+          Capture $app.Id $title $file ($s -match "^(list|dock)-")
           "  $t\$s$suffix.png"
           Close-Menus $app.Id
           Start-Sleep -Milliseconds 800
           Close-Menus $app.Id
-          # filtered and filter leave the list filtered: clear it.
-          if ($s -in "filter", "filtered") { & $exe /show "unfiltered"; Start-Sleep -Milliseconds 400 }
+
           Start-Sleep -Milliseconds 400
         }
       }

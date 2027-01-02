@@ -1,5 +1,5 @@
 //! The main window's chrome painted to IDM 6.42's pixels (notes/ui-spec/main-window.md,
-//! notes/ui-spec/menus.md): menu bar, popup menus, toolbar, Categories tree, shell icons.
+//! notes/ui-spec/menus.md): menu bar, popup menus, toolbar, shell icons.
 //!
 //! Our client area also holds the menu bar (IDM's is non-client), so every main-window
 //! spec y is shifted by the menu bar's height ([`Layout::menu_h`], 20). Main-window spec
@@ -9,7 +9,6 @@
 use egui::{Color32, Pos2, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::icons::Icon;
-use crate::scrollbar;
 use crate::winui::{self, text_font, text_width_font};
 
 /// Where the main window's bands and panes are, worked out once a frame from the theme
@@ -28,12 +27,12 @@ pub struct Layout {
     pub drop_y: f32,
     /// The status strip under the panes.
     pub strip_h: f32,
-    /// The Categories pane's frame, and the list's left edge while the pane is hidden.
+    /// The list's left edge.
     pub tree_left: f32,
-    /// The splitter between the pane and the list.
+    /// A splitter before the list (none since the Categories tree went).
     pub splitter_w: f32,
-    /// From the Categories pane's and the splitter's bottom to the strip (the list's frame
-    /// ends one row lower: its exclusive edge is `pane_gap - 1` above the strip).
+    /// From the panes' bottom to the strip (the list's frame ends one row lower: its exclusive
+    /// edge is `pane_gap - 1` above the strip).
     pub pane_gap: f32,
     /// From the list's right edge to the window's.
     pub list_right: f32,
@@ -43,8 +42,6 @@ pub struct Layout {
     pub menus_in_caption: bool,
     /// The paste bar under the toolbar: [`Layout::PASTE_H`] when shown, 0 when hidden (plan 06).
     pub paste_h: f32,
-    /// The details pane at the trailing edge: its width when shown, 0 when hidden (plan 06).
-    pub details_w: f32,
 }
 
 impl Layout {
@@ -63,14 +60,10 @@ impl Layout {
         list_gap: 0.0,
         menus_in_caption: true,
         paste_h: 0.0,
-        details_w: 0.0,
     };
 
     /// The paste bar's band, its bottom rule included (the mockup's `.paste`: 8 + 32 + 8).
     pub const PASTE_H: f32 = 48.0;
-
-    /// The details pane's splitter grip: its first 4 points, inside its leading rule.
-    pub const DETAILS_GRIP: f32 = 4.0;
 
     /// The menu row under the system's title bar, its bottom line included (IDM's: non-client
     /// y -20..-1), when the title bar isn't ours.
@@ -90,13 +83,11 @@ impl Layout {
         }
     }
 
-    /// This frame's panes on top of `self` (plan 06): the paste bar's height when `paste`, the
-    /// details pane's width when given (0 for `None`); every other field as it is.
-    /// `with_panes(false, None)` is `self`.
-    pub fn with_panes(self, paste: bool, details_w: Option<f32>) -> Layout {
+    /// This frame's panes on top of `self` (plan 06): the paste bar's height when `paste`; every
+    /// other field as it is. `with_panes(false)` is `self`.
+    pub fn with_panes(self, paste: bool) -> Layout {
         Layout {
             paste_h: if paste { Layout::PASTE_H } else { 0.0 },
-            details_w: details_w.unwrap_or(0.0),
             ..self
         }
     }
@@ -122,15 +113,9 @@ impl Layout {
         self.paste_top() + self.paste_h
     }
 
-    /// The list's trailing edge in a client area `w` wide: before its margin and the details
-    /// pane.
+    /// The list's trailing edge in a client area `w` wide: before its margin.
     pub fn list_end(&self, w: f32) -> f32 {
-        w - self.list_right - self.details_w
-    }
-
-    /// The details pane's leading edge in a client area `w` wide.
-    pub fn details_left(&self, w: f32) -> f32 {
-        w - self.details_w
+        w - self.list_right
     }
 
     /// The strip's top in a client area `h` high.
@@ -227,6 +212,48 @@ mod a11y_tests {
         assert_eq!(named(&nodes, Role::Button), want);
     }
 
+    /// At F6's toolbar stop (plan 14a) Enter and Space press the button that has the keys, not
+    /// a greyed one; Down opens a drop-down's menu, also a greyed one's.
+    #[test]
+    fn the_toolbars_keys_press_its_button() {
+        let _fonts = crate::theme::font_tests();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let press = |at: usize, key: egui::Key| {
+            let event = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(&ctx, vec![event], |ui| {
+                toolbar(
+                    ui,
+                    &Layout::GRAPHITE,
+                    Pos2::ZERO,
+                    1240.0,
+                    &BUTTONS,
+                    Some(at),
+                )
+            })
+            .1
+        };
+        use egui::Key::{ArrowDown, Enter, Space};
+        assert!(matches!(press(4, Enter), Some(ToolbarEvent::Click(4))));
+        assert!(matches!(press(4, Space), Some(ToolbarEvent::Click(4))));
+        assert!(press(1, Enter).is_none(), "Resume is greyed");
+        assert!(press(4, ArrowDown).is_none(), "Delete has no menu");
+        assert!(matches!(
+            press(0, ArrowDown),
+            Some(ToolbarEvent::Drop(0, _))
+        ));
+        assert!(matches!(
+            press(9, ArrowDown),
+            Some(ToolbarEvent::Drop(9, _))
+        ));
+    }
+
     /// 04's overflow (plans/04-typeface.md): at 200 % the window is about 710 points wide, and
     /// Graphite's toolbar keeps every button inside it, the labels cut.
     #[test]
@@ -273,31 +300,12 @@ mod a11y_tests {
         v
     }
 
-    /// The main window's Details toggle, on or off.
-    fn details(on: bool) -> Option<ToolbarToggle<'static>> {
-        Some(ToolbarToggle {
-            icon: Icon::Details,
-            label: "Details",
-            on,
-        })
-    }
-
-    /// The toolbar's nodes after two frames 1240 wide with `toggle`.
-    fn toolbar_nodes(
-        ctx: &egui::Context,
-        toggle: impl Fn() -> Option<ToolbarToggle<'static>>,
-    ) -> std::collections::HashMap<NodeId, Node> {
+    /// The toolbar's nodes after two frames 1240 wide.
+    fn toolbar_nodes(ctx: &egui::Context) -> std::collections::HashMap<NodeId, Node> {
         let mut nodes = Default::default();
         for _ in 0..2 {
             (nodes, _) = frame(ctx, vec![], |ui| {
-                toolbar(
-                    ui,
-                    &Layout::GRAPHITE,
-                    Pos2::ZERO,
-                    1240.0,
-                    &BUTTONS,
-                    toggle(),
-                )
+                toolbar(ui, &Layout::GRAPHITE, Pos2::ZERO, 1240.0, &BUTTONS, None)
             });
         }
         nodes
@@ -317,66 +325,22 @@ mod a11y_tests {
         })
     }
 
-    /// With the Details toggle the toolbar has 11 buttons: the 10 as before, then "Details",
-    /// usable, its toggled state the setting's (requirements 11.4).
+    /// The toolbar's 10 buttons, none with a toggled state; a screen reader's Click on one is
+    /// that button's.
     #[test]
-    fn the_toolbar_exposes_the_details_toggle_after_its_buttons() {
+    fn a_screen_readers_click_presses_a_toolbar_button() {
         let _fonts = crate::theme::font_tests();
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
-        for on in [false, true] {
-            let buttons = toolbar_buttons(&toolbar_nodes(&ctx, || details(on)));
-            assert_eq!(buttons.len(), 11, "{buttons:?}");
-            for ((label, disabled, toggled, _), (_, want, enabled)) in buttons.iter().zip(&BUTTONS)
-            {
-                assert_eq!(
-                    (label.as_str(), *disabled, *toggled),
-                    (*want, !enabled, None)
-                );
-            }
-            let (label, disabled, toggled, _) = &buttons[10];
-            let want = if on { Toggled::True } else { Toggled::False };
+        let nodes = toolbar_nodes(&ctx);
+        let buttons = toolbar_buttons(&nodes);
+        assert_eq!(buttons.len(), BUTTONS.len(), "{buttons:?}");
+        for ((label, disabled, toggled, _), (_, want, enabled)) in buttons.iter().zip(&BUTTONS) {
             assert_eq!(
                 (label.as_str(), *disabled, *toggled),
-                ("Details", false, Some(want))
+                (*want, !enabled, None)
             );
         }
-    }
-
-    /// A screen reader's Click on Details presses the toggle (requirements 11.5).
-    #[test]
-    fn a_screen_readers_click_presses_the_toolbars_details_toggle() {
-        let _fonts = crate::theme::font_tests();
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let nodes = toolbar_nodes(&ctx, || details(false));
-        let click = click_on(&nodes, "Details");
-        let (_, event) = frame(&ctx, vec![click], |ui| {
-            toolbar(
-                ui,
-                &Layout::GRAPHITE,
-                Pos2::ZERO,
-                1240.0,
-                &BUTTONS,
-                details(false),
-            )
-        });
-        assert!(matches!(event, Some(ToolbarEvent::Toggle)));
-    }
-
-    /// Without a toggle the toolbar is as before (requirements 4.10): its 10 buttons, none with
-    /// a toggled state, where they are beside the toggle; a Click on one is still that button's.
-    #[test]
-    fn without_a_toggle_the_toolbar_is_as_before() {
-        let _fonts = crate::theme::font_tests();
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let nodes = toolbar_nodes(&ctx, || None);
-        let plain = toolbar_buttons(&nodes);
-        assert_eq!(plain.len(), 10, "{plain:?}");
-        assert!(plain.iter().all(|b| b.2.is_none() && b.0 != "Details"));
-        let with = toolbar_buttons(&toolbar_nodes(&ctx, || details(true)));
-        assert_eq!(plain[..], with[..10]);
         let click = click_on(&nodes, "Add");
         let (_, event) = frame(&ctx, vec![click], |ui| {
             toolbar(ui, &Layout::GRAPHITE, Pos2::ZERO, 1240.0, &BUTTONS, None)
@@ -385,24 +349,23 @@ mod a11y_tests {
     }
 
     /// Property 15, toolbar fit: for any width from 710 (04's 200 %) to 2400, drawn from any
-    /// `o.x`, every button's and the Details toggle's right edge is within `o.x + width`, and
-    /// the toggle starts past the last button. One context for every case (a frame's fonts).
+    /// `o.x`, every button's right edge is within `o.x + width`. One context for every case (a frame's fonts).
     ///
     /// **Validates: Requirements 4.9**
     #[test]
-    fn the_toolbar_and_its_details_toggle_fit_any_width_from_710() {
+    fn the_toolbar_fits_any_width_from_710() {
         use proptest::test_runner::{Config, TestCaseError, TestRunner};
         let _fonts = crate::theme::font_tests();
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut runner = TestRunner::new(Config::with_cases(256));
-        let widths = (0.0f32..=120.0, 710.0f32..=2400.0, proptest::bool::ANY);
-        let result = runner.run(&widths, |(ox, width, on)| {
+        let widths = (0.0f32..=120.0, 710.0f32..=2400.0);
+        let result = runner.run(&widths, |(ox, width)| {
             let o = pos2(ox, 0.0);
             let mut nodes = Default::default();
             for _ in 0..2 {
                 (nodes, _) = frame_wide(&ctx, ox + width, vec![], |ui| {
-                    toolbar(ui, &Layout::GRAPHITE, o, width, &BUTTONS, details(on))
+                    toolbar(ui, &Layout::GRAPHITE, o, width, &BUTTONS, None)
                 });
             }
             let buttons = toolbar_buttons(&nodes);
@@ -410,17 +373,14 @@ mod a11y_tests {
             let bounds: Vec<[f64; 4]> = buttons.iter().filter_map(|b| b.3).collect();
             let fail = |why: &str| {
                 Err(TestCaseError::fail(format!(
-                    "{why}: o.x {ox}, width {width}, on {on}, {buttons:?}"
+                    "{why}: o.x {ox}, width {width}, {buttons:?}"
                 )))
             };
-            if buttons.len() != 11 || bounds.len() != 11 || buttons[10].0 != "Details" {
-                return fail("11 buttons, Details last");
+            if buttons.len() != 10 || bounds.len() != 10 {
+                return fail("10 buttons");
             }
             if !bounds.iter().all(|b| b[2] <= end) {
                 return fail("a right edge past o.x + width");
-            }
-            if bounds[10][0] < bounds[9][2] {
-                return fail("the toggle over the last button");
             }
             Ok(())
         });
@@ -555,19 +515,18 @@ mod layout_tests {
         assert_eq!(Layout::current(true).panes_top(), 58.0);
     }
 
-    /// Plan 06: with the paste bar and the details pane both off, the layout is today's for
-    /// either title bar (panes at 58 under Graphite's, 78 under the system's).
+    /// Plan 06: with the paste bar off, the layout is today's for either title bar (panes at 58 under Graphite's, 78 under the system's).
     #[test]
-    fn both_panes_off_is_todays_layout() {
+    fn no_paste_bar_is_todays_layout() {
         for drawn in [true, false] {
-            let l = Layout::current(drawn).with_panes(false, None);
+            let l = Layout::current(drawn).with_panes(false);
             assert_eq!(l, Layout::current(drawn));
-            assert_eq!((l.paste_h, l.details_w), (0.0, 0.0));
+            assert_eq!(l.paste_h, 0.0);
             assert_eq!(l.list_end(1240.0), 1240.0);
         }
         let (drawn, system) = (Layout::current(true), Layout::current(false));
-        assert_eq!(drawn.with_panes(false, None).panes_top(), 58.0);
-        assert_eq!(system.with_panes(false, None).panes_top(), 78.0);
+        assert_eq!(drawn.with_panes(false).panes_top(), 58.0);
+        assert_eq!(system.with_panes(false).panes_top(), 78.0);
     }
 
     /// The paste bar's 48 points go between the toolbar and the panes: its top is the
@@ -575,56 +534,34 @@ mod layout_tests {
     /// the system's).
     #[test]
     fn the_paste_bar_moves_the_panes_down() {
-        let l = Layout::current(true).with_panes(true, None);
+        let l = Layout::current(true).with_panes(true);
         assert_eq!(l.paste_h, Layout::PASTE_H);
         assert_eq!(l.paste_top(), 58.0);
         assert_eq!(l.panes_top(), 106.0);
-        let s = Layout::current(false).with_panes(true, None);
+        let s = Layout::current(false).with_panes(true);
         assert_eq!(s.paste_top(), 78.0);
         assert_eq!(s.panes_top(), 126.0);
         // The paste bar leaves the list's trailing edge alone.
         assert_eq!(l.list_end(1240.0), 1240.0);
     }
 
-    /// The details pane's width comes off the list's trailing edge, after the list's margin;
-    /// the pane starts where the list ends when there is no margin.
-    #[test]
-    fn the_details_pane_ends_the_list_before_it() {
-        let l = Layout::current(true).with_panes(false, Some(276.0));
-        assert_eq!(l.details_w, 276.0);
-        assert_eq!(l.panes_top(), 58.0);
-        assert_eq!(l.list_end(1240.0), 964.0);
-        assert_eq!(l.details_left(1240.0), 964.0);
-        // A layout with a right margin: the margin and the pane both come off.
-        let m = Layout {
-            list_right: 2.0,
-            ..l
-        };
-        assert_eq!(m.list_end(1240.0), 962.0);
-        // Both on: the paste bar and the pane together.
-        let both = Layout::current(false).with_panes(true, Some(300.0));
-        assert_eq!((both.panes_top(), both.list_end(1000.0)), (126.0, 700.0));
-    }
-
     // Feature: paste-bar-details-pane, Property 6: Layout neutrality.
     // **Validates: Requirements 5.5**
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
-        /// Both panes off is today's layout for either title bar, and `with_panes` changes no
-        /// field but the paste bar's height and the details pane's width.
+        /// The paste bar off is today's layout for either title bar, and `with_panes` changes no
+        /// field but the paste bar's height.
         #[test]
         fn with_panes_changes_only_the_panes(
             drawn in proptest::prelude::any::<bool>(),
             paste in proptest::prelude::any::<bool>(),
-            details in proptest::option::of(0.0f32..=100_000.0),
         ) {
             let base = Layout::current(drawn);
-            proptest::prop_assert_eq!(base.with_panes(false, None), base);
-            let l = base.with_panes(paste, details);
+            proptest::prop_assert_eq!(base.with_panes(false), base);
+            let l = base.with_panes(paste);
             proptest::prop_assert_eq!(
                 Layout {
                     paste_h: base.paste_h,
-                    details_w: base.details_w,
                     ..l
                 },
                 base
@@ -637,22 +574,19 @@ mod layout_tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
         /// The paste bar is 48 high when shown and 0 when hidden, right under the toolbar; the
-        /// panes start under both; the details pane's width comes off the list's trailing edge
-        /// after its margin.
+        /// panes start under both; the list ends at its margin.
         #[test]
         fn the_panes_add_up(
             drawn in proptest::prelude::any::<bool>(),
             paste in proptest::prelude::any::<bool>(),
-            d in 0.0f32..=100_000.0,
             w in 0.0f32..=100_000.0,
         ) {
-            let l = Layout::current(drawn).with_panes(paste, Some(d));
+            let l = Layout::current(drawn).with_panes(paste);
             let paste_h = if paste { 48.0 } else { 0.0 };
             proptest::prop_assert_eq!(l.paste_h, paste_h);
             proptest::prop_assert_eq!(l.paste_top(), l.toolbar_top() + l.toolbar_h);
             proptest::prop_assert_eq!(l.panes_top(), l.toolbar_top() + l.toolbar_h + paste_h);
-            proptest::prop_assert_eq!(l.details_w, d);
-            proptest::prop_assert_eq!(l.list_end(w), w - l.list_right - d);
+            proptest::prop_assert_eq!(l.list_end(w), w - l.list_right);
         }
     }
 }
@@ -683,34 +617,27 @@ themed! {
     GLYPH => menu_glyph;
     TEXT_DISABLED_MENU => menu_text_disabled;
     TB_DISABLED => toolbar_text_disabled;
-    /// The tree's chevrons.
-    TREE_EXPANDER => tree_expander;
 }
 
 use crate::winui::{fill, px};
 
 // ---- shell icons ---------------------------------------------------------------------------
 
-/// What a 16 × 16 icon shows: a file type (by extension) or a folder.
+/// What an icon shows: one of the theme's.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum IconKey {
-    Ext(String),
-    /// 32 × 32 (Download File Info).
-    ExtLarge(String),
     /// The theme icon set's icon for a need (`crate::themeicons`), else Graphite's.
     Themed(&'static str),
     /// Graphite's icon for a need, whatever the theme (`themeicons::graphite`).
     Graphite(&'static str),
 }
 
-/// The small icons drawn by key: the icon set's (the Categories tree), Graphite's (the
-/// Scheduler's queues) and the file types', which fileicons.rs draws.
+/// The small icons drawn by key: the icon set's and Graphite's (the Scheduler's queues).
 #[derive(Default)]
 pub struct ShellIcons;
 
 impl ShellIcons {
-    /// Paint the icon for `key` with its top-left at English point `min` (16 × 16, the large ones
-    /// 32): placed where that is on screen, not mirrored. A generic page if unavailable.
+    /// Paint the icon for `key` with its top-left at English point `min` (16 × 16): placed where that is on screen, not mirrored. A generic page if unavailable.
     pub fn paint(&mut self, ui: &Ui, key: IconKey, min: Pos2) {
         self.paint_in(ui, ui.painter(), key, min);
     }
@@ -718,12 +645,7 @@ impl ShellIcons {
     /// `paint` through `painter`, so the icon keeps to its clip (a list scrolled sideways must
     /// not draw its icons over the pane beside it).
     pub fn paint_in(&mut self, ui: &Ui, painter: &egui::Painter, key: IconKey, min: Pos2) {
-        let side = if matches!(key, IconKey::ExtLarge(_)) {
-            32.0
-        } else {
-            16.0
-        };
-        let rc = winui::rect(Rect::from_min_size(min, vec2(side, side)));
+        let rc = winui::rect(Rect::from_min_size(min, vec2(16.0, 16.0)));
         match &key {
             IconKey::Themed(need) => {
                 if !crate::themeicons::paint(ui, painter, need, rc, true) {
@@ -732,15 +654,6 @@ impl ShellIcons {
             }
             IconKey::Graphite(need) => {
                 crate::themeicons::paint_graphite(ui, painter, need, rc, true);
-            }
-            IconKey::Ext(e) | IconKey::ExtLarge(e) => {
-                // The key holds the extension alone (empty when there is none).
-                let name = if e.is_empty() {
-                    "file".to_string()
-                } else {
-                    format!("x.{e}")
-                };
-                crate::fileicons::paint(ui, painter, crate::fileicons::Kind::File(&name), rc);
             }
         }
     }
@@ -1235,6 +1148,16 @@ fn runs_on_repeat(key: egui::Key, repeat: bool) -> bool {
     repeat && matches!(key, egui::Key::Enter | egui::Key::Space)
 }
 
+/// Drop a held Enter's or Space's repeats: what is drawn next has each press once.
+pub fn drop_repeats(ctx: &egui::Context) {
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            !matches!(e, egui::Event::Key { key, pressed: true, repeat, modifiers, .. }
+                if runs_on_repeat(*key, *repeat) && !modifiers.ctrl && !modifiers.command)
+        })
+    });
+}
+
 /// Whether a menu last drawn in pass `last` opens anew in pass `pass`: it skipped a pass (it was
 /// closed in between), so what it kept from its last opening is stale.
 fn new_opening(last: u64, pass: u64) -> bool {
@@ -1243,7 +1166,7 @@ fn new_opening(last: u64, pass: u64) -> bool {
 
 /// What an open menu keeps (its open submenu, its keyboard highlight), forgotten as it closes:
 /// the next opening starts afresh. The one place for it: [`popup`] calls it as it closes itself,
-/// and [`forget`] for a menu its caller closes (Download complete's on Tab).
+/// and [`forget`] for a menu its caller closes (a drop-down list's).
 fn forget_open(ctx: &egui::Context, sub_key: egui::Id) {
     ctx.data_mut(|d| {
         d.remove::<usize>(sub_key);
@@ -1277,12 +1200,7 @@ fn keyboard<C: Clone>(
     let mut keys = ctx.input(menu_keys);
     // The repeats menu_keys ignores are still the open menu's: they don't reach the controls
     // underneath (a dialog's default button on a held Enter).
-    ctx.input_mut(|i| {
-        i.events.retain(|e| {
-            !matches!(e, egui::Event::Key { key, pressed: true, repeat, modifiers, .. }
-                if runs_on_repeat(*key, *repeat) && !modifiers.ctrl && !modifiers.command)
-        })
-    });
+    drop_repeats(ctx);
     // Pressed in the menu's own windows: popup_level noted them as those windows drew.
     keys.extend(
         ctx.data_mut(|d| d.remove_temp::<Vec<egui::Key>>(sub_key.with("window-keys")))
@@ -1419,31 +1337,115 @@ pub fn popup<C: Clone>(
     entries: &[MenuEntry<C>],
     hint: &dyn Fn(&C) -> Option<&'static str>,
 ) -> PopupResult<C> {
-    popup_with_icons(ctx, kind, id, pos, entries, hint, &|_, _| None)
+    let face = MenuFace {
+        hint,
+        icon: &|_, _| None,
+        hint_is: &|_| HintIs::Key,
+        danger: &|_| false,
+        name: "",
+    };
+    popup_with_icons(ctx, kind, id, pos, entries, &face)
 }
 
-/// How wide [popup] draws `entries` (points): what a caller needs to open it with its right
-/// edge under an opener's (the Done window's split button, plan 13d).
-pub fn popup_width<C>(
+/// What a menu item's hint, at its end, is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HintIs {
+    /// The key that runs it.
+    Key,
+    /// How many there are of it: part of its name.
+    Count,
+    /// Why it is greyed: its description.
+    Reason,
+}
+
+impl HintIs {
+    /// The hint `said` on the node of the item named `name`.
+    fn tell(self, n: &mut egui::accesskit::Node, name: &str, said: String) {
+        match self {
+            HintIs::Key => n.set_keyboard_shortcut(said),
+            HintIs::Count => n.set_label(format!("{name}, {said}")),
+            HintIs::Reason => n.set_description(said),
+        }
+    }
+}
+
+/// What a menu shows beside its labels, asked of each item's command.
+pub struct MenuFace<'a, C> {
+    /// At the item's end: its key, or a radio item's count.
+    pub hint: &'a dyn Fn(&C) -> Option<&'static str>,
+    /// What its hint is, which screen readers are told apart.
+    pub hint_is: &'a dyn Fn(&C) -> HintIs,
+    /// The icon a Graphite menu draws at the item's start, from its command and its label (a
+    /// submenu's comes from its label, [`menu_icon`]).
+    pub icon: &'a dyn Fn(&C, &str) -> Option<&'static str>,
+    /// The item deletes: its label in the error colour.
+    pub danger: &'a dyn Fn(&C) -> bool,
+    /// The menu's name for screen readers ("Actions for a.zip").
+    pub name: &'a str,
+}
+
+/// Where a menu of `size` opens at `anchor` (both on this window, in points): under it, or over
+/// it where the screen has no room below (`over`: over it first); from its leading edge, or to
+/// its trailing one (`end`). The menu never covers the anchor, unless the screen has room on
+/// neither side.
+pub fn place_at(
+    ctx: &egui::Context,
+    anchor: Rect,
+    size: egui::Vec2,
+    end: bool,
+    over: bool,
+) -> Pos2 {
+    let origin = ctx
+        .input(|i| i.viewport().inner_rect)
+        .map_or(Pos2::ZERO, |r| r.min)
+        .to_vec2();
+    let screen =
+        crate::scale::work_area(ctx, anchor.center() + origin).map(|area| area.translate(-origin));
+    beside(anchor, size, end != winui::rtl(), over, screen)
+}
+
+/// [`place_at`] with the anchor's right edge (`right`) or its left, on `screen`.
+fn beside(anchor: Rect, size: egui::Vec2, right: bool, over: bool, screen: Option<Rect>) -> Pos2 {
+    let x = if right {
+        anchor.right() - size.x
+    } else {
+        anchor.left()
+    };
+    let (under, above) = (anchor.bottom(), anchor.top() - size.y);
+    let Some(screen) = screen else {
+        return pos2(x, if over { above } else { under });
+    };
+    let fits = |y: f32| y >= screen.top() && y + size.y <= screen.bottom();
+    let y = match over {
+        true if fits(above) || !fits(under) => above,
+        false if !fits(under) && fits(above) => above,
+        _ => under,
+    };
+    let clamp = |v: f32, lo: f32, hi: f32| v.min(hi).max(lo);
+    pos2(
+        clamp(x, screen.left(), screen.right() - size.x),
+        clamp(y, screen.top(), screen.bottom() - size.y),
+    )
+}
+
+/// How large a menu of `entries` is drawn (points), for [`place_at`].
+pub fn menu_extent<C>(
     ctx: &egui::Context,
     kind: MenuKind,
     entries: &[MenuEntry<C>],
     hint: &dyn Fn(&C) -> Option<&'static str>,
-) -> f32 {
-    menu_size(ctx, MenuLook::of(kind), entries, hint).x
+) -> egui::Vec2 {
+    menu_size(ctx, MenuLook::of(kind), entries, hint)
 }
 
-/// [popup], with the icon a Graphite menu draws at each item's start: `icon` gives it for an
-/// item from its command and its label (a submenu's from its label, [menu_icon]).
-#[allow(clippy::too_many_arguments)]
+/// [popup], with its [`MenuFace`].
 pub fn popup_with_icons<C: Clone>(
     ctx: &egui::Context,
     kind: MenuKind,
     id: &str,
     pos: Pos2,
     entries: &[MenuEntry<C>],
-    hint: &dyn Fn(&C) -> Option<&'static str>,
-    icon: &dyn Fn(&C, &str) -> Option<&'static str>,
+    face: &MenuFace<C>,
 ) -> PopupResult<C> {
     let sub_key = egui::Id::unique(("popup-sub", id));
     // The control that has the keys while the menu is open (a drop-down list, a text box): the
@@ -1507,8 +1509,7 @@ pub fn popup_with_icons<C: Clone>(
         sub_key,
         &mut result,
         0,
-        hint,
-        icon,
+        face,
     );
     if let Some(c) = result {
         forget_open(ctx, sub_key);
@@ -1635,7 +1636,7 @@ pub fn start_at(ctx: &egui::Context, id: &str, i: usize) {
 }
 
 /// Open a menu with its entry `i`'s submenu open and the submenu's first entry highlighted, as
-/// the keyboard leaves it (`/show menu:torrent`, for screenshots).
+/// the keyboard leaves it (`/show menu:3:theme`, for screenshots).
 pub fn open_sub_at(ctx: &egui::Context, id: &str, i: usize) {
     show_cues(ctx);
     let sub_key = egui::Id::unique(("popup-sub", id));
@@ -1720,17 +1721,13 @@ pub fn menu_icon(label: &str) -> Option<&'static str> {
         // Submenus.
         "E&xport" => "gx-upload",
         "&Import" => "gx-download",
-        "Start &queue" | "Start now" => "tb-start-queue",
-        "S&top queue" | "Stop" => "tb-stop-queue",
+        "Start &queue" => "tb-start-queue",
+        "S&top queue" => "tb-stop-queue",
         "Speed &Limiter" => "gx-gauge",
         "Add to queue" | "Move to queue" => "cat-queues",
-        "On double-click" => "gx-pointer",
-        // A category's and a queue's greyed items.
-        "Browse" => "cat-folder-open",
+        // Greyed items.
         "Properties" => "gx-info",
         "Delete" => "tb-delete",
-        "Edit queue" => "gx-edit",
-        "Schedule" => "tb-scheduler",
         _ => return None,
     })
 }
@@ -1969,9 +1966,9 @@ fn popup_level<C: Clone>(
     sub_key: egui::Id,
     result: &mut Option<C>,
     depth: usize,
-    hint: &dyn Fn(&C) -> Option<&'static str>,
-    icon: &dyn Fn(&C, &str) -> Option<&'static str>,
+    face: &MenuFace<C>,
 ) {
+    let (hint, icon) = (face.hint, face.icon);
     let look = MenuLook::of(kind);
     let g = look.graphite;
     let size = menu_size(ctx, look, entries, hint);
@@ -2073,7 +2070,8 @@ fn popup_level<C: Clone>(
             egui::Id::unique(("menu-node", id, depth)),
             egui::Sense::hover(),
         );
-        winui::expose(&menu_node, egui::Role::Menu, "", true, None);
+        let name = if depth == 0 { face.name } else { "" };
+        winui::expose(&menu_node, egui::Role::Menu, name, true, None);
         let items_ui = ui.new_child(egui::UiBuilder::new().accessibility_parent(menu_node.id));
         let mut y = o.y + look.pad;
         // Graphite's rows are 6 taller: what is centred in a row moves down by half of it.
@@ -2150,10 +2148,16 @@ fn popup_level<C: Clone>(
                     POPUP_ITEM(),
                 );
             }
-            let color = if enabled {
-                TEXT()
-            } else {
+            let danger = match e {
+                MenuEntry::Item(_, c, ..) | MenuEntry::Radio(_, c, ..) => (face.danger)(c),
+                _ => false,
+            };
+            let color = if !enabled {
                 TEXT_DISABLED_MENU()
+            } else if danger {
+                winui::ERROR()
+            } else {
+                TEXT()
             };
             // Bullets, check marks and arrows (light mode: dark cores, not pure black).
             let glyph = if enabled {
@@ -2184,6 +2188,15 @@ fn popup_level<C: Clone>(
                 _ => (egui::Role::MenuItem, None),
             };
             winui::expose(&item, role, &t, enabled, on);
+            if let Some(k) = keys {
+                let is = match e {
+                    MenuEntry::Item(_, c, ..) | MenuEntry::Radio(_, c, ..) => (face.hint_is)(c),
+                    _ => HintIs::Key,
+                };
+                let said = key_label(k);
+                ui.ctx()
+                    .accesskit_node_builder(item.id, |n| is.tell(n, &t, said));
+            }
             if let MenuEntry::Sub(..) = e {
                 let open = open_sub == Some(i);
                 ui.ctx().accesskit_node_builder(item.id, |n| {
@@ -2248,16 +2261,29 @@ fn popup_level<C: Clone>(
                 fill(&painter, x0, baseline + 2.0, x1, baseline + 2.0, color);
             }
             // Graphite: the item's icon at its start (16, the icon column 14..30), where it
-            // has one and no check mark takes the column.
-            let marked = checked || matches!(e, MenuEntry::Radio(..));
-            if g && !marked
-                && let Some(need) = match e {
-                    MenuEntry::Item(l, c, ..) | MenuEntry::Radio(l, c, ..) => icon(c, l),
-                    MenuEntry::Sub(l, ..) => menu_icon(l),
-                    MenuEntry::Sep => None,
+            // has one and no check mark takes the column. A radio item with an icon keeps it:
+            // the chosen one is ringed, its icon in the accent (the list's Type menu).
+            let need = match e {
+                MenuEntry::Item(l, c, ..) if !checked => icon(c, l),
+                MenuEntry::Radio(l, c, ..) => icon(c, l),
+                MenuEntry::Sub(l, ..) => menu_icon(l),
+                _ => None,
+            }
+            .filter(|_| g);
+            if let Some(need) = need {
+                if checked {
+                    painter.rect_stroke(
+                        slot,
+                        crate::theme::metrics().menu_item_radius,
+                        Stroke::new(1.0, crate::theme::colors().accent),
+                        egui::StrokeKind::Inside,
+                    );
                 }
-            {
-                let ink = if enabled {
+                let ink = if checked {
+                    crate::theme::colors().accent
+                } else if danger {
+                    color
+                } else if enabled {
                     crate::theme::colors().text_secondary
                 } else {
                     TEXT_DISABLED_MENU()
@@ -2281,7 +2307,8 @@ fn popup_level<C: Clone>(
                 if rtl { x + w - 33.0 } else { x }
             };
             let gy = y + dy;
-            if checked && matches!(e, MenuEntry::Radio(..)) {
+            let ticked = checked && need.is_none();
+            if ticked && matches!(e, MenuEntry::Radio(..)) {
                 // Measured 4×4 bullet at rel x 15..18, slot rows 9..12 (ink over #2c).
                 const BULLET: [[u8; 4]; 4] = [
                     [0x54, 0xca, 0xd7, 0x54],
@@ -2301,7 +2328,7 @@ fn popup_level<C: Clone>(
                         );
                     }
                 }
-            } else if checked {
+            } else if ticked {
                 painter.line(
                     vec![
                         pos2(gx(o.x + 12.5), gy + 11.5),
@@ -2405,8 +2432,7 @@ fn popup_level<C: Clone>(
             sub_key,
             result,
             depth + 1,
-            hint,
-            icon,
+            face,
         );
     }
 }
@@ -2418,16 +2444,6 @@ pub enum ToolbarEvent {
     /// A drop-down button's arrow: its menu opens at this point (the button's left edge,
     /// [`Layout::drop_y`] under the toolbar's top).
     Drop(usize, Pos2),
-    /// The toggle at the toolbar's end (Details) was pressed.
-    Toggle,
-}
-
-/// A toggle at the toolbar's end: its icon, label and whether it is on (filled with
-/// `toolbar.checked`, exposed with its toggled state).
-pub struct ToolbarToggle<'a> {
-    pub icon: Icon,
-    pub label: &'a str,
-    pub on: bool,
 }
 
 /// Graphite's toolbar buttons: their top inside the band and their height (DESIGN.md: the
@@ -2450,15 +2466,16 @@ fn ends_group(icon: Icon) -> bool {
 /// the label), 2 apart in a group and a 1-point rule between groups; under the pointer the
 /// toolbar's hot face rounded 8; a drop-down's arrow inside its button's end, which is its own
 /// part (a split button, as IDM's layout has it). Down to where the panes start
-/// ([`Layout::panes_top`]). `toggle`: a toggle button at the band's trailing end (the
-/// mockup's Details), at least `RULE_GAP` after the last button.
+/// ([`Layout::panes_top`]).
 pub fn toolbar(
     ui: &mut Ui,
     layout: &Layout,
     o: Pos2,
     width: f32,
     buttons: &[(Icon, &str, bool)],
-    toggle: Option<ToolbarToggle<'_>>,
+    // The button that has the keys (F6's toolbar stop): Enter or Space presses it, Down opens
+    // its menu.
+    keys: Option<usize>,
 ) -> Option<ToolbarEvent> {
     let p = ui.painter().clone();
     let c = crate::theme::colors();
@@ -2496,14 +2513,11 @@ pub fn toolbar(
                     GAP
                 }
             })
-            .sum::<f32>()
-        + if toggle.is_some() { RULE_GAP } else { 0.0 };
+            .sum::<f32>();
     // A toolbar wider than the window (long labels, 200 %): the longest labels give way first.
-    // The toggle's label among them, by the same rules (no arrow).
     let natural: Vec<(f32, f32)> = buttons
         .iter()
         .map(|(icon, label, _)| (label, is_dropdown(icon)))
-        .chain(toggle.as_ref().map(|t| (&t.label, false)))
         .map(|(label, dropdown)| {
             let ext = text_width_font(&p, font.clone(), crate::i18n::tc("toolbar", label)).ceil();
             // label_cap pads a label by 12: Graphite's by PAD. A drop-down's arrow is a part of
@@ -2522,6 +2536,9 @@ pub fn toolbar(
     let mut x = o.x + SIDE;
     let mut event = None;
     let pointer_down = ui.input(|i| i.pointer.primary_down());
+    let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+    let pressed = keys.is_some() && (key(egui::Key::Enter) || key(egui::Key::Space));
+    let down = keys.is_some() && key(egui::Key::ArrowDown);
     for (i, (icon, label, enabled)) in buttons.iter().enumerate() {
         let full = crate::i18n::tc("toolbar", label);
         let dropdown = is_dropdown(icon);
@@ -2623,10 +2640,15 @@ pub fn toolbar(
                 s,
             );
         }
+        let has_keys = keys == Some(i);
+        if has_keys {
+            winui::focus_ring_round(&p, rc, radius);
+        }
         let on_arrow = dropdown && resp.interact_pointer_pos().is_some_and(past);
-        if resp.clicked() && (*enabled || on_arrow) {
+        let drop = has_keys && dropdown && down;
+        if (resp.clicked() && (*enabled || on_arrow)) || (has_keys && pressed && *enabled) || drop {
             // The drop-down menu's top-left: the button's start, just under it.
-            event = Some(if on_arrow {
+            event = Some(if on_arrow || drop {
                 ToolbarEvent::Drop(i, pos2(winui::mx(english.left()), top + layout.drop_y))
             } else {
                 ToolbarEvent::Click(i)
@@ -2648,62 +2670,6 @@ pub fn toolbar(
             } else {
                 x += GAP;
             }
-        }
-    }
-    if let Some(t) = toggle {
-        // At the band's trailing end (the mockup's `.tg.end`), never nearer the last button
-        // than RULE_GAP; filled with `toolbar.checked` while on.
-        let full = crate::i18n::tc("toolbar", t.label);
-        let full_ext = text_width_font(&p, font.clone(), full).ceil();
-        let bw = min_w.max((full_ext + PAD).min(cap));
-        let cut = full_ext + PAD > bw;
-        let shown = if cut {
-            winui::ellipsize(&p, &font, full, (bw - PAD).max(0.0))
-        } else {
-            full.to_owned()
-        };
-        let left = (o.x + width - SIDE - bw).max(x + RULE_GAP);
-        let english = Rect::from_min_size(pos2(left, top + TB_BUTTON_TOP), vec2(bw, TB_BUTTON_H));
-        let rc = winui::rect(english);
-        let resp = ui.interact(
-            rc,
-            egui::Id::unique(("tb", "toggle")),
-            winui::pointer_only(),
-        );
-        winui::expose(&resp, egui::Role::Button, full, true, Some(t.on));
-        let resp = if cut { resp.on_hover_text(full) } else { resp };
-        let radius = crate::theme::metrics().button_radius;
-        let face = if resp.hovered() {
-            Some(if resp.is_pointer_button_down_on() && pointer_down {
-                c.toolbar_pressed
-            } else {
-                c.toolbar_hot
-            })
-        } else if t.on {
-            Some(c.toolbar_checked)
-        } else {
-            None
-        };
-        if let Some(face) = face {
-            p.rect_filled(rc, radius, face);
-        }
-        let cx = english.left() + bw / 2.0;
-        let icon_rc = Rect::from_min_size(
-            pos2((cx - 10.0).round(), english.top() + 6.0),
-            vec2(20.0, 20.0),
-        );
-        t.icon.image(true).paint_at(ui, winui::rect(icon_rc));
-        let ext = text_width_font(&p, font.clone(), &shown).ceil();
-        text_font(
-            &p,
-            font.clone(),
-            (cx - ext / 2.0).round(),
-            english.top() + 39.0,
-            &shown,
-            c.text_secondary,
-        );
-        if resp.clicked() {
-            event = Some(ToolbarEvent::Toggle);
         }
     }
     event
@@ -2752,333 +2718,6 @@ mod label_cap_tests {
             .sum();
         assert!(total <= 450.0 && cap >= 70.0, "{cap} {total}");
     }
-}
-
-// ---- Categories pane -----------------------------------------------------------------------
-
-#[derive(Clone)]
-pub struct TreeRow<'a> {
-    pub level: usize,
-    pub label: std::borrow::Cow<'a, str>,
-    /// None: leaf; Some(open): has an expander.
-    pub expander: Option<bool>,
-    pub selected: bool,
-    pub icon: IconKey,
-    /// How many downloads the node holds, shown after its label (none when empty).
-    pub count: Option<usize>,
-}
-
-/// A tree node's count, after its label: "(7)".
-fn count_text(n: usize) -> String {
-    format!("({})", crate::i18n::integer(n as u64))
-}
-
-pub enum TreeEvent {
-    Select(usize),
-    Toggle(usize),
-    /// Right-click: the row whose menu opens (the selection does not move) and where.
-    Context(usize, Pos2),
-}
-
-/// One Categories row's events and its node: a tree item with
-/// its name (and count), selected, open or shut, its level; Click selects it (on its expander,
-/// English x `chevron`, toggles it), a double-click toggles it, a right-click and Show context
-/// menu open its menu, Expand / Collapse open and shut it. `hit`: the row on screen; `tip`: its
-/// whole label, when cut.
-#[allow(clippy::too_many_arguments)]
-fn tree_row(
-    ui: &Ui,
-    rows_ui: &Ui,
-    r: &TreeRow<'_>,
-    k: usize,
-    hit: Rect,
-    chevron: (f32, f32),
-    tip: Option<&str>,
-    event: &mut Option<TreeEvent>,
-    selected_at: &mut Option<(usize, Pos2)>,
-) {
-    use egui::accesskit::Action;
-    let resp = rows_ui.interact(
-        hit,
-        egui::Id::unique(("tree-row", k)),
-        winui::pointer_only(),
-    );
-    let resp = match tip {
-        Some(t) => resp.on_hover_text(t),
-        None => resp,
-    };
-    let label = crate::i18n::t(&r.label);
-    let name = match r.count {
-        Some(n) => format!("{label} {}", count_text(n)),
-        None => label.to_owned(),
-    };
-    winui::expose(&resp, egui::Role::TreeItem, &name, true, None);
-    let (expand, collapse, menu) = ui.input(|i| {
-        (
-            i.has_accesskit_action_request(resp.id, Action::Expand),
-            i.has_accesskit_action_request(resp.id, Action::Collapse),
-            i.has_accesskit_action_request(resp.id, Action::ShowContextMenu),
-        )
-    });
-    let (level, selected, open) = (r.level, r.selected, r.expander);
-    ui.ctx().accesskit_node_builder(resp.id, |n| {
-        n.set_selected(selected);
-        n.set_level(level + 1);
-        n.add_action(Action::ShowContextMenu);
-        if let Some(open) = open {
-            n.set_expanded(open);
-            n.add_action(if open {
-                Action::Collapse
-            } else {
-                Action::Expand
-            });
-        }
-    });
-    let under = resp.rect.left_bottom() + vec2(24.0, 0.0);
-    if r.selected {
-        *selected_at = Some((k, under));
-    }
-    if (expand && r.expander == Some(false)) || (collapse && r.expander == Some(true)) {
-        *event = Some(TreeEvent::Toggle(k));
-    }
-    if menu {
-        *event = Some(TreeEvent::Context(k, under));
-    }
-    // An assistive action moves no pointer: the frame showing its result is asked for.
-    if expand || collapse || menu {
-        ui.ctx().request_repaint();
-    }
-    if resp.clicked() {
-        let on_expander = resp.interact_pointer_pos().is_some_and(|q| {
-            let x = winui::mx(q.x);
-            x >= chevron.0 && x <= chevron.1
-        });
-        *event = Some(if on_expander && r.expander.is_some() {
-            TreeEvent::Toggle(k)
-        } else {
-            TreeEvent::Select(k)
-        });
-    }
-    if resp.double_clicked() && r.expander.is_some() {
-        *event = Some(TreeEvent::Toggle(k));
-    }
-    if resp.secondary_clicked()
-        && let Some(at) = resp.interact_pointer_pos()
-    {
-        *event = Some(TreeEvent::Context(k, at));
-    }
-}
-/// Graphite's Categories pane (plan 05b, the mockup's `aside.cats`): on `panel` from the
-/// window's start to `right`, a rule at its end; no caption bar (View → Hide categories closes
-/// it); rows 28 high, 1 apart, 10 under the pane's top and 8 in from its sides, each a chevron
-/// (branches), a 16-point icon, the label and, on the top rows, the count muted; children 20
-/// further in. The chosen row is filled with the selection, rounded 6, its icon in the accent.
-/// The same events, keys and accessibility tree as IDM's.
-#[allow(clippy::too_many_arguments)]
-pub fn categories(
-    ui: &mut Ui,
-    icons: &mut ShellIcons,
-    layout: &Layout,
-    o: Pos2,
-    bottom: f32,
-    right: f32,
-    rows: &[TreeRow<'_>],
-    keys: bool,
-) -> Option<TreeEvent> {
-    const ROW: f32 = 28.0;
-    const STRIDE: f32 = 29.0;
-    let p = ui.painter().clone();
-    let c = crate::theme::colors();
-    let top = o.y + layout.panes_top();
-    let left = o.x + layout.tree_left;
-    let pane = Rect::from_min_max(pos2(left, top), pos2(right, bottom));
-    p.rect_filled(winui::rect(pane), 0.0, c.panel);
-    fill(
-        &p,
-        right - 1.0,
-        top,
-        right - 1.0,
-        bottom - 1.0,
-        c.menubar_line,
-    );
-    let area = Rect::from_min_max(pos2(left, top), pos2(right - 1.0, bottom));
-    let inner_top = top + 10.0;
-    let content_h = rows.len() as f32 * STRIDE + 10.0;
-    let need_v = content_h > area.height();
-    let rows_right = area.right() - 8.0 - if need_v { scrollbar::THICK + 6.0 } else { 0.0 };
-    let scroll_id = egui::Id::unique("tree-scroll");
-    let mut vpos = ui
-        .ctx()
-        .data(|d| d.get_temp::<(f32, f32)>(scroll_id))
-        .unwrap_or_default()
-        .0;
-    let page_rows = ((area.height() - 10.0) / STRIDE).floor().max(1.0);
-    if ui.rect_contains_pointer(winui::rect(area)) {
-        vpos += winui::wheel_rows(ui, STRIDE, page_rows);
-    }
-    vpos = vpos
-        .clamp(0.0, (rows.len() as f32 - page_rows).max(0.0))
-        .round();
-    let row_top = |k: usize| inner_top + STRIDE * (k as f32 - vpos);
-    let tp = p.with_clip_rect(winui::rect(area));
-    let mut event = None;
-    let blank = ui.interact(
-        winui::rect(area),
-        egui::Id::unique("tree-blank"),
-        winui::pointer_only(),
-    );
-    if blank.secondary_clicked()
-        && let Some(k) = rows.iter().position(|r| r.selected)
-        && let Some(at) = blank.interact_pointer_pos()
-    {
-        event = Some(TreeEvent::Context(k, at));
-    }
-    winui::expose(
-        &blank,
-        egui::Role::Tree,
-        crate::i18n::t("Categories"),
-        true,
-        None,
-    );
-    let rows_ui = ui.new_child(egui::UiBuilder::new().accessibility_parent(blank.id));
-    let mut selected_at: Option<(usize, Pos2)> = None;
-    let font = winui::segoe();
-    let medium = egui::FontId::new(font.size, egui::FontFamily::Name("geist-medium".into()));
-    let radius = crate::theme::metrics().part_radius;
-    for (k, r) in rows.iter().enumerate() {
-        let y = row_top(k);
-        if y + ROW <= area.top() || y >= area.bottom() {
-            continue;
-        }
-        let row = Rect::from_min_max(pos2(left + 8.0, y), pos2(rows_right, y + ROW));
-        if r.selected {
-            tp.rect_filled(winui::rect(row), radius, winui::SELECTION());
-        }
-        let indent = if r.level == 0 { 0.0 } else { 20.0 };
-        let chev_x = row.left() + 6.0 + indent;
-        let mid = y + ROW / 2.0;
-        if let Some(open) = r.expander {
-            // The mockup's chevron-down / -right, 13 across, in the expander's ink.
-            let s = Stroke::new(1.5, TREE_EXPANDER());
-            let cx = chev_x + 6.5;
-            let pts = if open {
-                vec![
-                    pos2(cx - 3.5, mid - 1.75),
-                    pos2(cx, mid + 1.75),
-                    pos2(cx + 3.5, mid - 1.75),
-                ]
-            } else {
-                vec![
-                    pos2(cx - 1.75, mid - 3.5),
-                    pos2(cx + 1.75, mid),
-                    pos2(cx - 1.75, mid + 3.5),
-                ]
-            };
-            tp.line(
-                pts.into_iter().map(|q| pos2(winui::mx(q.x), q.y)).collect(),
-                s,
-            );
-        }
-        let icon_x = chev_x + 13.0 + 7.0;
-        let icon_rc = Rect::from_min_size(pos2(icon_x, (mid - 8.0).round()), vec2(16.0, 16.0));
-        // The chosen row's icon in the accent, its label in the text's ink; the others in the
-        // secondary ink (the mockup's).
-        let ink = if r.selected {
-            crate::theme::colors().accent
-        } else {
-            crate::theme::colors().text_secondary
-        };
-        let label_ink = if r.selected {
-            TEXT()
-        } else {
-            crate::theme::colors().text_secondary
-        };
-        let drawn_themed = match &r.icon {
-            IconKey::Themed(need) => {
-                crate::themeicons::paint_in(ui, &tp, need, winui::rect(icon_rc), ink, true)
-            }
-            _ => false,
-        };
-        if !drawn_themed {
-            icons.paint_in(ui, &tp, r.icon.clone(), icon_rc.min);
-        }
-        let text_x = icon_rc.right() + 7.0;
-        let label = crate::i18n::t(&r.label);
-        let count = r.count.map(count_text);
-        let count_w = count
-            .as_ref()
-            .map_or(0.0, |s| 5.0 + text_width_font(&p, font.clone(), s).ceil());
-        let row_font = if r.selected {
-            medium.clone()
-        } else {
-            font.clone()
-        };
-        let shown = winui::ellipsize(
-            &p,
-            &row_font,
-            label,
-            (row.right() - 6.0 - text_x - count_w).max(0.0),
-        );
-        let baseline = (mid + 4.0).round();
-        let drawn = text_font(&tp, row_font, text_x, baseline, &shown, label_ink);
-        if let Some(s) = &count {
-            text_font(
-                &tp,
-                font.clone(),
-                winui::rect(drawn).right() + 5.0,
-                baseline,
-                s,
-                winui::MUTED(),
-            );
-        }
-        if keys && r.selected {
-            winui::focus_ring(&tp, winui::rect(row));
-        }
-        let hit = winui::rect(row.intersect(area));
-        let tip = (shown != label).then_some(label);
-        tree_row(
-            ui,
-            &rows_ui,
-            r,
-            k,
-            hit,
-            (chev_x - 4.0, chev_x + 17.0),
-            tip,
-            &mut event,
-            &mut selected_at,
-        );
-    }
-    if keys
-        && let Some((k, at)) = selected_at
-        && ui.input_mut(|i| {
-            i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)
-                || i.consume_key(egui::Modifiers::NONE, egui::Key::Menu)
-        })
-    {
-        event = Some(TreeEvent::Context(k, at));
-    }
-    if need_v {
-        // Clear of the splitter's grip, the pane's last 6 points (App::paint).
-        let track = winui::rect(Rect::from_min_max(
-            pos2(area.right() - 6.0 - scrollbar::THICK, area.top()),
-            pos2(area.right() - 6.0, area.bottom()),
-        ));
-        if scrollbar::bar(
-            ui,
-            scroll_id.with("v"),
-            track,
-            true,
-            rows.len() as f32 + 10.0 / STRIDE,
-            page_rows,
-            1.0,
-            &mut vpos,
-        ) {
-            vpos = vpos.round();
-            ui.ctx().request_repaint();
-        }
-    }
-    ui.ctx().data_mut(|d| d.insert_temp(scroll_id, (vpos, 0.0)));
-    event
 }
 
 #[cfg(test)]
@@ -3442,9 +3081,14 @@ mod tests {
                     sub_key,
                     &mut result,
                     0,
-                    &|_| None,
-                    // 05b's menu icons: none here (the test is about the pointer, not the look).
-                    &|_, _| None,
+                    // No keys, no icons: the test is about the pointer, not the look.
+                    &super::MenuFace {
+                        hint: &|_| None,
+                        icon: &|_, _| None,
+                        hint_is: &|_| super::HintIs::Key,
+                        danger: &|_| false,
+                        name: "",
+                    },
                 );
             });
             out.textures_delta.clear();
@@ -3523,8 +3167,13 @@ mod tests {
                         sub_key,
                         &mut result,
                         0,
-                        &|_| None,
-                        &|_, _| None, // the fork's menu icons (plan 05b): none in this test
+                        &super::MenuFace {
+                            hint: &|_| None,
+                            icon: &|_, _| None,
+                            hint_is: &|_| super::HintIs::Key,
+                            danger: &|_| false,
+                            name: "",
+                        },
                     );
                     if result.is_some() {
                         chosen = result;

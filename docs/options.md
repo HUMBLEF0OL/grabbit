@@ -18,7 +18,7 @@ Some buttons are greyed. They belong to features that aren't built yet.
 - **Use advanced browser integration** — let the browser extension hand downloads to Grabbit. Turn it off to keep every download in the browser.
 - **Confirm before deleting downloads** — ask before taking downloads off the list. On by default; **Don't show this dialog again** in that question turns it off, and ticking it here turns it back on. Turned off, **Delete** only takes downloads off the list and keeps their files; **Shift+Delete** still asks, as deleting files from the disk always does.
 - **Keep running when closing the window** — closing the main window hides it in the notification area instead of quitting, and downloads, queues and schedules go on. On by default; unticked, closing quits Grabbit (so a [portable copy](portable.md)'s folder can then be deleted). If there is no icon for Grabbit at all — not even behind the ^ hidden icons — the window minimizes to the taskbar instead, so downloads continue and the window stays reachable; an icon behind ^ can be clicked to bring it back, or start Grabbit again. Greyed where no tray shows Grabbit's icon: closing quits there.
-- **Minimize to the notification area** — Minimize hides the main window, and a download's progress window, in the notification area; downloads go on. On by default. Where the tray has no icon, the main window minimizes to the taskbar instead. The close setting above is separate; when it is on, closing hides there too (or minimizes to the taskbar if there is no icon at all). Greyed where no tray shows Grabbit's icon.
+- **Minimize to the notification area** — Minimize hides the main window in the notification area; downloads go on. On by default. Where the tray has no icon, the main window minimizes to the taskbar instead. The close setting above is separate; when it is on, closing hides there too (or minimizes to the taskbar if there is no icon at all). Greyed where no tray shows Grabbit's icon.
 - **Capture downloads from the following browsers** — untick a browser to leave its downloads alone.
 - **Customize Grabbit's download panels in browsers → Edit...** — the download button over videos on web pages: turn it off, or list the sites it never shows on (separate them by spaces; `*.example.com` covers its subdomains). See [Browser integration](browser-integration.md#the-download-button-over-videos).
 
@@ -39,6 +39,7 @@ See [Browser integration](browser-integration.md).
 
 - **Category** — choose a category to see and change its settings below.
 - **New** — make your own category. **Edit...** changes the selected one: its name, file types and folder. The built-in categories (Compressed, Documents, Music, Programs, Video) can be renamed, given other file types and deleted like your own; a renamed one keeps its folder. General and Torrents change only their folder.
+- **Delete** — removes the selected category (not General or Torrents). Grabbit asks whether its downloads move to General or leave the list; their files stay where they are.
 - **Restore the built-in categories** — brings the built-in categories back as they came, after you renamed, retyped or deleted them.
 - **Automatically put in "…" category the following file types** — the file types that go to this category.
 - **Default download folder for "…" category** — the category's folder. Type a path or click the browse button (**…**) after it.
@@ -50,12 +51,11 @@ Grabbit doesn't use a temporary folder: every connection writes straight into th
 
 ## Downloads
 
-![Options on its Downloads page: the start download dialog, Download complete and duplicate links](images/help/options-downloads.webp)
-*Downloads: which windows show, and what a duplicate link does.*
+![Options on its Downloads page: the start download dialog, the notification of a finished download and duplicate links](images/help/options-downloads.webp)
+*Downloads: what shows, and what a duplicate link does.*
 
-- **Customize "Download progress" dialog → Edit...** — **Show download progress dialog when a download starts**: on by default. Untick it and a download no longer opens its progress window when it starts, from the browser, a link you add or a video; it goes on in the main window's list, where a double-click opens its progress window. The **Done** window still shows when it finishes, as **Show download complete dialog** below says.
-- **Show start download dialog** — show **Download file info** for each new download. With it off, downloads start at once, or only join the queue if you tick **Do not start downloading, only add files to the queue**.
-- **Show download complete dialog** — show the **Done** window when a file finishes.
+- **Show start download dialog** — show **Download file info** for each new download. With it off, downloads start at once, or only join the queue if you tick **Do not start downloading, only add files to the queue**. Neither changes how a queue starts its downloads.
+- **Notify me when a download completes** — on by default: a Windows notification says which file finished, one a queue downloaded too; click it to see the download in the list. It is what **When done** starts at for every download: **Notify me**, or **Do nothing** with this off. A download that fails is always notified.
 - **Start downloading immediately while displaying "Download file info" dialog** — off by default: nothing starts until you answer the dialog. Turn it on to have the download already under way while you choose a folder.
 - **Show queue selection panel on pressing "Later" button** — ask which queue; off puts it in the **Main download queue**.
 - **Show queue selection panel on closing batch download dialogs** — the same for batch downloads.

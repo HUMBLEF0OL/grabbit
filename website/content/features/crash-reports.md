@@ -16,8 +16,8 @@ help: crash-reports.md
 
 ## A crash or a freeze doesn't go unnoticed
 
-A second copy of Grabbit watches the first. When Grabbit crashes, the report window says **Mister
-Download Manager closed unexpectedly**. When its window hasn't answered for 8 seconds, it says
+A second copy of Grabbit watches the first. When Grabbit crashes, the report window says
+**Grabbit closed unexpectedly**. When its window hasn't answered for 8 seconds, it says
 **Grabbit stopped responding**, and **End and restart Grabbit** closes the frozen
 copy and starts a fresh one. If Grabbit comes back by itself, the window says so.
 
@@ -54,9 +54,7 @@ attach the crash data**.
 
 <!--@coming 0.5-->
 
-A freeze report will say whether Grabbit's window ran all along (a loop), waited (on a lock, the disk
+When it can tell, a freeze report says whether Grabbit's window ran all along (a loop), waited (on a lock, the disk
 or the network), or hardly ran at all. That last kind usually means a computer too busy to run
 Grabbit, most likely not a bug in Grabbit, and those reports share one signature so they find one issue
-instead of many. The window's title will be in Grabbit's language
-too, and the report will keep its own lines in every language, left to right in Arabic and
-Persian.
+instead of many.

@@ -59,7 +59,7 @@ pub struct BuiltinEdit {
     /// Its file types, as Options lists them (`MP3 FLAC`; None: the shipped ones).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub types: Option<String>,
-    /// Deleted: not in the Categories pane, Options or Download File Info, and no file goes to it.
+    /// Deleted: not in Options or Download File Info, and no file goes to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
 }
@@ -111,8 +111,7 @@ impl Category {
         Category::Torrents,
     ];
 
-    /// The named categories: the built-in ones not deleted, then the user's (as in the
-    /// Categories tree).
+    /// The named categories: the built-in ones not deleted, then the user's.
     pub fn named() -> Vec<Category> {
         let custom = CUSTOM.read().unwrap();
         Category::BUILT_IN
@@ -389,7 +388,7 @@ pub struct Item {
     /// added before the column existed have none.
     #[serde(default)]
     pub added: Option<String>,
-    /// Its own speed limit, bytes/s (progress window → Details → Limit, "Remember for this
+    /// Its own speed limit, bytes/s (its details → Info → Limit, "Remember for this
     /// file"): used again whenever it starts.
     #[serde(default)]
     pub own_limit: Option<u64>,
@@ -438,7 +437,7 @@ pub struct Item {
     /// 795). The request's own copy is `context.referer`; this one follows it (`set_referer`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referer: Option<String>,
-    /// Its file was dragged out of Download complete and moved to a place MDM couldn't learn
+    /// Its file was dragged out of the details dock and moved to a place MDM couldn't learn
     /// (upstream issue 869): Open and Open folder say so while it isn't at `dest`. Cleared when
     /// it is placed again (a move MDM follows, Move/Rename) or downloaded again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -457,7 +456,7 @@ pub struct Item {
     /// Request context from the browser (Referer, Cookie, User-Agent); memory only.
     #[serde(skip)]
     pub context: mdm_ipc::Command,
-    /// What the Download complete window says besides (a video's subtitles the site refused,
+    /// What a finished download's details say besides (a video's subtitles the site refused,
     /// #68), in the interface language; memory only.
     #[serde(skip)]
     pub notices: Vec<String>,
@@ -1030,7 +1029,7 @@ impl Item {
                 // In the interface language; the engine's English when it gave no failure.
                 self.error = s.failure.as_ref().map(crate::errors::describe).or(s.error);
                 // Why it failed, in the log too, once (#1262: 0.5.2's log said nothing of a
-                // video yt-dlp couldn't download, only the progress window did). The site's
+                // video yt-dlp couldn't download, only its window did). The site's
                 // name, not its address: a log is attached to reports, and addresses carry
                 // tokens.
                 if let Some(reason) = reason {
@@ -1068,8 +1067,8 @@ impl Item {
                     && matches!(url.scheme(), "http" | "https")
                 {
                     let done = job.progress();
-                    // The subtitles the site wouldn't give: said in the log and the Download
-                    // complete window (the video is saved all the same).
+                    // The subtitles the site wouldn't give: said in the log and the
+                    // details dock (the video is saved all the same).
                     let site = url.host_str().unwrap_or("").trim_start_matches("www.");
                     notices = done
                         .sub_problems
@@ -1136,8 +1135,8 @@ impl Item {
     }
 
     /// It failed because the site sent a web page where its file was expected (a file host's
-    /// countdown or captcha, upstream issue 701): the browser gets past it, so the progress
-    /// window offers to open the link there. As its last run ended (the engine's failure, this
+    /// countdown or captcha, upstream issue 701): the browser gets past it, so its
+    /// details offer to open the link there. As its last run ended (the engine's failure, this
     /// session only).
     pub fn got_web_page(&self) -> bool {
         self.status == Status::Error
@@ -1156,8 +1155,8 @@ impl Item {
             .is_some_and(|r| self.dest != r.folder && self.dest.starts_with(&r.folder))
     }
 
-    /// It failed because its address no longer works (`errors::wants_new_address`): the Details
-    /// pane offers Refresh download address (plan 12b, E2). As its last run ended, this session
+    /// It failed because its address no longer works (`errors::wants_new_address`): the details
+    /// dock offers Refresh download address (plan 12b, E2). As its last run ended, this session
     /// only, as [`Self::got_web_page`].
     pub fn wants_new_address(&self) -> bool {
         self.status == Status::Error
@@ -1186,6 +1185,18 @@ impl Item {
         } else {
             f
         })
+    }
+
+    /// How far the row's ring is closed: a torrent's share at its debrid service while that
+    /// works (None: the service doesn't say), else [`Self::fraction`].
+    pub fn ring_share(&self) -> Option<f64> {
+        let service = match &self.live {
+            Some(Live {
+                dl: Job::Remote(r), ..
+            }) => r.at_service().map(|(_, share)| share),
+            _ => None,
+        };
+        ring_share(service, self.fraction())
     }
 
     /// The Status column: `13.38%`, `Complete`, `Error`, or blank.
@@ -1332,6 +1343,11 @@ impl Item {
     }
 }
 
+/// [`Item::ring_share`]: `service` the debrid service's share while it works, `own` the files'.
+fn ring_share(service: Option<Option<f32>>, own: Option<f64>) -> Option<f64> {
+    service.map_or(own, |share| share.map(f64::from))
+}
+
 /// What a running download shows as downloaded: `now`, its job's; a live stream recording or
 /// being saved (`live`, read before `now`) never less than `shown`. Its recording being saved, its
 /// run is over and what it recorded no longer counts in its progress (0 until its file is
@@ -1342,7 +1358,7 @@ fn shown_downloaded(live: Option<mdm_tools::video::LiveState>, now: u64, shown: 
 }
 
 /// Every byte of a download is in (#736): the last of it is written out (its whole size
-/// received and no connection receiving or connecting, as the progress window's "Finishing..."),
+/// received and no connection receiving or connecting, as the details dock's `Phase::Finishing`),
 /// the file checked, a video's streams joined, or the file named. Nothing comes in any more.
 fn every_byte_in(s: &mdm_engine::Snapshot) -> bool {
     use mdm_engine::download::ConnStatus;
@@ -1380,25 +1396,19 @@ pub fn merging(percent: &str) -> String {
 /// The "Last Try Date" and "Added" columns as stored, e.g. `Oct 28 21:44:12 2026` (the list's
 /// format; read back by `stamp_time`).
 pub fn now_stamp() -> String {
-    crate::clock::now().format(STAMP).to_string()
+    stamp(crate::clock::now().naive_local())
+}
+
+/// The time `t` as stored.
+pub fn stamp(t: chrono::NaiveDateTime) -> String {
+    t.format(STAMP).to_string()
 }
 
 const STAMP: &str = "%b %d %H:%M:%S %Y";
 
-/// A stored stamp as a time (local), for sorting and for `date_text`.
+/// A stored stamp as a time (local), for sorting and for the list's Added.
 pub fn stamp_time(stored: &str) -> Option<chrono::NaiveDateTime> {
     chrono::NaiveDateTime::parse_from_str(stored.trim(), STAMP).ok()
-}
-
-/// A stored stamp as the list shows it: in the formats chosen in Options → Regional; else IDM's
-/// own text in English (on the system's 12- or 24-hour clock), and the user's Windows region
-/// format in other languages (its digits and order; month names would be in the region's
-/// language).
-pub fn date_text(stored: &str) -> String {
-    let Some(t) = stamp_time(stored) else {
-        return stored.to_owned();
-    };
-    when_text(t, false)
 }
 
 /// A local time as the interface writes dates and times (Options → Regional; else IDM's text,
@@ -1468,16 +1478,16 @@ pub fn limit_rate(bps: u64) -> String {
     format!("{kb} KB/s") // not translated: as `rate` writes it
 }
 
-/// The speed limit that holds a running download back (upstream issue 1191): what its
-/// Transfer rate says beside the speed, so a limiter left on is not forgotten.
+/// The speed limit that holds a running download back (upstream issue 1191), so a limiter left
+/// on is not forgotten: its Transfer rate's tip and its details' graph say it.
 ///
 /// It names the limit, not that the download is "limited": the speed measured goes a little
 /// above and below a limit it runs at, and a download slower than its limit (a slow server) is
 /// under that limit all the same, so comparing the two would flicker or claim too much.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Limit {
-    /// At most this many bytes a second for this download: its own limit (its progress
-    /// window's Limit, or remembered for the file), else the Speed Limiter's for one
+    /// At most this many bytes a second for this download: its own limit (its details'
+    /// Limit, or remembered for the file), else the Speed Limiter's for one
     /// file.
     One(u64),
     /// This many bytes a second for all downloads together (Speed Limiter settings, beyond
@@ -1511,19 +1521,6 @@ impl Limit {
         match self {
             Limit::One(r) | Limit::All(r) => r,
         }
-    }
-
-    /// The progress window's Transfer rate with the limit after the speed `shown` (a
-    /// [`rate`]): `512.000 KB/s (limit: 512 KB/s)`.
-    pub fn after(self, shown: &str) -> String {
-        let limit = limit_rate(self.rate());
-        let template = match self {
-            // i18n: the progress window's Transfer rate row while a speed limit applies: {rate} is the download's speed now ("512.000 KB/s"), {limit} the most this download may take ("512 KB/s"). The row is narrow: keep it short
-            Limit::One(_) => crate::i18n::t("{rate} (limit: {limit})"),
-            // i18n: the progress window's Transfer rate row while the limit for all downloads together applies: {rate} is this download's speed now ("512.000 KB/s"), {limit} the most all downloads together may take ("1024 KB/s"). The row is narrow: keep it short
-            Limit::All(_) => crate::i18n::t("{rate} (limit for all downloads: {limit})"),
-        };
-        crate::i18n::fmt(template, &[("rate", shown), ("limit", &limit)])
     }
 
     /// The tip of a download's Transfer rate cell in the list (the column is too narrow for
@@ -1700,7 +1697,7 @@ mod tests {
             ..Default::default()
         };
         it.snap = Some(super::tool_snapshot(p.clone(), &url));
-        // A short word and how far in the list; the progress window says it whole.
+        // A short word and how far in the list; the details dock says it whole.
         assert_eq!(it.status_text(), "Merging 45%");
         assert_eq!(it.finishing(false).as_deref(), Some("Merging... (45%)"));
         assert!(it.past_last_byte());
@@ -1730,6 +1727,14 @@ mod tests {
         p.downloaded = 99 * m;
         it.snap = Some(super::tool_snapshot(p, &url));
         assert!(!it.past_last_byte());
+    }
+
+    /// The ring takes the debrid service's share while it works, none when it gives no percent.
+    #[test]
+    fn a_ring_closes_with_the_services_share() {
+        assert_eq!(ring_share(Some(Some(0.5)), None), Some(0.5));
+        assert_eq!(ring_share(Some(None), Some(0.2)), None, "it doesn't say");
+        assert_eq!(ring_share(None, Some(0.2)), Some(0.2), "its files come");
     }
 
     /// Without a size there's no share to show: no 0 % (from #384).
@@ -2084,15 +2089,7 @@ mod limit_tests {
     }
 
     #[test]
-    fn transfer_rate_tip_and_hint() {
-        assert_eq!(
-            Limit::One(512 * KB).after("511.998 KB/s"),
-            "511.998 KB/s (limit: 512 KB/s)"
-        );
-        assert_eq!(
-            Limit::All(1024 * KB).after("340.112 KB/s"),
-            "340.112 KB/s (limit for all downloads: 1024 KB/s)"
-        );
+    fn the_limits_tip_and_hint() {
         assert_eq!(
             Limit::One(10 * KB).tip(),
             "Speed Limiter: at most 10 KB/s for this download"

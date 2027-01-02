@@ -77,10 +77,10 @@ pub struct Settings {
     /// Beyond IDM (issue #12): "Allow more than 32 connections" raises the ceiling of that
     /// number and of the exceptions from `MAX_CONNECTIONS` to `MAX_CONNECTIONS_UNLOCKED`.
     pub many_connections: bool,
-    /// Show the "Download complete" dialog (Options → Downloads).
-    pub show_complete: bool,
-    /// List right-click → On Double click: Open (true) or Properties (IDM default).
-    pub double_click_open: bool,
+    /// "Notify me when a download completes" (Options → Downloads): When done's default, Notify me
+    /// or Do nothing. Saved as `show_complete` (the Done window's) before plan 14f.
+    #[serde(alias = "show_complete")]
+    pub notify_complete: bool,
     /// Ask before deleting downloads ("Don't show this dialog again" clears it). Off, Delete only
     /// takes downloads off the list: deleting files from the disk always asks (upstream #1563).
     ///
@@ -89,30 +89,29 @@ pub struct Settings {
     /// `delete_files_too`, which made every later delete (and, with this off, one never asked)
     /// take the finished files too; that key is no longer read, and goes with the next save.
     pub confirm_delete: bool,
-    /// The Categories pane's width (plan 05b: 224 by default, the mockup's), dragged with the
-    /// splitter. IDM's layout's own (`categories_width`) is read no more since plan 05.5c.
-    pub graphite_categories_width: u32,
     /// The main window as last left: position and size (x, y, width, height, in points at 100 %
     /// interface size: the system's own logical pixels), and maximized.
     pub window: Option<[i32; 4]>,
     pub window_maximized: bool,
-    /// The Categories pane shown, its branches open (All, Unfinished, Finished, Queues),
-    /// and the node last shown.
-    pub show_categories: bool,
-    pub branches: [bool; 4],
-    pub view: Option<crate::app::View>,
+    /// The list's view tab as last left (plan 14a; `view`, a node of the Categories tree, before,
+    /// is no longer read). Kept while it can't show (Sharing with nothing sharing).
+    pub saved_view: crate::views::View,
+    /// The list's Type menu: All types, Web files, Videos, Torrents.
+    pub type_filter: crate::views::TypeFilter,
+    /// The list's sort: its column and direction (Added, newest first, by default).
+    pub list_sort: crate::views::ListSort,
+    /// Display options → Rows: Comfortable or Compact.
+    pub row_density: crate::views::Density,
+    /// Display options → Columns: Transfer rate, Time left, Size, Added shown.
+    pub list_columns: crate::views::ListColumns,
+    /// Display options → Show finished downloads (on: All and the counts take them in).
+    pub show_finished: bool,
     /// View → Paste bar (plan 06): the address band under the toolbar. On by default, for
     /// existing lists too.
     pub show_paste_bar: bool,
     /// The Add window's "Ask where to save each one", as last left (on by default, for
     /// existing lists too: Download File Info for every link).
     pub add_ask_where: bool,
-    /// View → Details pane, and the toolbar's Details (plan 06): the selected download beside
-    /// the list. Off by default.
-    pub show_details: bool,
-    /// The details pane's width in points (plan 06: 276 by default, the mockup's), dragged with
-    /// its splitter.
-    pub details_width: u32,
     /// View → Dark Mode support (IDM 6.37): follow Windows' dark app mode; off = always light.
     pub dark_mode_support: bool,
     /// View → Always dark (#60): dark whatever the system says (a desktop that reports no
@@ -148,8 +147,8 @@ pub struct Settings {
     /// to the clipboard. On by default: without the browser extension, copying a link is the
     /// quickest way in.
     pub clipboard_autostart: bool,
-    /// General: Minimize hides the main window, and a download's progress window, to the
-    /// notification area, as closing the main window does (#63). On by default (the
+    /// General: Minimize hides the main window to the notification area,
+    /// as closing the main window does (#63). On by default (the
     /// maintainer's choice), for existing lists too. Only where a tray shows MDM's icon.
     pub minimize_to_tray: bool,
     /// General: closing the main window keeps MDM running, hidden in the notification area (else
@@ -189,9 +188,11 @@ pub struct Settings {
     pub mark_downloads: bool,
     /// Downloads.
     pub show_start_dialog: bool,
-    /// Downloads → Customize "Download progress" dialog → Edit... (upstream 1041): a download's
-    /// progress window opens when it starts. Off, it runs in the list (double-click opens it).
-    pub show_progress: bool,
+    /// The flyout's "Show this when a download starts": whether it opens by itself on a start while
+    /// the main window is hidden in the tray. Saved as `show_progress` (the progress window's,
+    /// upstream 1041) before plan 14f.
+    #[serde(alias = "show_progress")]
+    pub show_flyout: bool,
     pub only_add_to_queue: bool,
     /// Start downloading while Download File Info is open (app.rs `start_early`). Off by default
     /// since 1.0.1: nothing starts before the dialog's answer. Saved under a key of its own:
@@ -202,7 +203,7 @@ pub struct Settings {
     pub queue_panel_batch: bool,
     pub ignore_mtime: bool,
     /// "If a duplicate download link is added": 0 ask, 1 numbered name, 2 overwrite,
-    /// 3 complete → show the complete dialog, else resume.
+    /// 3 complete → its row selected and its details open, else resume.
     pub duplicate_action: u8,
     /// "User-Agent for manually added downloads": the user's, or empty for the automatic one
     /// (the default browser's, upstream issue 668: `mdm_engine::agent::automatic`). Saved before
@@ -275,7 +276,7 @@ pub struct Settings {
     /// Torrents keep sharing after they finish (D-018: off; a finished torrent stops, like any
     /// download).
     pub torrent_keep_sharing: bool,
-    /// Finished torrents the user stopped sharing one by one (the row menu's Torrent → Stop
+    /// Finished torrents the user stopped sharing one by one (the row menu's Stop
     /// sharing, plan 13b), by info hash: `TorrentHost::set_sharing` never shares them again until
     /// Start sharing takes them off.
     pub torrent_unshared: Vec<String>,
@@ -307,7 +308,7 @@ pub struct Settings {
     /// Stop the torrent engine when no torrent runs (it stops listening; new settings apply).
     pub torrent_stop_idle: bool,
     /// Torrent settings → "Limit uploading to [n] KBytes/sec" for all torrents together (#39;
-    /// off by default: a torrent's own limit, in its progress window, still applies).
+    /// off by default: a torrent's own limit, in its details, still applies).
     pub torrent_upload_on: bool,
     pub torrent_upload_kb: u64,
     /// Torrent settings → seeding limits (#39), both off by default (D-018: sharing is the
@@ -396,19 +397,18 @@ impl Default for Settings {
             global_only_active: false,
             max_connections: 8,
             many_connections: false,
-            show_complete: true,
-            double_click_open: false,
+            notify_complete: true,
             confirm_delete: true,
-            graphite_categories_width: 224,
             window: None,
             window_maximized: false,
-            show_categories: true,
-            branches: [true, false, false, false],
-            view: None,
+            saved_view: crate::views::View::All,
+            type_filter: crate::views::TypeFilter::All,
+            list_sort: crate::views::ListSort::default(),
+            row_density: crate::views::Density::Comfortable,
+            list_columns: crate::views::ListColumns::default(),
+            show_finished: true,
             show_paste_bar: true,
             add_ask_where: true,
-            show_details: false,
-            details_width: 276,
             dark_mode_support: true,
             always_dark: false,
             theme: "graphite".into(),
@@ -442,7 +442,7 @@ impl Default for Settings {
             set_creation_date: false,
             mark_downloads: true,
             show_start_dialog: true,
-            show_progress: true,
+            show_flyout: true,
             only_add_to_queue: false,
             start_immediately: false,
             queue_panel_later: true,
@@ -647,8 +647,8 @@ impl Settings {
     }
 
     /// `live` with the settings a dialog changed (`from` → `to`) put in, field by field: what
-    /// changed elsewhere while it was open (the toolbar's Speed Limiter, Torrent settings, the
-    /// Categories pane) is kept, not reverted to the copy the dialog started from.
+    /// changed elsewhere while it was open (the toolbar's Speed Limiter, Torrent settings,
+    /// a category deleted) is kept, not reverted to the copy the dialog started from.
     pub fn merge_changes(live: &Settings, from: &Settings, to: &Settings) -> Settings {
         let value = |s: &Settings| serde_json::to_value(s).unwrap_or_default();
         let (mut out, before, after) = (value(live), value(from), value(to));
@@ -1177,6 +1177,19 @@ mod tests {
         assert_eq!(s.custom_categories[0].folder.as_deref(), Some(r"E:\Lib"));
     }
 
+    /// Plan 14f: both on at first; the choices made for the windows they took the place of stay.
+    #[test]
+    fn the_flyout_and_the_notification_keep_the_old_choices() {
+        let read = |json| -> crate::settings::Settings { serde_json::from_value(json).unwrap() };
+        let s = read(serde_json::json!({}));
+        assert!(s.show_flyout && s.notify_complete);
+        let s = read(serde_json::json!({ "show_progress": false, "show_complete": false }));
+        assert!(!s.show_flyout && !s.notify_complete);
+        let saved = serde_json::to_value(&s).unwrap();
+        assert!(saved.get("show_progress").is_none() && saved.get("show_complete").is_none());
+        assert_eq!(saved["show_flyout"], false);
+    }
+
     /// Upstream issue 668: the User-Agent for links added by hand is the default browser's unless
     /// one is set. Saved before, MDM's former default (Internet Explorer 11's) or nothing reads as
     /// automatic; automatic is saved empty, which an older MDM reads as its own default again.
@@ -1274,16 +1287,16 @@ mod tests {
         assert_eq!(back.torrent_unshared, off.torrent_unshared);
     }
 
-    /// Plan 06: a settings file from before the paste bar and the details pane loads with the
-    /// paste bar on, the pane off and the pane 276 points wide (D1).
+    /// Plan 06: a settings file from before the paste bar loads with it on (D1); the details
+    /// pane's settings, which went with it (plan 14c), are ignored.
     #[test]
-    fn an_old_settings_file_gets_the_paste_bar_and_details_defaults() {
-        let s: super::Settings =
-            serde_json::from_str(r#"{"max_connections": 3, "show_categories": false}"#).unwrap();
+    fn an_old_settings_file_gets_the_paste_bar() {
+        let s: super::Settings = serde_json::from_str(
+            r#"{"max_connections": 3, "show_categories": false, "show_details": true, "details_width": 300}"#,
+        )
+        .unwrap();
         assert_eq!(s.max_connections, 3);
         assert!(s.show_paste_bar);
-        assert!(!s.show_details);
-        assert_eq!(s.details_width, 276);
     }
 
     #[test]
@@ -1485,14 +1498,13 @@ mod tests {
         }
     }
 
-    /// The settings' keys as the list file writes them, but the paste bar's and the details
-    /// pane's: what a file from before plan 06 can hold.
+    /// The settings' keys as the list file writes them, but the paste bar's: what a file from before plan 06 can hold.
     fn keys_before_plan_06() -> Vec<String> {
         let all = serde_json::to_value(Settings::default()).unwrap();
         all.as_object()
             .unwrap()
             .keys()
-            .filter(|k| !["show_paste_bar", "show_details", "details_width"].contains(&k.as_str()))
+            .filter(|k| *k != "show_paste_bar")
             .cloned()
             .collect()
     }
@@ -1503,35 +1515,27 @@ mod tests {
         // Feature: paste-bar-details-pane, Property 13: Settings round trip
         /// **Validates: Requirements 3.2, 3.3**
         ///
-        /// Any paste bar and details pane state, and any width, read back as saved: through
-        /// serde_json as `store::encode` writes the list (pretty) and `store::parse_bytes` reads
+        /// The paste bar's state reads back as saved: through serde_json as `store::encode` writes the list (pretty) and `store::parse_bytes` reads
         /// it (from bytes).
         #[test]
         fn the_view_settings_read_back_as_saved(
             paste in proptest::prelude::any::<bool>(),
-            details in proptest::prelude::any::<bool>(),
-            width in proptest::prelude::any::<u32>(),
         ) {
             let s = Settings {
                 show_paste_bar: paste,
-                show_details: details,
-                details_width: width,
                 ..Settings::default()
             };
             let json = serde_json::to_vec_pretty(&s).unwrap();
             let back: Settings = serde_json::from_slice(&json).unwrap();
-            proptest::prop_assert_eq!(
-                (back.show_paste_bar, back.show_details, back.details_width),
-                (paste, details, width)
-            );
+            proptest::prop_assert_eq!(back.show_paste_bar, paste);
         }
 
         // Feature: paste-bar-details-pane, Property 13: Settings round trip
         /// **Validates: Requirements 3.2, 3.3**
         ///
         /// A settings object with any of the other keys (with changed values) and a key MDM no
-        /// longer knows, but none of the three: they load as the defaults (on, off, 276) and the
-        /// other values are read.
+        /// longer knows, but not the paste bar's: it loads as its default (on) and the other
+        /// values are read.
         #[test]
         fn a_file_without_the_view_settings_loads_their_defaults(
             keys in proptest::sample::subsequence(
@@ -1539,15 +1543,15 @@ mod tests {
                 0..=keys_before_plan_06().len(),
             ),
             max_connections in 1u32..=128,
-            show_categories in proptest::prelude::any::<bool>(),
-            categories_width in proptest::prelude::any::<u32>(),
+            show_finished in proptest::prelude::any::<bool>(),
+            confirm_delete in proptest::prelude::any::<bool>(),
             theme in "[a-z]{0,8}",
             unknown in proptest::prelude::any::<bool>(),
         ) {
             let source = Settings {
                 max_connections,
-                show_categories,
-                graphite_categories_width: categories_width,
+                show_finished,
+                confirm_delete,
                 theme,
                 ..Settings::default()
             };
@@ -1561,19 +1565,16 @@ mod tests {
             }
             let json = serde_json::to_vec_pretty(&file).unwrap();
             let back: Settings = serde_json::from_slice(&json).unwrap();
-            proptest::prop_assert_eq!(
-                (back.show_paste_bar, back.show_details, back.details_width),
-                (true, false, 276)
-            );
+            proptest::prop_assert!(back.show_paste_bar);
             let has = |k: &str| keys.iter().any(|x| x == k);
             if has("max_connections") {
                 proptest::prop_assert_eq!(back.max_connections, max_connections);
             }
-            if has("show_categories") {
-                proptest::prop_assert_eq!(back.show_categories, show_categories);
+            if has("show_finished") {
+                proptest::prop_assert_eq!(back.show_finished, show_finished);
             }
-            if has("graphite_categories_width") {
-                proptest::prop_assert_eq!(back.graphite_categories_width, categories_width);
+            if has("confirm_delete") {
+                proptest::prop_assert_eq!(back.confirm_delete, confirm_delete);
             }
             if has("theme") {
                 proptest::prop_assert_eq!(&back.theme, &source.theme);

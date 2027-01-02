@@ -24,7 +24,7 @@ qualities right over it, and **Open in Grabbit...** opens this window.
 
 The list shows each quality with its size, best first, and the sound alone at the end. Check
 **Save to** and **File name**, then click **Download now**, or **Later** to put it in the list
-for later. The video gets its own row and progress window, like any other download.
+for later. The video gets its own row in the list, like any other download.
 
 ## Two helpers, checked before use
 

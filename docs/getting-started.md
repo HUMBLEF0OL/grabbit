@@ -52,8 +52,8 @@ window offers them when you first need them. More in [Videos](video.md).
 
 ## The main window
 
-![The main window: the menu bar, the toolbar, the categories on the left and the download list on the right](images/help/main-window.webp)
-*1 the menu bar, 2 the toolbar, 3 the categories, 4 the download list.*
+![The main window: the menu bar, the toolbar, the paste bar, the views, the download list and a download's details under it](images/help/main-window.webp)
+*1 the menu bar, 2 the toolbar, 3 the views, 4 the download list, 5 the chosen download's details.*
 
 From top to bottom:
 
@@ -61,11 +61,10 @@ From top to bottom:
   - **Tasks** — add downloads, torrents, magnet links, batch downloads and videos from a page; **Link grabber**; **RSS feeds**; show the drop target; import and export the list; exit.
   - **File** — the selected download: **Stop**, **Delete**, **Delete with files**, **Resume**, **Redownload**.
   - **Downloads** — **Stop all**, **Delete completed**, **Find**, the **Scheduler**, queues, the **Speed Limiter** and **Options** (every setting, torrents' too).
-  - **View** — show or hide the categories, sort the list (**Arrange files**), **Theme**, **Interface size** (every window larger, 100 % to 200 %; **Ctrl +**, **Ctrl −** and **Ctrl 0** too), **Draw with** (OpenGL or Direct3D) and **Language**.
+  - **View** — show or hide the **Paste bar**, sort the list (**Arrange files**), **Theme**, **Interface size** (every window larger, 100 % to 200 %; **Ctrl +**, **Ctrl −** and **Ctrl 0** too) and **Draw with** (OpenGL or Direct3D).
   - **Help** — help pages and tutorials (on the website), **Keyboard shortcuts**, **Report a problem**, **Check for updates**, **About**, **Tell a friend** and **Support Grabbit** (Grabbit's page on GitHub, to star it: optional, nothing in Grabbit changes).
 - **Toolbar.** **Add**, **Resume**, **Stop**, **Stop all**, **Delete**, **Delete completed**, **Options**, **Scheduler**, **Start queue**, **Stop queue**. **Add** takes links, magnet links, `.torrent` files and video pages alike. The small arrow next to **Add**, **Start queue** and **Stop queue** opens more choices.
-- **Categories** (left). Choose what the list shows: **All downloads**, **Unfinished**, **Finished** and **Queues**, each with its categories. Drag the gap between the pane and the list to make it wider.
-- **Download list** (right). One row per download. See [The download list](download-list.md).
+- **Download list**. One row per download; the tabs above it (**All**, **Active**, **Waiting**, **Errors**, **Finished**, and **Sharing** while a torrent shares) and the **Type** button choose what it shows. See [The download list](download-list.md).
 
 ## Dark mode
 
@@ -100,16 +99,18 @@ scheme's colours are used, and how to make and share one.
 Closing the main window doesn't quit Grabbit. It hides in the notification area, and downloads, queues and schedules carry on. To make closing quit (a portable copy's folder can then be deleted), untick **Options → General → Keep running when closing the window**. If there is no icon for Grabbit at all — not in the notification area, nor behind the ^ hidden icons — the window minimizes to the taskbar instead, so downloads continue and there is a way back. An icon behind ^ can be clicked to bring the window back, and starting Grabbit again always does.
 
 - Click the tray icon to bring the window back.
-- Right-click it for **Add new download...**, **Add batch download...**, **Downloads in progress**, **Speed Limiter**, **Scheduler**, the main download queue, **Options** and **Exit**.
-- **Downloads in progress** lists the running downloads. Choose one to see its progress window.
+- Right-click it for **Add new download...**, **Add batch download...**, **Downloads**, **Downloads in progress**, **Speed Limiter**, **Scheduler**, the main download queue, **Options** and **Exit**.
+- **Downloads** opens a small window of the running downloads over the notification area. See below.
+- **Downloads in progress** lists the running downloads. Choose one to see its details in the main window.
 
 Minimize hides the main window there too, while **Minimize to the notification area** is on in **Options → General**. It is on by default; where the tray has no icon, Minimize sends the window to the taskbar instead.
 
-A download's progress window can go there as well, with its Minimize or with its **Hide to the notification area** button: a short dash with an arrow down to the corner.
+When you start a download while the main window is hidden there, the small **Downloads** window opens beside the notification area, at that corner of the screen, without taking the keyboard from the program you are in. It shows each download you started that way: how far it is, its speed and time left, with **Stop**; **Resume** once stopped; **Open** and **Open folder** once finished; why it failed and what to do about it. Click a name to see that download in the list, or **Open the list** for the main window as you left it. It closes with its ×, with **Esc** or a click elsewhere (once you clicked in it, or at once when you opened it from the tray menu), and when the main window opens; finished, stopped and failed downloads leave it then. Untick **Show this when a download starts** at its foot to keep it from opening by itself: **Downloads** in the tray menu still opens it, with every running download. Several addresses added at once, and downloads a queue starts, start quietly: the window doesn't open for them, and **Downloads** shows them.
 
-That button is in the window's title bar, left of Minimize, and in the title bar's menu (Alt+Space).
+![The small Downloads window: a finished file with Open and Open folder, two downloads coming in with Stop, what waits, and Open the list](images/help/tray-downloads.webp)
+*The small window over the notification area: what finished or failed first, then what is coming in.*
 
-To bring the window back, choose it in **Downloads in progress**, or double-click the download in the list.
+When a download finishes or fails, a Windows notification says so, whether the main window is hidden or not; click it to see the download in the list. **Options → Downloads → Notify me when a download completes** turns off the one for finished downloads. While a download is failed, Grabbit's taskbar button is red, or the tray icon's tip says so when the main window is hidden.
 
 To quit, choose **Tasks → Exit** or **Exit** in the tray menu.
 

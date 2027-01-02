@@ -126,7 +126,6 @@ pub fn found(field: &str, wanted: &str, case: bool, whole: bool) -> bool {
 
 use egui::{Rect, Stroke, Ui, pos2, vec2};
 
-use crate::list::{self, ListState};
 use crate::winui;
 
 /// The search field's text box (Ctrl+F gives it the keys).
@@ -193,8 +192,8 @@ const FUNNEL_W: f32 = 26.0;
 const CLEAR_W: f32 = 20.0;
 const DROP_W: f32 = 268.0;
 
-/// Are the dropdown's Match in / case / whole word choices other than their defaults? With a
-/// column filter on (`list::any_filter`), it lights the funnel.
+/// Are the dropdown's Match in / case / whole word choices other than their defaults? Then it
+/// lights the funnel.
 pub fn options_changed(q: &Query) -> bool {
     let d = Query::default();
     (q.name, q.description, q.site, q.case, q.whole)
@@ -204,14 +203,7 @@ pub fn options_changed(q: &Query) -> bool {
 /// The search field in English rect `rc`: a magnifier, the text box (its placeholder "Find"
 /// and Ctrl+F's key while empty), a clear button while there is text, and the funnel that
 /// opens the dropdown. What it asks of the window, if anything.
-pub fn field(
-    ui: &mut Ui,
-    rc: Rect,
-    key: &str,
-    bar: &mut Bar,
-    q: &mut Query,
-    list: &mut ListState,
-) -> Option<Event> {
+pub fn field(ui: &mut Ui, rc: Rect, key: &str, bar: &mut Bar, q: &mut Query) -> Option<Event> {
     let ctx = ui.ctx().clone();
     let id = field_id();
     let p = ui.painter().clone();
@@ -347,7 +339,7 @@ pub fn field(
         egui::Id::unique("find-funnel"),
         winui::pointer_only(),
     );
-    let active = list::any_filter(list) || options_changed(q);
+    let active = options_changed(q);
     // i18n: the button at the end of the search field: where to look and which downloads to show
     let label = crate::i18n::t("Search options");
     winui::expose(&f, egui::Role::Button, label, true, None);
@@ -382,7 +374,7 @@ pub fn field(
         bar.open = !bar.open;
     }
     if bar.open {
-        dropdown(ui, funnel, bar, q, list);
+        dropdown(ui, funnel, bar, q);
     } else {
         bar.ends = None;
     }
@@ -390,71 +382,14 @@ pub fn field(
     event
 }
 
-/// Where a chip's word starts: after the check mark's room, so on and off are as wide.
-const CHIP_TEXT: f32 = 22.0;
-
-/// How a Status or Source chip is drawn.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct ChipLook {
-    face: egui::Color32,
-    edge: egui::Color32,
-    edge_w: f32,
-    ink: egui::Color32,
-}
-
-/// On: filled with the selection tint, the accent's border, the text's ink (and a check mark).
-/// Off: a plain outline, the field's face (the hover face under the pointer), the buttons'
-/// border, the secondary ink.
-fn chip_look(on: bool, hot: bool) -> ChipLook {
-    let c = crate::theme::colors();
-    if on {
-        ChipLook {
-            face: c.selection,
-            edge: c.accent,
-            edge_w: 1.5,
-            ink: c.text,
-        }
-    } else {
-        ChipLook {
-            face: if hot { c.button_hot } else { c.window },
-            edge: c.button_border,
-            edge_w: 1.0,
-            ink: c.text_secondary,
-        }
-    }
-}
-
 /// The funnel's dropdown under it (`funnel`, English), in the main window (an egui Area, no
-/// window of its own): Status and Source as toggle chips (the column filters themselves), where
-/// to look, match case, whole word, and Clear all. A press outside it closes it.
-fn dropdown(ui: &mut Ui, funnel: Rect, bar: &mut Bar, q: &mut Query, list: &mut ListState) {
+/// window of its own): where to look, match case, whole word, and Clear all. A press outside it
+/// closes it. (Its Status and Source chips went with plan 14a: the view tabs and the Type menu
+/// choose those.)
+fn dropdown(ui: &mut Ui, funnel: Rect, bar: &mut Bar, q: &mut Query) {
     let ctx = ui.ctx().clone();
-    let font = winui::segoe();
-    let p = ui.painter().clone();
-    // The chips' rows, wrapped in the dropdown's width: (column, value, English rect from 0, 0).
     let pad = 12.0;
-    let mut y = 10.0;
-    let mut chips: Vec<(usize, &'static str, Rect)> = Vec::new();
-    let mut labels: Vec<(f32, &'static str)> = Vec::new();
-    for (col, title) in [(3, "Status"), (list::SOURCE, "Source")] {
-        labels.push((y + 13.0, title));
-        y += 20.0;
-        let mut x = pad;
-        for v in list::filter_values(col).unwrap_or(&[]) {
-            let w = winui::text_width_font(&p, font.clone(), crate::i18n::t(v)).ceil()
-                + CHIP_TEXT
-                + 10.0;
-            if x + w > DROP_W - pad && x > pad {
-                x = pad;
-                y += 28.0;
-            }
-            chips.push((col, v, Rect::from_min_size(pos2(x, y), vec2(w, 24.0))));
-            x += w + 6.0;
-        }
-        y += 34.0;
-    }
-    let rule_y = y;
-    let match_y = y + 10.0;
+    let match_y = 10.0;
     let h = match_y + 20.0 + 5.0 * 24.0 + 40.0;
     let size = vec2(DROP_W, h);
     // Under the funnel, its trailing edge at the funnel's.
@@ -478,70 +413,7 @@ fn dropdown(ui: &mut Ui, funnel: Rect, bar: &mut Bar, q: &mut Query, list: &mut 
             let c = crate::theme::colors();
             crate::chrome::popup_surface(&p, shown);
             let o = rect.min;
-            let at = |r: Rect| winui::rect(r.translate(o.to_vec2()));
             let mut first = None;
-            for (baseline, title) in &labels {
-                winui::text(
-                    &p,
-                    o.x + pad,
-                    o.y + baseline,
-                    crate::i18n::t(title),
-                    c.text_secondary,
-                );
-            }
-            for (k, (col, v, r)) in chips.iter().enumerate() {
-                let on = list::value_on(list, *col, v);
-                let resp = ui.interact(
-                    at(*r),
-                    egui::Id::unique(("find-chip", k)),
-                    egui::Sense::click(),
-                );
-                winui::expose(
-                    &resp,
-                    egui::Role::CheckBox,
-                    crate::i18n::t(v),
-                    true,
-                    Some(on),
-                );
-                first = first.or(Some(resp.id));
-                let radius = r.height() / 2.0;
-                let look = chip_look(on, resp.hovered());
-                p.rect_filled(at(*r), radius, look.face);
-                p.rect_stroke(
-                    at(*r),
-                    radius,
-                    Stroke::new(look.edge_w, look.edge),
-                    egui::StrokeKind::Inside,
-                );
-                if on {
-                    // A check mark before the word: on isn't told by colour alone.
-                    let m = at(*r).left_center() + vec2(12.0, 0.0);
-                    p.add(egui::Shape::line(
-                        vec![
-                            m + vec2(-3.5, 0.0),
-                            m + vec2(-1.0, 2.5),
-                            m + vec2(3.5, -2.5),
-                        ],
-                        Stroke::new(crate::theme::metrics().tick_width, look.ink),
-                    ));
-                }
-                // Only from the keyboard, as every control's ring (plan 12 G3).
-                if resp.has_focus() {
-                    winui::focus_ring_round(&p, at(r.expand(2.0)), radius + 2.0);
-                }
-                winui::text_font(
-                    &p,
-                    winui::segoe(),
-                    o.x + r.left() + CHIP_TEXT,
-                    o.y + r.top() + 16.0,
-                    crate::i18n::t(v),
-                    look.ink,
-                );
-                if resp.clicked() {
-                    list::set_value(list, *col, v, !on);
-                }
-            }
-            winui::rule(&p, o, pad, rule_y, DROP_W - 2.0 * pad);
             // i18n: the search options' heading: the fields the search looks in
             winui::text(
                 &p,
@@ -572,7 +444,7 @@ fn dropdown(ui: &mut Ui, funnel: Rect, bar: &mut Bar, q: &mut Query, list: &mut 
                     pos2(o.x + pad, o.y + h - 32.0),
                     vec2(96.0, 23.0),
                 )),
-                // i18n: the search options' button: no search, no filter, the options as they first were
+                // i18n: the search options' button: no search, the options as they first were
                 "Clear all",
                 winui::ButtonKind::Normal,
                 false,
@@ -580,7 +452,6 @@ fn dropdown(ui: &mut Ui, funnel: Rect, bar: &mut Bar, q: &mut Query, list: &mut 
             );
             if clear.clicked() {
                 *q = Query::default();
-                list.filters = vec![None; list::COLS];
             }
             bar.ends = first.map(|f| (f, clear.id));
         });
@@ -663,33 +534,9 @@ mod tests {
         );
     }
 
-    /// The dropdown's chips and the column titles' filter boxes are one filter: what one sets the
-    /// other shows, every value on is no filter, and the funnel's look follows.
+    /// The options other than their defaults light the funnel; the text alone doesn't.
     #[test]
-    fn the_dropdown_and_the_headers_share_the_filters() {
-        let mut st = ListState::default();
-        assert!(!list::any_filter(&st));
-        // A chip hides Complete: the Status column's filter, as its header's box writes it.
-        list::set_value(&mut st, 3, "Complete", false);
-        assert_eq!(
-            st.filters[3],
-            Some(list::Filter::Values(vec![
-                "Downloading",
-                "Stopped",
-                "Waiting",
-                "Error"
-            ]))
-        );
-        assert!(list::any_filter(&st) && !list::value_on(&st, 3, "Complete"));
-        assert!(list::value_on(&st, 3, "Error"));
-        // A header's box keeping Torrent only: the dropdown's Web chip reads it off.
-        st.filters[list::SOURCE] = Some(list::Filter::Values(vec!["Torrent"]));
-        assert!(!list::value_on(&st, list::SOURCE, "Web"));
-        // Back on: no filter left on that column.
-        list::set_value(&mut st, 3, "Complete", true);
-        assert_eq!(st.filters[3], None);
-        list::set_value(&mut st, list::SOURCE, "Web", true);
-        assert!(!list::any_filter(&st));
+    fn the_options_light_the_funnel() {
         // The options other than their defaults light the funnel too.
         assert!(!options_changed(&Query::default()));
         assert!(options_changed(&Query {
@@ -708,7 +555,6 @@ mod tests {
         events: Vec<egui::Event>,
         bar: &mut Bar,
         q: &mut Query,
-        st: &mut ListState,
     ) -> Option<Event> {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1240.0, 700.0))),
@@ -718,7 +564,7 @@ mod tests {
         let mut out = None;
         let mut full = ctx.run_ui(input, |ui| {
             let rc = Rect::from_min_size(pos2(700.0, 5.0), vec2(FIELD_MAX, 26.0));
-            out = field(ui, rc, "Ctrl+F", bar, q, st);
+            out = field(ui, rc, "Ctrl+F", bar, q);
         });
         full.textures_delta.clear();
         out
@@ -740,41 +586,28 @@ mod tests {
     fn escape_closes_the_dropdown_then_clears_the_field() {
         let _fonts = crate::theme::font_tests();
         let ctx = egui::Context::default();
-        let (mut bar, mut st) = (Bar::default(), ListState::default());
+        let mut bar = Bar::default();
         let mut q = Query {
             text: "setup".into(),
             ..Query::default()
         };
         bar.focus = true;
-        frame(&ctx, vec![], &mut bar, &mut q, &mut st);
-        frame(&ctx, vec![], &mut bar, &mut q, &mut st);
+        frame(&ctx, vec![], &mut bar, &mut q);
+        frame(&ctx, vec![], &mut bar, &mut q);
         assert!(
             ctx.memory(|m| m.has_focus(field_id())),
             "Ctrl+F gives it the keys"
         );
         bar.open = true;
-        frame(&ctx, vec![], &mut bar, &mut q, &mut st);
-        assert_eq!(frame(&ctx, vec![escape()], &mut bar, &mut q, &mut st), None);
+        frame(&ctx, vec![], &mut bar, &mut q);
+        assert_eq!(frame(&ctx, vec![escape()], &mut bar, &mut q), None);
         assert!(!bar.open, "the dropdown closed");
         assert_eq!(q.text, "setup", "the text kept");
         assert_eq!(
-            frame(&ctx, vec![escape()], &mut bar, &mut q, &mut st),
+            frame(&ctx, vec![escape()], &mut bar, &mut q),
             Some(Event::Leave)
         );
         assert!(q.text.is_empty(), "the text cleared");
-    }
-
-    /// A chip that's on doesn't look like one that's off, hovered or not: another fill, border
-    /// and ink.
-    #[test]
-    fn chips_on_and_off_look_different() {
-        for hot in [false, true] {
-            let (on, off) = (chip_look(true, hot), chip_look(false, hot));
-            assert_ne!(on.face, off.face);
-            assert_ne!(on.edge, off.edge);
-            assert_ne!(on.ink, off.ink);
-            assert!(on.edge_w > off.edge_w);
-        }
     }
 
     /// Audit 69-2: Ctrl+F asks nothing while the field isn't drawn, and a search ends with it.
@@ -803,14 +636,14 @@ mod tests {
     fn enter_in_the_field_selects_the_next_match() {
         let _fonts = crate::theme::font_tests();
         let ctx = egui::Context::default();
-        let (mut bar, mut st) = (Bar::default(), ListState::default());
+        let mut bar = Bar::default();
         let mut q = Query {
             text: "setup".into(),
             ..Query::default()
         };
         bar.focus = true;
-        frame(&ctx, vec![], &mut bar, &mut q, &mut st);
-        frame(&ctx, vec![], &mut bar, &mut q, &mut st);
+        frame(&ctx, vec![], &mut bar, &mut q);
+        frame(&ctx, vec![], &mut bar, &mut q);
         let enter = egui::Event::Key {
             key: egui::Key::Enter,
             physical_key: None,
@@ -819,10 +652,10 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         assert_eq!(
-            frame(&ctx, vec![enter], &mut bar, &mut q, &mut st),
+            frame(&ctx, vec![enter], &mut bar, &mut q),
             Some(Event::Next)
         );
-        frame(&ctx, vec![], &mut bar, &mut q, &mut st);
+        frame(&ctx, vec![], &mut bar, &mut q);
         assert!(
             ctx.memory(|m| m.has_focus(field_id())),
             "the field keeps the keys"
@@ -837,7 +670,7 @@ mod tests {
             modifiers: egui::Modifiers::SHIFT,
         };
         assert_eq!(
-            frame(&ctx, vec![shift_enter], &mut bar, &mut q, &mut st),
+            frame(&ctx, vec![shift_enter], &mut bar, &mut q),
             Some(Event::Previous)
         );
     }

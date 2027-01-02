@@ -17,7 +17,7 @@ fn opts() -> Options {
     }
 }
 
-/// The server as `d` tells it, looked at every 5 ms until it ends, as the progress window does
+/// The server as `d` tells it, looked at every 5 ms until it ends, as the app's details do
 /// every frame: whole whenever it is told (upstream issue 933). The last one told.
 async fn told_while_it_runs(d: &Download) -> Option<Server> {
     let mut told = None;
@@ -63,7 +63,7 @@ async fn the_look_and_the_download_see_the_server() {
             ..opts()
         },
     );
-    // Seen while it runs (the progress window), not only at the end; whole from the first
+    // Seen while it runs (the app's details), not only at the end; whole from the first
     // look on (upstream issue 933: the round trip came before the address, as the connection
     // opened).
     let mut seen = None;

@@ -9,7 +9,7 @@ group: downloading
 order: 10
 since: 0.1.0
 shot: /assets/screens/progress-light.webp
-shot_alt: The progress window: one file over eight connections, each one's share of the file drawn as it fills
+shot_alt: A download's details under the list: one file over eight connections, each one's share of the file drawn as it fills
 where: Options → Connection
 help: connections-and-speed.md
 ---
@@ -21,8 +21,8 @@ Connection**. When a connection finishes its part, it takes over half of the lar
 left, so the work is shared out again and again until the file is done. A connection that falls
 far behind the others is dropped and opened again.
 
-The progress window draws it as it happens: a strip of the whole file with each part's place
-and progress, and, under **Show details**, what every connection is doing right now.
+A download's details, under the list, draw it as it happens: a strip of the whole file with each
+part's place and progress, and, under **Connections**, what every connection is doing right now.
 
 ## Measured, not claimed
 
@@ -50,7 +50,7 @@ fails is retried on its own, and its row shows **Retrying** with the reason.
 
 Before it continues, Grabbit checks that the file on the server is still the same one, so a changed
 file never gets stitched onto an old half. When a server can't send a file in parts, the
-progress window's details say **Can resume: No** before you rely on it.
+download's details say **Can resume: No** before you rely on it.
 
 ## Straight to disk
 
