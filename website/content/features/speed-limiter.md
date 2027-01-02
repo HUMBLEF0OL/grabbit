@@ -31,13 +31,12 @@ since it starts at a very slow 10 KB/s, then choose **Downloads → Speed Limite
 on**. **Turn off** gives full speed back, and **Turn on the Speed Limiter when Grabbit starts**
 keeps it on from the start.
 
-To slow down a single download, open its progress window, click **Show details** and tick
-**Limit to**. The new limit applies at once, and the other downloads keep their speed. With
+To slow down a single download, click it in the list and tick **Limit to** in its details. The new limit applies at once, and the other downloads keep their speed. With
 **Remember for this file**, the limit comes back when you resume the file, even after restarting
 Grabbit.
 
 Some servers drop the connection when the speed is very low. Avoid a tight limit for a server
-that can't resume: the progress window's details show **Can resume: No** for those.
+that can't resume: the download's details show **Can resume: No** for those.
 
 ## Torrents share the cap fairly
 

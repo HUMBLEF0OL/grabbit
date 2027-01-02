@@ -11,7 +11,7 @@ build it" (batch A: 14a, 14b, 14c).
 | 14d The progress and Done windows retired | Done: checks pass, audit approved in round 10; merged into `dev` (`50d194397`), its pictures not taken | `ui/14d-windows-retired`, on `5993835de` |
 | 14e The dock's look | Done: checks pass, audit approved in round 11; committed on `dev` (`925e38493`), its PR pictures not taken | `ui/14e-dock-look`, on `c970ddc33` |
 | 14f Flyout, notifications, taskbar, When done | Done: checks pass, audit approved in round 13; committed on `dev` without a PR, its pictures not taken | `ui/14f-flyout`, on `925e38493` |
-| 14g The flyout's look | Done, audited (4 rounds, approved); not merged | `ui/14g-flyout-look`, on `f03535d95` |
+| 14g The flyout's look | Done, audited (4 rounds, approved), on `dev` | `aa14af557` |
 
 ## 14a, bullet by bullet
 
@@ -637,5 +637,5 @@ screens), Windows 10, a person's pass with the keyboard and a screen reader.
 ## Next steps
 
 1. The PRs' screenshots, light and dark, before and after.
-2. The website's pages and pictures (their own PR, as the plan says); they still use the help
-   pictures `list-categories` and `category-properties`, which nothing else does.
+2. The website's pages and pictures: done with the 1.2.0 release's preparation, in place of their
+   own PR; the help pictures `list-categories` and `category-properties` are gone with them.

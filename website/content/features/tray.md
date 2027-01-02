@@ -1,10 +1,10 @@
 ---
 name: Notification area
-title: Run in the notification area: start hidden, hide progress windows
+title: Run in the notification area: start hidden, download in the background
 headline: Out of the way. Still downloading.
-line: Starts with the computer in the notification area, and hides progress windows there while they run.
-lede: Grabbit can start with your computer and wait in the notification area, its window closed and its downloads running. A download's progress window can go there too, with one click.
-description: Grabbit starts with your computer in the notification area, hides progress windows there in one click, and uses little memory there.
+line: Starts with the computer in the notification area, and shows what you download in a small window there.
+lede: Grabbit can start with your computer and wait in the notification area, its window closed and its downloads running. What you start meanwhile shows in a small window over it.
+description: Grabbit starts with your computer in the notification area, shows running downloads in a small window there, and uses little memory.
 group: app
 order: 310
 since: 0.5
@@ -24,23 +24,31 @@ again, and the window opens as usual.
 The option is off until you tick it. A [portable copy](portable.md) can't start with Windows, since that needs the registry, so
 the option is greyed there.
 
-## One click hides a download's window
+## A small window for what you start
 
-A download's progress window has a **Hide to the notification area** button: a short dash with
-an arrow down to the corner. It sits in the title bar, left of Minimize, and in the
-title bar's menu (Alt+Space). The download
-carries on.
+Start a download while Grabbit is hidden, from the browser say, and a small **Downloads** window
+opens beside the notification area, without taking the keyboard from the program you are in. It
+shows how far each one is, its speed and the time left, with **Stop**, **Resume**, **Open** and
+**Open folder**, or what to do about one that failed.
 
-To see it again, right-click the tray icon and choose it under **Downloads in progress**, which
-lists every running download. Double-clicking the download in the list brings its window back
-too.
+![The small Downloads window: a finished file with Open and Open folder, two downloads coming in with Stop, what waits, and Open the list](images/help/tray-downloads.webp)
+*The small window over the notification area: what finished or failed first, then what is coming in.*
 
-## Minimize sends windows to the tray as well
+**Downloads** in the tray icon's menu opens it with every running download. Untick **Show this when
+a download starts** at its foot and it stays closed until you ask for it.
+
+## Told when it is done
+
+When a download finishes or fails, a Windows notification says so, whether the main window is
+hidden or not. Click it to see the download in the list. **Options → Downloads → Notify me when a
+download completes** turns off the one for finished downloads.
+
+## Minimize goes to the tray as well
 
 With **Minimize to the notification area** on in **Options → General** (it is on by default),
-Minimize hides the main window, and a progress window, in the notification area instead of
-leaving them on the taskbar. Closing the main window does the same: Grabbit keeps running until you
-choose **Tasks → Exit** or **Exit** in the tray menu.
+Minimize hides the main window in the notification area instead of leaving it on the taskbar.
+Closing the main window does the same: Grabbit keeps running until you choose **Tasks → Exit** or
+**Exit** in the tray menu.
 
 The tray menu also has **Add new download...**, **Add batch download...**, the **Speed Limiter**, the
 **Scheduler**, the main download queue and **Options**.

@@ -45,8 +45,8 @@ under = "The main window"
 take = "@main"
 # 1 right of the menu bar's last menu, 2 on the toolbar's rule between its delete and its
 # settings groups (x 476 since the one Add, PR 76), 3 after the views and the Type button, 4 in the
-# first row's room after its name, 5 in the details' header after the name.
-marks = [{ at = "MenuItem:Help", side = "right" }, { at = [476, 70, 0, 0], side = "center" }, { at = [560, 172, 0, 0], side = "center" }, { at = [480, 252, 0, 0], side = "center" }, { at = [480, 325, 0, 0], side = "center" }]
+# first row's room after its name, 5 in the room at the details' foot.
+marks = [{ at = "MenuItem:Help", side = "right" }, { at = [476, 70, 0, 0], side = "center" }, { at = [560, 172, 0, 0], side = "center" }, { at = [480, 252, 0, 0], side = "center" }, { at = [300, 530, 0, 0], side = "center" }]
 alt = "The main window: the menu bar, the toolbar, the paste bar, the views, the download list and a download's details under it"
 caption = "1 the menu bar, 2 the toolbar, 3 the views, 4 the download list, 5 the chosen download's details."
 

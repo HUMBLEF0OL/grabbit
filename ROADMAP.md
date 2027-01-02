@@ -1,6 +1,6 @@
 # Roadmap
 
-What's done for version 1.1.0, what's being built, and what's planned.
+What's done for version 1.2.0, what's being built, and what's planned.
 Each item links to its issue, where the details and the discussion are. Released changes are in
 [CHANGELOG.md](CHANGELOG.md). Ideas and bug reports are welcome in
 [Issues](https://github.com/HUMBLEF0OL/grabbit/issues).
@@ -745,8 +745,34 @@ upstream fixes and features of 2026-11-21.
   and drops the empty file-count line of a single file; "Don't show this window again" and
   Options reach progress windows already open whose When done wasn't changed by hand.
 
-## Next version (on `dev`)
+## Version 1.2.0
 
+Released 2027-01-02: the download list redesigned, with a download's details in it instead of
+windows of their own (plan 14), and two fixes.
+
+- ✅ The download list redesigned; details in the list instead of per-download windows (plan 14,
+  `design/graphite/plans/14-download-list.md`). Done: the list's model (14a): view tabs (All,
+  Active, Sharing, Waiting, Errors, Finished) and a Type menu in place of the Categories tree,
+  five columns sorted by a click on their heads, Display options (row height, columns, Show
+  finished downloads), each row's state, note and hover commands, a menu by the row's state, a
+  bar for several selected rows, the empty states, Stop's question where the server can't
+  resume, F6, and Delete for a category in Options → Save to; and its look (14b): a ring for each
+  row's state, icon commands, the header with the total rate, the floating selection bar, and
+  Stop's question at the Stop pressed; and the details dock under the list (14c) in place of the
+  Details pane, its toolbar button and the Torrent submenu: a download's command, progress, Info,
+  connections, and a torrent's files, peers and trackers; a start with the window shown opens it
+  instead of a progress window; and the progress and Done windows are gone (14d): a download that
+  starts or finishes shows in the list alone; and the dock's look (14e): the progress on one line
+  over a thin strip, a filled speed graph, framed tables, its parts one under the other in a
+  narrow window; and a small window over the tray for downloads started while Grabbit is hidden
+  there, a Windows notification for each finish and failure, and a red taskbar button while a
+  download is failed (14f); and the small window's look (14g): the list's rings, quiet commands,
+  what finished or failed on a card, at the notification area's corner whatever side the taskbar
+  is on, and the help pages' pictures of the list and the details taken again; and the website's pages
+  and pictures
+- ✅ A download started early behind Download File Info, given another name or folder and left
+  for Later, starts from a running queue, or after a download limit, under its new name; its
+  finished file was deleted
 - ✅ A freeze inside a Direct3D 12 graphics driver (Intel's, NVIDIA's, AMD's) moves Grabbit to
   OpenGL from the next start, as a freeze inside OpenGL's driver already did
   ([#135](https://github.com/HUMBLEF0OL/grabbit/issues/135), upstream issue 847)
@@ -766,26 +792,6 @@ These ship in a later version, when they're ready.
 - 🔄 A torrent's upload speed, peers and share ratio in the download list
   ([#357](https://github.com/anefzaoui/misterdownloadmanager/issues/357)): they are now in the
   row's note and the details (plan 14), no longer as columns
-- 🔄 The download list redesigned; details in the list instead of per-download windows (plan 14,
-  `design/graphite/plans/14-download-list.md`). Done: the list's model (14a): view tabs (All,
-  Active, Sharing, Waiting, Errors, Finished) and a Type menu in place of the Categories tree,
-  five columns sorted by a click on their heads, Display options (row height, columns, Show
-  finished downloads), each row's state, note and hover commands, a menu by the row's state, a
-  bar for several selected rows, the empty states, Stop's question where the server can't
-  resume, F6, and Delete for a category in Options → Save to; and its look (14b): a ring for each
-  row's state, icon commands, the header with the total rate, the floating selection bar, and
-  Stop's question at the Stop pressed; and the details dock under the list (14c) in place of the
-  Details pane, its toolbar button and the Torrent submenu: a download's command, progress, Info,
-  connections, and a torrent's files, peers and trackers; a start with the window shown opens it
-  instead of a progress window; and the progress and Done windows are gone (14d): a download that
-  starts or finishes shows in the list alone; and the dock's look (14e): the progress on one line
-  over a thin strip, a filled speed graph, framed tables, its parts one under the other in a
-  narrow window; and a small window over the tray for downloads started while Grabbit is hidden
-  there, a Windows notification for each finish and failure, and a red taskbar button while a
-  download is failed (14f); and the small window's look (14g): the list's rings, quiet commands,
-  what finished or failed on a card, at the notification area's corner whatever side the taskbar
-  is on, and the help pages' pictures of the list and the details taken again. Left: the website's
-  pages and pictures
 - 🔄 The browser extension's media list naming a file after its page, as an option: in review
 - ✅ A new look, "Graphite": a theme with its own colours, icons and typeface, the main window
   and every dialog restyled, with an optional paste bar and details pane; the plan and mockups are
@@ -929,9 +935,6 @@ These ship in a later version, when they're ready.
   ([#507](https://github.com/anefzaoui/misterdownloadmanager/issues/507)): fix in review
 - 🔄 A freeze when a video finishes, while its file is marked as downloaded from the web
   ([#510](https://github.com/anefzaoui/misterdownloadmanager/issues/510)): fix in review
-- ✅ A download started early behind Download File Info, given another name or folder and left
-  for Later, starts from a running queue, or after a download limit, under its new name; its
-  finished file was deleted
 - ✅ A bright white line under the menu bar in dark mode
   ([#379](https://github.com/anefzaoui/misterdownloadmanager/issues/379)): gone with the old looks
   (Graphite, the only one, never drew it)

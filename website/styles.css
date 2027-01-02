@@ -725,7 +725,7 @@ html.lb-on { overflow: hidden; }
    delivers; the stamp lands; it starts again. Reduced motion shows it delivered, at rest. */
 .alt-list .alt-ours { position: relative; isolation: isolate; overflow: hidden; }
 @property --p { syntax: "<percentage>"; inherits: true; initial-value: 100%; }
-/* The row's foot: its connections, as Grabbit's progress window draws them. */
+/* The row's foot: its connections, as Grabbit's download details draw them. */
 .alt-list .alt-ours { padding-bottom: calc(22px + 38px); }
 .live { position: absolute; inset: auto clamp(18px, 3vw, 32px) 16px; z-index: -1; display: grid; grid-template-rows: repeat(8, 1fr); height: 30px; pointer-events: none; }
 /* One connection: a thin solid line drawn to --p, with its head where the bytes are arriving. */

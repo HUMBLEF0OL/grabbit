@@ -25,13 +25,13 @@ A waiting download's row names the queue it waits in, and the **Waiting** tab li
 
 - **Start queue** and **Stop queue** on the toolbar start and stop the **Main download queue**. The arrow next to each button lists every queue.
 - **Downloads → Start queue** and **Downloads → Stop queue** list them too.
-- Or right-click a queue under **Queues** and choose **Start now** or **Stop**.
+- Or open the **Scheduler**, choose the queue and click **Start now** or **Stop**.
 
 A running queue starts its downloads in list order, a few at a time (four by default). When one fails, it moves to the end of the queue and is tried again 30 seconds later. The queue stops when nothing is left to download.
 
 ## The Scheduler
 
-Open it with **Scheduler** on the toolbar or **Downloads → Scheduler**. Right-clicking a queue and choosing **Schedule** or **Edit queue** opens it on that queue. It opens in the main window, as a section of [Options](options.md) listed under **Tools**, in place of the download list; the toolbar, the paste bar and the status bar stay, and downloads keep running. **← Downloads** (or **Esc**, or **Alt+Left**) goes back to the list.
+Open it with **Scheduler** on the toolbar or **Downloads → Scheduler**. It opens in the main window, as a section of [Options](options.md) listed under **Tools**, in place of the download list; the toolbar, the paste bar and the status bar stay, and downloads keep running. **← Downloads** (or **Esc**, or **Alt+Left**) goes back to the list.
 
 ![The Scheduler: the queues on the left with Download limits, the selected queue's Schedule tab on the right](images/help/scheduler.webp)
 *1 the queues, 2 Download limits, 3 the queue's schedule, 4 its files.*
