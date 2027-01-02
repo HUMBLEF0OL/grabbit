@@ -13071,9 +13071,10 @@ fn windows_drawn(a: &mut App) -> Vec<String> {
     thread_local! {
         static DRAWN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
-    // The first start's offer of the video helpers opens only where they aren't installed (a build
-    // server): not what these tests ask about.
+    // The first start's offers (the video helpers, the browser extension) open only where those
+    // aren't installed (a build server): not what these tests ask about.
     a.settings.helpers_asked = true;
+    a.extension_weighed = true;
     DRAWN.with(|d| d.borrow_mut().clear());
     egui::Context::set_immediate_viewport_renderer(|ctx, v| {
         DRAWN.with(|d| d.borrow_mut().push(v.builder.title.unwrap_or_default()));
