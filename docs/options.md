@@ -54,9 +54,8 @@ Grabbit doesn't use a temporary folder: every connection writes straight into th
 ![Options on its Downloads page: the start download dialog, Download complete and duplicate links](images/help/options-downloads.webp)
 *Downloads: which windows show, and what a duplicate link does.*
 
-- **Customize "Download progress" dialog → Edit...** — **Show download progress dialog when a download starts**: on by default. It is about downloads that start while the main window is hidden in the notification area: for now it changes nothing, as such a download only shows in the list (the progress window it opened is gone). While the main window is shown, or minimized, a download you start shows its details under the list, whatever this says.
-- **Show start download dialog** — show **Download file info** for each new download. With it off, downloads start at once, or only join the queue if you tick **Do not start downloading, only add files to the queue**.
-- **Show download complete dialog** — for now it changes nothing but what **When done** starts at: the list shows a finished file, and the **Done** window it opened is gone.
+- **Show start download dialog** — show **Download file info** for each new download. With it off, downloads start at once, or only join the queue if you tick **Do not start downloading, only add files to the queue**. Neither changes how a queue starts its downloads.
+- **Notify me when a download completes** — on by default: a Windows notification says which file finished, one a queue downloaded too; click it to see the download in the list. It is what **When done** starts at for every download: **Notify me**, or **Do nothing** with this off. A download that fails is always notified.
 - **Start downloading immediately while displaying "Download file info" dialog** — off by default: nothing starts until you answer the dialog. Turn it on to have the download already under way while you choose a folder.
 - **Show queue selection panel on pressing "Later" button** — ask which queue; off puts it in the **Main download queue**.
 - **Show queue selection panel on closing batch download dialogs** — the same for batch downloads.

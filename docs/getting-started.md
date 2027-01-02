@@ -99,14 +99,15 @@ scheme's colours are used, and how to make and share one.
 Closing the main window doesn't quit Grabbit. It hides in the notification area, and downloads, queues and schedules carry on. To make closing quit (a portable copy's folder can then be deleted), untick **Options → General → Keep running when closing the window**. If there is no icon for Grabbit at all — not in the notification area, nor behind the ^ hidden icons — the window minimizes to the taskbar instead, so downloads continue and there is a way back. An icon behind ^ can be clicked to bring the window back, and starting Grabbit again always does.
 
 - Click the tray icon to bring the window back.
-- Right-click it for **Add new download...**, **Add batch download...**, **Downloads in progress**, **Speed Limiter**, **Scheduler**, the main download queue, **Options** and **Exit**.
+- Right-click it for **Add new download...**, **Add batch download...**, **Downloads**, **Downloads in progress**, **Speed Limiter**, **Scheduler**, the main download queue, **Options** and **Exit**.
+- **Downloads** opens a small window of the running downloads over the notification area. See below.
 - **Downloads in progress** lists the running downloads. Choose one to see its details in the main window.
 
 Minimize hides the main window there too, while **Minimize to the notification area** is on in **Options → General**. It is on by default; where the tray has no icon, Minimize sends the window to the taskbar instead.
 
-A download that starts while the main window is hidden there goes on by itself; the list shows it when you open Grabbit.
+When you start a download while the main window is hidden there, the small **Downloads** window opens at the bottom right of the screen, without taking the keyboard from the program you are in. It shows each download you started that way: how far it is, its speed and time left, with **Stop**; **Resume** once stopped; **Open** and **Open folder** once finished; why it failed and what to do about it. Click a name to see that download in the list, or **Open the list** for the main window as you left it. It closes with its ×, with **Esc** or a click elsewhere (once you clicked in it, or at once when you opened it from the tray menu), and when the main window opens; finished, stopped and failed downloads leave it then. Untick **Show this when a download starts** at its foot to keep it from opening by itself: **Downloads** in the tray menu still opens it, with every running download. Several addresses added at once, and downloads a queue starts, start quietly: the window doesn't open for them, and **Downloads** shows them.
 
-To see that download again, choose it in the tray menu's **Downloads in progress**: the main window opens with the download's details.
+When a download finishes or fails, a Windows notification says so, whether the main window is hidden or not; click it to see the download in the list. **Options → Downloads → Notify me when a download completes** turns off the one for finished downloads. While a download is failed, Grabbit's taskbar button is red, or the tray icon's tip says so when the main window is hidden.
 
 To quit, choose **Tasks → Exit** or **Exit** in the tray menu.
 

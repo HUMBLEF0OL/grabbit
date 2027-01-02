@@ -4,7 +4,7 @@
 
 ## A download's progress
 
-A download shows its progress in its [details](download-list.md#a-downloads-details), under the list: click it there. One that starts while the main window is hidden in the notification area shows there when you open Grabbit; **Downloads in progress** in the tray icon's menu opens it at once. See [The tray icon](getting-started.md#the-tray-icon).
+A download shows its progress in its [details](download-list.md#a-downloads-details), under the list: click it there. One you start while the main window is hidden in the notification area shows in a small window over it, unless you turned that off. In the tray icon's menu, **Downloads** opens that window with every running download, a queue's too, and **Downloads in progress** opens one's details in the main window. See [The tray icon](getting-started.md#the-tray-icon).
 
 ![The progress window](images/progress.webp)
 
@@ -49,7 +49,7 @@ Each state has its own look:
 - **Server** — where the server is, and how near. See [Where the server is](#where-the-server-is).
 - **Can resume** — **Yes** if the server lets Grabbit continue the download later, **No** if it doesn't.
 - **Limit** — a limit for this download only. See [For one download](#for-one-download).
-- **When done** — what happens when this download finishes: **Show the Done window** (there is no such window any more: for now it does nothing more than **Do nothing**), **Do nothing**, **Exit Grabbit**, **Shut down**, **Sleep** or **Hibernate**. With the last three, **Force apps to close** keeps other programs from holding it up.
+- **When done** — what happens when this download finishes: **Notify me** (a Windows notification), **Do nothing**, **Exit Grabbit**, **Shut down**, **Sleep** or **Hibernate**. With the last three, **Force apps to close** keeps other programs from holding it up. All but **Do nothing** notify you first.
 
 A video shows **Format** and **Downloaded by** in place of **Server** and **Can resume**.
 

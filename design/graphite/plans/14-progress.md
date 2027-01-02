@@ -9,8 +9,9 @@ build it" (batch A: 14a, 14b, 14c).
 | 14b The list's look | Code, tests and docs written; audit approved (round 13); merged into `dev` without a PR, its pictures not taken | `ui/14b-list-look`, on `eecd9b8fe` |
 | 14c The details dock | Code, tests and docs complete, all automated checks pass; audit approved (round 14); committed on `dev` without a PR, its pictures not taken | `dev`, on `c4f40659b` |
 | 14d The progress and Done windows retired | Done: checks pass, audit approved in round 10; merged into `dev` (`50d194397`), its pictures not taken | `ui/14d-windows-retired`, on `5993835de` |
-| 14e The dock's look | Done: checks pass, audit approved in round 11; not committed yet, its PR pictures not taken | `ui/14e-dock-look`, on `c970ddc33` |
-| 14f, 14g | Not started (batch C) | |
+| 14e The dock's look | Done: checks pass, audit approved in round 11; committed on `dev` (`925e38493`), its PR pictures not taken | `ui/14e-dock-look`, on `c970ddc33` |
+| 14f Flyout, notifications, taskbar, When done | Done: checks pass, audit approved in round 13; committed on `dev` without a PR, its pictures not taken | `ui/14f-flyout`, on `925e38493` |
+| 14g The flyout's look | Not started | |
 
 ## 14a, bullet by bullet
 
@@ -500,6 +501,77 @@ size 100, 150 and 200 % (stacked).
 Not run: the ignored tests on the real app, a keyboard and screen-reader pass by a person, a release
 build. The PR's before-and-after pictures are still to be taken.
 
+## 14f, bullet by bullet
+
+Laid down by file before the code, from the plan's 14f section and its "The flyout" and "Taskbar
+and notifications" states.
+
+| Plan bullet | Where | Status |
+| --- | --- | --- |
+| The flyout's window: 384 wide, at the bottom right of the primary work area, always on top; opened by itself it isn't activated, from the tray's "Downloads" it is; closes on ×, Open the list, Esc, losing activation, the main window shown | `flyout.rs`; `app.rs`: `App::flyout`; `tray.rs`: `TrayCmd::Downloads` | Done |
+| Its rows: joined by a start that isn't quiet while hidden, kept until it closes; from the tray every running download too; errors, finished, then start order | `flyout::Flyout` (`started`, `close`, `ids`), `flyout::order` | Done |
+| Title, rate, commands, footer | `flyout::{title, commands, waiting}` (pure), `App::flyout_view` | Done |
+| Stop on a download that can't resume asks in the flyout | `flyout::draw`, `App::flyout_event` | Done |
+| Notifications: the balloon posted by the tray's watcher thread, its click | `win32::{tray_balloon, on_balloon_click}`, `tray/watch.rs`, `App::notify` | Done |
+| When done: Notify me; the system actions wait 2 s after a notification | `progress_view.rs`, `App::{close_finished, when_done}` | Done |
+| Taskbar: normal, error, none | `win32::{TaskbarShows, taskbar_progress}`, `App::taskbar_shows`, the tray's tip | Done |
+| Settings: `show_flyout`, `notify_complete`; Edit... and its window go | `settings.rs`, `options.rs`, `headless.rs`, two tests | Done |
+| `/show flyout:<state>` | `listscene.rs`, `App::show_named` | Done |
+| Tests, docs, ROADMAP, CHANGELOG, PLAN.md, ledger | | Done |
+
+Chosen where the plan left it open: a start that waits opens the flyout too (its download is a
+row once it runs); the two settings read their old keys, so a choice made before stays; a picture's
+flyout (`/show flyout:`) leaves the main window as it is, and nothing in it runs; a retried
+download keeps its place.
+
+## Audit of 14f
+
+Each round is a fresh, read-only `claude` CLI run on the whole diff (Read, Grep and Glob only).
+
+Round 1: changes requested, 2 to fix and 6 small ones, all fixed. To fix: a start that failed before
+it ran wasn't counted by its queue, which tried it again at each look, each time with a notification;
+the countdown before turning the computer off wasn't drawn while the main window was hidden. The
+rest: an end behind Download File Info answered Later was never told, nor before its system action;
+Stop's question came back with its download's next run; a test that made the calls itself; comments.
+
+Round 2: 3 small ones, all fixed: "Downloads" picked in the tray's menu could close a flyout that had
+the keys; what ended while the flyout was closed stayed a row after the main window was shown; no
+test of a torrent that finishes and shares.
+
+Round 3: 3 small ones, all fixed: a download that ended while the main window was shown again came
+back as a row at the next start; the help page and the CHANGELOG didn't say that several added at
+once start quietly; a comment.
+
+Round 4: 2 small ones, both fixed: a download that ended just as Download File Info cancelled it, or
+started it over under another name, was told (and its When done carried out); 14e's row above.
+
+Round 5: 1 small one, fixed: a very long name left no room for the reason in "Download failed".
+
+Round 6: 1 small one, fixed: Options' note about queues stood under "Notify me when a download
+completes", which a queue's downloads follow too.
+
+Round 7: 1 small one, fixed: a download started over by Download File Info's answer waited for a pass
+of the main window's UI, which doesn't come while it is hidden.
+
+Round 8: 1 small one, fixed: `grabbit /show flyout:<state>` brought the main window back first.
+
+Round 9: 2 small ones, both fixed: the flyout's footer lost the keys as its rows changed (a row's
+second command too, as a scroll bar came); a comment.
+
+Round 10: 1 small one, fixed: since round 7's fix a running queue could start a download at its old
+name before its new one was given.
+
+Round 11: 1 small one, fixed: a help page on the video button.
+
+Round 12: 3 small ones, all fixed: a torrent's commands were greyed while an action ran on it, which
+the dock doesn't do; two help pages.
+
+Round 13: approved, no findings.
+
+Checks on the approved code (2027-01-02): fmt, clippy on the workspace, every crate's tests (the app's
+851), the extension's 86 checks; every `/show flyout:` picture looked at, light and dark. Not tried:
+a real notification and the taskbar button's colour on a desktop.
+
 ## Differences from the plan's process
 
 - One branch (`docs/14-plan`) instead of `ui/14a-list-model` in its own worktree; no
@@ -508,7 +580,7 @@ build. The PR's before-and-after pictures are still to be taken.
 
 ## Next steps
 
-1. Batch C (14f, 14g).
+1. 14g, the rest of batch C.
 2. One integration build for each batch: workspace tests, clippy, fmt, extension tests.
 3. External audit (the `claude` CLI is installed) on each part's diff; fix all findings in one
    pass; one verification build.

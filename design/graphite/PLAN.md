@@ -123,7 +123,8 @@ A phase is ticked when its PR is merged into `dev` on origin (00, Paperwork).
       refused; the shot scripts take the dock's scenes)
 - [x] 14e The dock's look (one line over a thin strip, the area graph, framed tables, stacked below
       900 points, its rise)
-- [ ] 14f Flyout, notifications, taskbar, When done
+- [x] 14f Flyout, notifications, taskbar, When done (the small Downloads window over the tray, Windows
+      notifications, the red taskbar button; `/show flyout:<state>`)
 - [ ] 14g The flyout's look
 
 ## What is in this folder

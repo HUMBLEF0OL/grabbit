@@ -43,7 +43,7 @@ fn main_rect_px(ctx: &egui::Context) -> Option<egui::Rect> {
 
 /// The main window's outer rect as last published, in points at the zoom drawn now (#262: the
 /// same place on the screen is fewer points at a larger interface size).
-fn main_rect(ctx: &egui::Context) -> Option<egui::Rect> {
+pub fn main_rect(ctx: &egui::Context) -> Option<egui::Rect> {
     let (rc, zoom) = ctx.data(|d| d.get_temp::<(egui::Rect, f32)>(egui::Id::unique(MAIN_RECT)))?;
     let k = zoom / ctx.zoom_factor();
     Some(egui::Rect::from_min_max(

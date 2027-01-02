@@ -780,8 +780,9 @@ These ship in a later version, when they're ready.
   instead of a progress window; and the progress and Done windows are gone (14d): a download that
   starts or finishes shows in the list alone; and the dock's look (14e): the progress on one line
   over a thin strip, a filled speed graph, framed tables, its parts one under the other in a
-  narrow window. Left: notifications, and a small window by the tray for downloads started while
-  Grabbit is hidden
+  narrow window; and a small window over the tray for downloads started while Grabbit is hidden
+  there, a Windows notification for each finish and failure, and a red taskbar button while a
+  download is failed (14f). Left: the small window's look (14g)
 - 🔄 The browser extension's media list naming a file after its page, as an option: in review
 - ✅ A new look, "Graphite": a theme with its own colours, icons and typeface, the main window
   and every dialog restyled, with an optional paste bar and details pane; the plan and mockups are

@@ -23,6 +23,7 @@ mod extension;
 mod extractq;
 mod fileicons;
 mod find;
+mod flyout;
 mod gallerydlg;
 mod glyph;
 mod grabber;

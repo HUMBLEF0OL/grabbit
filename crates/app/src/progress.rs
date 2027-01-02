@@ -13,7 +13,7 @@ use crate::model::{Item, Status};
 // progress_view.rs).
 #[path = "progress_view.rs"]
 pub(crate) mod view;
-pub(crate) use view::{dock, when_done_index, when_done_of};
+pub(crate) use view::{dock, when_done_index, when_done_notifies, when_done_of};
 // Laid out in English pixels: `fill` makes each one where it is on screen (a right-to-left
 // interface mirrors it), `text` starts at an English pen.
 use crate::winui::{self, fill_l as fill, r, text};

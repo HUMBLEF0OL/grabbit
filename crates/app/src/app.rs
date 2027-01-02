@@ -29,7 +29,8 @@ use mdm_ipc as ipc;
 
 /// Why a download starts (`App::start`): a new one (its caller shows its row and opens its dock,
 /// `App::reveal`), a Resume (the list and the dock stay as they are), or quietly (a queue, the
-/// Scheduler, a restart). None opens a window (plan 14d).
+/// Scheduler, a restart, several added at once). While the main window is hidden in the tray, a
+/// new one and a Resume join the flyout, which opens by itself (plan 14f); a quiet one doesn't.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Show {
     New,
@@ -865,8 +866,8 @@ pub struct App {
     /// How the dock is shown (its tab, its keys, where it was last drawn).
     dock_now: Dock,
     /// When done chosen by hand (plan 14c), by download: a choice ([`progress::WHEN_DONE`]'s)
-    /// and "Force apps to close". Not saved. One without follows Options' "Show download
-    /// complete dialog", which opens nothing until plan 14f.
+    /// and "Force apps to close". Not saved. One without follows Options' "Notify me when a
+    /// download completes".
     when_done: HashMap<u64, (usize, bool)>,
     /// That choice of a download that finished behind Download File Info, until its answer.
     early_hand: Option<(u64, (usize, bool))>,
@@ -879,11 +880,26 @@ pub struct App {
     main_looks: Vec<(u64, PathBuf, MainLook)>,
     /// The same looks' files, for the dock's Open menu and Open's file (plan 14c).
     opens: HashMap<u64, dialogs::Opens>,
-    /// Open folder in the dock waits for its look: a folder gone is said in the dock.
+    /// Open folder in the dock or the flyout waits for its look: a folder gone is said there.
     folder_asked: Vec<u64>,
     /// What `start` was asked to show, for the tests.
     #[cfg(test)]
     shows: Vec<(u64, Show)>,
+    /// The downloads started while the main window is hidden in the tray, in a window over it
+    /// (plan 14f).
+    flyout: crate::flyout::Flyout,
+    /// When the last notification was handed to the tray, and the system actions ("when done")
+    /// that wait for it to show: a notification goes with its icon as Grabbit exits.
+    notified_at: Option<Instant>,
+    after_notice: Vec<crate::queue::WhenDone>,
+    /// The notifications asked for, for the tests, and whether a tray took them.
+    #[cfg(test)]
+    notices: Vec<crate::tray::Balloon>,
+    #[cfg(test)]
+    notices_taken: bool,
+    /// Finished torrents the tests say are shared, without a session.
+    #[cfg(test)]
+    shared: std::collections::HashSet<u64>,
     /// Stop on downloads whose server can't resume asks first (Keep downloading, Stop anyway):
     /// the downloads to stop anyway, the ones to stop either way, and the question.
     confirm_stop: Option<StopAsk>,
@@ -1287,6 +1303,21 @@ fn row_cmd(c: views::RowCmd) -> Cmd {
         R::OpenFolder => Cmd::OpenFolder,
     }
 }
+
+/// Stop's question about a download whose server can't resume it.
+fn cant_resume_text(name: &str) -> String {
+    crate::i18n::fmt(
+        // i18n: Stop on a download whose server can't resume; {name} is the download
+        crate::i18n::t(
+            "The server of {name} can't resume it: stopped now, it starts over from the beginning next time.",
+        ),
+        &[("name", &crate::i18n::isolate(name))],
+    )
+}
+
+/// How long a notification has before Grabbit exits or the computer is turned off: it goes with
+/// the tray's icon.
+const NOTICE_TIME: Duration = Duration::from_secs(2);
 
 /// What a finished download's look found (`dialogs::look_done`), for the main-file cache: its
 /// folder gone (Open folder then says so), its file gone, a folder without a main file, or a
@@ -1822,6 +1853,15 @@ impl App {
             folder_asked: Vec::new(),
             #[cfg(test)]
             shows: Vec::new(),
+            flyout: Default::default(),
+            notified_at: None,
+            after_notice: Vec::new(),
+            #[cfg(test)]
+            notices: Vec::new(),
+            #[cfg(test)]
+            notices_taken: false,
+            #[cfg(test)]
+            shared: Default::default(),
             confirm_stop: None,
             display: None,
             bar_places: Vec::new(),
@@ -2276,6 +2316,10 @@ impl App {
     /// Is `i` a finished torrent the session shares now (its phase Finished, as the row menu's
     /// `going` reads it)?
     fn is_sharing(&self, i: &Item) -> bool {
+        #[cfg(test)]
+        if i.status == Status::Complete && self.shared.contains(&i.id) {
+            return true;
+        }
         i.status == Status::Complete
             && i.torrent.as_ref().is_some_and(|spec| {
                 self.torrent_host
@@ -2444,13 +2488,7 @@ impl App {
             .filter_map(|id| self.listed_items().find(|i| i.id == *id))
             .collect();
         let text = match names.as_slice() {
-            [one] => crate::i18n::fmt(
-                // i18n: Stop on a download whose server can't resume; {name} is the download
-                crate::i18n::t(
-                    "The server of {name} can't resume it: stopped now, it starts over from the beginning next time.",
-                ),
-                &[("name", &crate::i18n::isolate(&one.file_name))],
-            ),
+            [one] => cant_resume_text(&one.file_name),
             _ => crate::i18n::tn(
                 ask.len() as u64,
                 "{n} of them can't resume: stopped now, it starts over from the beginning next time.",
@@ -2907,7 +2945,8 @@ impl App {
         if let Some(k) = fi.take_kept() {
             self.kept_answers.insert(id, k);
         }
-        self.start(id, Show::None);
+        // Quiet until the dialog's answer, a failure too.
+        self.start_failed(id, Show::None);
     }
 
     /// Download File Info closed with Start / Later on a download that started early.
@@ -2943,13 +2982,17 @@ impl App {
                     (i.live.is_some(), i.status == Status::Complete)
                 });
             if complete {
-                // It finished behind the dialog: its When done was used up then.
-                self.early_hand.take_if(|h| h.0 == id);
-            } else if !live {
+                // It finished behind the dialog.
+                self.show_start(id, Show::New);
+                self.notify_early(id);
+            } else if live {
+                self.show_start(id, Show::New);
+            } else {
                 self.start(id, Show::New);
             }
         } else {
             // Later: paused, its data kept for the queue to resume.
+            self.notify_early(id);
             self.stop(id);
         }
         if !now {
@@ -2957,6 +3000,22 @@ impl App {
         }
         self.reveal(id);
         self.dirty = true;
+    }
+
+    /// Download `id` ended behind Download File Info, if it did: its notification waited for the
+    /// dialog's answer, but for one a system action followed (`close_finished`). Its When done
+    /// was used up then.
+    fn notify_early(&mut self, id: u64) {
+        let hand = self.early_hand.take_if(|h| h.0 == id).map(|h| h.1);
+        match self.item(id).map(|i| i.status) {
+            Some(Status::Complete)
+                if hand.is_none_or(|(c, f)| progress::when_done_of(c, f).is_none()) =>
+            {
+                self.notify_complete(id, hand.map(|h| h.0));
+            }
+            Some(Status::Error) => self.notify_failed(id),
+            _ => {}
+        }
     }
 
     /// Carry out `after_stop` for downloads that have stopped.
@@ -3389,6 +3448,17 @@ impl App {
                 return;
             }
         }
+        // The flyout with made-up downloads (plan 14f's pictures): the main window stays as it is.
+        if let Some(state) = name.strip_prefix("flyout:") {
+            if let Some((scene, ask)) = crate::listscene::FlyoutScene::named(state) {
+                if self.flyout.is_open() {
+                    self.close_flyout();
+                }
+                self.flyout.open_scene(scene, ask);
+                self.ask_ui_pass();
+            }
+            return;
+        }
         self.show_window(ctx);
         let first = self.items.first().map(|i| i.id);
         let (window, tab) = name.split_once(':').unwrap_or((name, ""));
@@ -3802,8 +3872,6 @@ impl App {
                     "sounds" => 8,
                     "regional" => 9,
                     "remote" | "pair" => 11,
-                    // Downloads → Customize "Download progress" dialog → Edit... (upstream 1041).
-                    "progress" => 3,
                     // The sections that were windows (plan 11b): `scheduler` also opens it.
                     "scheduler" => crate::options::SCHEDULER_PAGE,
                     "speed" => crate::options::SPEED_PAGE,
@@ -3818,8 +3886,7 @@ impl App {
                     if tab == "panels" {
                         p.options = p.options.with_panels();
                     }
-                    // A window over a page (screenshots, #192): options:test, options:account,
-                    // options:progress.
+                    // A window over a page (screenshots, #192): options:test, options:account.
                     p.options = p.options.with_window(tab);
                     // Remote → Pair a device... (the docs' screenshots, #141).
                     if tab == "pair" {
@@ -3867,7 +3934,10 @@ impl App {
             return;
         }
         if let Some(name) = cmd.show.as_deref() {
-            self.show_window(ctx);
+            // The flyout's pictures leave the main window where it is.
+            if !name.starts_with("flyout:") {
+                self.show_window(ctx);
+            }
             self.show_named(name, ctx);
             return;
         }
@@ -4188,15 +4258,65 @@ impl App {
         }
     }
 
-    /// Start or resume a download. No window opens for it (plan 14d): the list and the dock show
-    /// it, as `show` says (its callers' [`App::reveal`]).
+    /// Start or resume a download. The list and the dock show it, as `show` says (its callers'
+    /// [`App::reveal`]); while the main window is hidden in the tray the flyout does, by itself
+    /// for a start that isn't quiet (plan 14f).
     fn start(&mut self, id: u64, show: Show) {
+        if self.start_failed(id, show) {
+            self.notify_failed(id);
+        }
+    }
+
+    /// [`Self::start`] without its notification: did it fail before it ran (no yt-dlp, a proxy
+    /// it can't use)? A failure as any: a queue tries it again after its delay, so many times.
+    fn start_failed(&mut self, id: u64, show: Show) -> bool {
         #[cfg(test)]
         self.shows.push((id, show));
-        // ponytail: read by the tests alone until the tray's flyout (plan 14f) lists the starts
-        // that aren't quiet.
-        #[cfg(not(test))]
-        let _ = show;
+        let idle = self.item(id).is_some_and(|i| {
+            i.live.is_none() && (i.status != Status::Complete || i.gallery.is_some())
+        });
+        self.begin(id);
+        if !idle {
+            return false;
+        }
+        self.show_start(id, show);
+        let failed = self
+            .item(id)
+            .is_some_and(|i| i.live.is_none() && i.status == Status::Error);
+        if failed {
+            self.count_failure(id, Instant::now());
+        }
+        failed
+    }
+
+    /// A try of download `id` failed: a queue waits before the next, and takes the others first.
+    fn count_failure(&mut self, id: u64, now: Instant) {
+        let e = self.failures.entry(id).or_insert((now, 0));
+        *e = (now, e.1 + 1);
+        for q in &mut self.queues {
+            queue::requeue_failed(q, id);
+        }
+    }
+
+    /// Download `id` just started, or waits to: one the user started while the main window is
+    /// hidden in the tray is a row of the flyout, which opens by itself (its check box on).
+    fn show_start(&mut self, id: u64, show: Show) {
+        let joins = self.hidden && !self.headless && show != Show::None;
+        self.flyout.started(id, joins);
+        if joins && self.settings.show_flyout {
+            self.flyout.open_by_itself();
+            self.ask_ui_pass();
+        }
+    }
+
+    /// Hidden, the main window draws nothing, nor the windows it would open: one pass asked for.
+    fn ask_ui_pass(&self) {
+        self.ui_ctx.request_ui_pass(egui::ViewportId::ROOT);
+        self.ui_ctx.request_repaint();
+    }
+
+    /// [`Self::start`]'s work.
+    fn begin(&mut self, id: u64) {
         self.stopped_by_hand.remove(&id);
         // Queues never start one whose saving failed (`member_of`): this is the user's start.
         self.saved_by_hand.remove(&id);
@@ -4841,6 +4961,11 @@ impl App {
     fn hide_to_tray(&mut self, ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         self.hidden = true;
+        // What ended while the main window showed it is no row of the flyout's next opening; one
+        // opened from the tray meanwhile stays.
+        if !self.flyout.is_open() {
+            self.close_flyout();
+        }
         self.start_trimming();
     }
 
@@ -4854,6 +4979,7 @@ impl App {
 
     /// The window back from the tray (or from minimized), in front.
     fn show_window(&mut self, ctx: &egui::Context) {
+        self.close_flyout();
         // Asked for (a second launch, the tray icon): no start with the session to settle.
         self.at_login = None;
         self.trim_when_hidden = None;
@@ -4930,6 +5056,7 @@ impl App {
                 self.at_login = None;
                 self.trim_when_hidden = None;
                 self.hidden = false;
+                self.close_flyout();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
@@ -4963,6 +5090,11 @@ impl App {
                 Some(a) => format!("{}\n{a}", crate::MAIN_TITLE),
                 None => crate::MAIN_TITLE.to_owned(),
             };
+            // Hidden, there is no taskbar button to turn red.
+            if let Some(errors) = self.errors_hint() {
+                tip.push('\n');
+                tip.push_str(&errors);
+            }
             // The Speed Limiter while on (upstream issue 1191).
             if let Some(hint) = self.limiter_hint() {
                 tip.push('\n');
@@ -4990,6 +5122,7 @@ impl App {
             );
             self.hidden = false;
             self.trim_when_hidden = None;
+            self.close_flyout();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
@@ -5038,11 +5171,19 @@ impl App {
                 // The window comes back with its row selected and its dock open; from Options with
                 // unsaved changes, asked about first as ← Downloads does.
                 TrayCmd::ShowDownload(id) => {
-                    self.show_window(ctx);
-                    self.reveal(id);
-                    if let Some(ev) = self.settings_page.as_mut().and_then(|p| p.back()) {
-                        self.settings_page_event(ev);
+                    self.show_download(id, ctx);
+                    continue;
+                }
+                TrayCmd::Notification => {
+                    match self.tray.as_ref().and_then(|t| t.notified()) {
+                        Some(id) => self.show_download(id, ctx),
+                        None => self.show_window(ctx),
                     }
+                    continue;
+                }
+                TrayCmd::Downloads => {
+                    self.flyout.open_from_tray();
+                    self.ask_ui_pass();
                     continue;
                 }
             };
@@ -5093,9 +5234,7 @@ impl App {
         let minimize = crate::win32::main_minimize_to_tray(ctx, wanted);
         if minimize && !self.hidden {
             tracing::info!("minimized to the notification area");
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            self.hidden = true;
-            self.start_trimming();
+            self.hide_to_tray(ctx);
         }
         // Hidden, the window gets no paint messages: keep the clock (queues, scheduler,
         // download limits) running.
@@ -5105,6 +5244,313 @@ impl App {
                 trim_memory();
                 self.trims_since_hidden += 1;
                 self.trim_when_hidden = Some(Instant::now() + next_trim(self.trims_since_hidden));
+            }
+        }
+    }
+
+    /// The main window in front with download `id` selected, its dock open; from Options with
+    /// unsaved changes, asked about first as ← Downloads does.
+    fn show_download(&mut self, id: u64, ctx: &egui::Context) {
+        self.show_window(ctx);
+        self.reveal(id);
+        if let Some(ev) = self.settings_page.as_mut().and_then(|p| p.back()) {
+            self.settings_page_event(ev);
+        }
+    }
+
+    /// "1 download has an error", for the tray icon's tip while the main window is hidden.
+    fn errors_hint(&self) -> Option<String> {
+        let errors = self.items.iter().filter(|i| i.status == Status::Error);
+        let n = errors.count() as u64;
+        (self.hidden && n > 0).then(|| {
+            // i18n: the notification-area icon's tooltip: how many downloads failed
+            crate::i18n::tn(n, "{n} download has an error", "{n} downloads have errors")
+        })
+    }
+
+    /// What the main window's taskbar button shows: everything running, as one bar; red while
+    /// any download is in error, full when nothing runs.
+    fn taskbar_shows(&self) -> crate::win32::TaskbarShows {
+        use crate::win32::TaskbarShows;
+        let progress = self.overall_progress();
+        if self.items.iter().any(|i| i.status == Status::Error) {
+            TaskbarShows::Error(progress.unwrap_or(1.0))
+        } else {
+            progress.map_or(TaskbarShows::Nothing, TaskbarShows::Progress)
+        }
+    }
+
+    // ---- notifications and the flyout (plan 14f) -------------------------------------------
+
+    /// A notification from the tray icon about download `id`, `why` the reason it failed: shown
+    /// whether the main window is or not. None without an icon the shell holds.
+    fn notify(&mut self, id: u64, kind: crate::win32::BalloonKind, why: Option<String>) {
+        let Some(item) = self.items.iter().find(|i| i.id == id) else {
+            return;
+        };
+        let title = match kind {
+            // i18n: a notification's title; the download's name is under it
+            crate::win32::BalloonKind::Info => crate::i18n::t("Download complete"),
+            // i18n: a notification's title; the download's name and why it failed are under it
+            crate::win32::BalloonKind::Error => crate::i18n::t("Download failed"),
+        };
+        let balloon = crate::tray::Balloon {
+            download: id,
+            kind,
+            title: title.to_owned(),
+            text: match why {
+                Some(why) => crate::tray::failure_text(&item.file_name, &why),
+                None => crate::i18n::isolate(&item.file_name),
+            },
+        };
+        #[cfg(test)]
+        {
+            self.notices.push(balloon.clone());
+            if self.notices_taken {
+                self.notified_at = Some(Instant::now());
+            }
+        }
+        if self.tray.as_ref().is_some_and(|t| t.notify(balloon)) {
+            self.notified_at = Some(Instant::now());
+        }
+    }
+
+    /// Download `id` finished: notified unless its When done (`hand`, chosen by hand, else
+    /// Options') is Do nothing.
+    fn notify_complete(&mut self, id: u64, hand: Option<usize>) {
+        let choice =
+            hand.unwrap_or_else(|| progress::when_done_index(self.settings.notify_complete));
+        if progress::when_done_notifies(choice) {
+            self.notify(id, crate::win32::BalloonKind::Info, None);
+        }
+    }
+
+    fn notify_failed(&mut self, id: u64) {
+        let why = self.item(id).and_then(|i| i.error.clone());
+        self.notify(id, crate::win32::BalloonKind::Error, why);
+    }
+
+    /// The system actions that waited for a notification, once it had its time.
+    fn after_notices(&mut self, ctx: &egui::Context) {
+        if self.after_notice.is_empty() {
+            return;
+        }
+        let left = self
+            .notified_at
+            .map_or(Duration::ZERO, |t| NOTICE_TIME.saturating_sub(t.elapsed()));
+        if !left.is_zero() {
+            ctx.request_repaint_after(left);
+            return;
+        }
+        for w in std::mem::take(&mut self.after_notice) {
+            self.leave(w);
+        }
+    }
+
+    fn close_flyout(&mut self) {
+        let items = &self.items;
+        self.flyout.close(|id| {
+            items
+                .iter()
+                .any(|i| i.id == id && (i.live.is_some() || i.status == Status::Queued))
+        });
+    }
+
+    /// What the flyout shows now.
+    fn flyout_view(&mut self) -> crate::flyout::View {
+        let running: Vec<u64> = self
+            .items
+            .iter()
+            .filter(|i| i.live.is_some())
+            .map(|i| i.id)
+            .collect();
+        let known = self.items.iter().map(|i| i.id).collect();
+        let ids = self.flyout.ids(&running, &known);
+        let mut rate = 0.0;
+        let mut rows = Vec::new();
+        let scene = self.flyout.scene.as_ref();
+        let shown: Vec<&Item> = match scene {
+            Some(s) => s.items.iter().collect(),
+            None => ids
+                .iter()
+                .filter_map(|id| self.items.iter().find(|i| i.id == *id))
+                .collect(),
+        };
+        for it in shown {
+            let now = scene.and_then(|s| s.now(it.id));
+            let state =
+                now.map_or_else(|| views::state_of(it, self.is_sharing(it)), |now| now.state);
+            // One that waits is counted in the footer.
+            if state == State::Waiting {
+                continue;
+            }
+            let (speed, left) = match now {
+                Some(now) => (now.rate, now.left),
+                None => (views::shown_rate(it, state), views::seconds_left(it)),
+            };
+            if state == State::Downloading {
+                rate += speed.unwrap_or_default();
+            }
+            let main = match scene {
+                Some(s) => s.main(it.id),
+                None => self.main_files.get(&it.id),
+            };
+            rows.push(self.flyout_row(it, state, (speed, left), main));
+        }
+        crate::flyout::order(&mut rows);
+        let queues: Vec<Option<&str>> = match scene {
+            Some(s) => vec![Some(crate::i18n::t("Main download queue")); s.waiting],
+            None => self
+                .items
+                .iter()
+                .filter(|i| i.status == Status::Queued)
+                .map(|i| {
+                    let q = self.queues.iter().find(|q| q.items.contains(&i.id));
+                    q.map(|q| crate::i18n::t(&q.name))
+                })
+                .collect(),
+        };
+        crate::flyout::View {
+            rows,
+            rate: (rate > 0.0).then(|| model::rate(rate)),
+            waiting: crate::flyout::waiting(&queues),
+            by_itself: self.settings.show_flyout,
+        }
+    }
+
+    fn flyout_row(
+        &self,
+        it: &Item,
+        state: State,
+        (speed, left): (Option<f64>, Option<f64>),
+        main: Option<&views::MainFile>,
+    ) -> crate::flyout::Row {
+        use crate::i18n::{fmt, t};
+        let percent = it.fraction().map(|f| crate::i18n::percent(f, 0));
+        let size = it.size.map(model::size_list);
+        let speed_text = speed.map(model::rate);
+        let left_text = left.map(views::short_duration);
+        let text = match state {
+            State::Downloading => {
+                let far = it
+                    .at_service()
+                    .or_else(|| it.finishing(true))
+                    .or_else(|| percent.clone())
+                    .unwrap_or_else(|| model::size_list(it.downloaded));
+                let left = left_text
+                    .as_ref()
+                    .map(|l| fmt(t("{time} left"), &[("time", l)]));
+                let parts = [Some(far), speed_text.clone(), left];
+                parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+            }
+            State::Checking => it
+                .torrent_checking()
+                .unwrap_or_else(|| t("Torrent, checking files").to_owned()),
+            State::Stopped | State::Waiting => match &percent {
+                // i18n: a stopped download in the small downloads window; {percent} how far it came
+                Some(p) => fmt(t("Stopped at {percent}"), &[("percent", p)]),
+                None => t("Stopped").to_owned(),
+            },
+            State::Complete => match &size {
+                // i18n: a finished download in the small downloads window; {size} the file's, "220 MB"
+                Some(s) => fmt(t("Complete, {size}"), &[("size", s)]),
+                None => t("Complete").to_owned(),
+            },
+            State::Sharing => fmt(
+                // i18n: a finished torrent in the small downloads window; {rate} what it sends, "310 KB/s"
+                t("Sharing, {rate} up"),
+                &[("rate", &model::rate(speed.unwrap_or_default()))],
+            ),
+            State::Error | State::ExpiredLink | State::WebPage => fmt(
+                t("Error: {reason}"),
+                &[("reason", it.error.as_deref().unwrap_or(t("Error")))],
+            ),
+        };
+        let mut cells: [String; list::COLS] = Default::default();
+        cells[list::NAME] = it.file_name.clone();
+        if state == State::Downloading {
+            cells[list::RATE] = speed_text.unwrap_or_default();
+            cells[list::LEFT] = left_text.unwrap_or_default();
+        } else if state == State::Complete {
+            cells[list::SIZE] = size.unwrap_or_default();
+        }
+        let told = match main {
+            Some(views::MainFile::FolderGone(why))
+                if self.flyout.told.contains(&it.id) && !self.folder_asked.contains(&it.id) =>
+            {
+                Some(why.clone())
+            }
+            _ => None,
+        };
+        // Ended meanwhile, there is nothing to ask.
+        let asks = self.flyout.asking() == Some(it.id) && state == State::Downloading;
+        crate::flyout::Row {
+            id: it.id,
+            name: it.file_name.clone(),
+            state,
+            glyph: crate::glyph::Glyph::of(state, it.ring_share()),
+            text,
+            spoken: self.spoken(it, state, &cells),
+            main: main.cloned(),
+            told,
+            ask: asks.then(|| cant_resume_text(&it.file_name)),
+        }
+    }
+
+    /// The flyout while it is open, and what was pressed in it.
+    fn flyout(&mut self, ctx: &egui::Context) {
+        if !self.flyout.is_open() {
+            return;
+        }
+        crate::crash::window("flyout");
+        let view = self.flyout_view();
+        // Its download ended meanwhile: the question went with it.
+        if self.flyout.asking().is_some() && view.rows.iter().all(|r| r.ask.is_none()) {
+            self.flyout.answered();
+        }
+        if let Some(event) = self.flyout.show(ctx, &view) {
+            self.flyout_event(event, ctx);
+            self.ask_ui_pass();
+        }
+    }
+
+    fn flyout_event(&mut self, event: crate::flyout::Event, ctx: &egui::Context) {
+        use crate::flyout::Event;
+        // A picture's downloads aren't ones: it only closes.
+        let scene = self.flyout.scene.is_some();
+        match event {
+            Event::Close => self.close_flyout(),
+            Event::Answer(..) if scene => self.flyout.answered(),
+            _ if scene => {}
+            Event::OpenList => self.show_window(ctx),
+            Event::Show(id) => self.show_download(id, ctx),
+            Event::ByItself(on) => {
+                self.settings.show_flyout = on;
+                self.dirty = true;
+            }
+            Event::Answer(id, anyway) => {
+                self.flyout.answered();
+                if anyway && self.item(id).is_some_and(|i| i.live.is_some()) {
+                    self.stop_by_hand(id);
+                }
+            }
+            Event::Command(id, cmd) => {
+                let asks = cmd == views::RowCmd::Stop
+                    && self
+                        .items
+                        .iter()
+                        .any(|i| i.id == id && views::cant_resume(i));
+                if asks {
+                    self.flyout.ask(id);
+                    return;
+                }
+                if cmd == views::RowCmd::OpenFolder && !self.flyout.told.contains(&id) {
+                    self.flyout.told.push(id);
+                }
+                // The list's picture, out of sight, doesn't hold back a real download's command.
+                self.end_scene(ctx);
+                self.one_row = true;
+                self.run(row_cmd(cmd), Some(id), ctx);
             }
         }
     }
@@ -5447,7 +5893,7 @@ impl App {
             }
         });
         for (id, (found, opens)) in done {
-            // Open folder asked for from the dock: shown, or why not on the dock's line.
+            // Open folder asked for from the dock or the flyout: shown, or why not said there.
             if let Some(k) = self.folder_asked.iter().position(|a| *a == id) {
                 self.folder_asked.remove(k);
                 if !matches!(found, views::MainFile::FolderGone(_))
@@ -7465,6 +7911,10 @@ impl App {
 
     fn member_of(&self, i: &Item, now: Instant) -> Member {
         let id = i.id;
+        // To be dropped, or to start over in another place, first (`finish_stopped`).
+        if i.live.is_none() && self.after_stop.iter().any(|(a, _)| *a == id) {
+            return Member::Held;
+        }
         match i.status {
             Status::Stopped if self.stopped_by_hand.contains(&id) => Member::Held,
             // A live stream a stop began to save, whose saving failed (its recording left as it
@@ -7612,8 +8062,20 @@ impl App {
                     .spawn();
             });
         }
+        if w.turn_off.is_some() || w.exit {
+            // After the notifications just shown ([`Self::after_notices`]); at once without one.
+            self.after_notice.push(w);
+            let ctx = self.ui_ctx.clone();
+            self.after_notices(&ctx);
+        }
+    }
+
+    /// The computer turned off (a countdown first), or Grabbit closed.
+    fn leave(&mut self, w: crate::queue::WhenDone) {
         if let Some(mode) = w.turn_off {
             self.turn_off = Some(dialogs::TurnOffCountdown::new(mode, w.force));
+            // Its window is drawn, and its time counted, with the main window hidden too.
+            self.ask_ui_pass();
         } else if w.exit {
             tracing::info!("when done: exit");
             let ctx = self.ui_ctx.clone();
@@ -7983,8 +8445,10 @@ impl App {
                     .and_then(|id| self.items.iter().find(|i| i.id == *id))
                 {
                     let id = i.id;
-                    if self.dock == Some(id) && i.status == Status::Complete {
-                        // Looked for first: a folder gone is said on the dock's line.
+                    let said = self.dock == Some(id) || self.flyout.is_open();
+                    if said && i.status == Status::Complete {
+                        // Looked for first: a folder gone is said on the dock's line, or in the
+                        // flyout's row.
                         if !self.folder_asked.contains(&id) {
                             self.folder_asked.push(id);
                         }
@@ -8227,6 +8691,11 @@ impl App {
             }
             any_live |= i.live.is_some();
         }
+        // Cancelled, or to start over under another name (Download File Info's answer), it ended
+        // as it was being stopped: that end is nobody's (`finish_stopped`).
+        for ended in [&mut finished, &mut failed] {
+            ended.retain(|id| self.after_stop.iter().all(|(a, _)| a != id));
+        }
         let now = Instant::now();
         self.check_limits(now);
         if !finished.is_empty() {
@@ -8235,12 +8704,19 @@ impl App {
         if !failed.is_empty() {
             self.sound(1);
         }
+        // A download started early behind Download File Info stays quiet until the dialog's
+        // answer (Start shows it in the list then; Cancel drops it).
+        let early = self.file_info.as_ref().and_then(|f| f.early);
+        // Told before anything that follows: a queue's "when done" may exit Grabbit.
+        for id in failed.iter().filter(|id| Some(**id) != early) {
+            self.notify_failed(*id);
+        }
+        for id in finished.iter().filter(|id| Some(**id) != early) {
+            let hand = self.when_done.get(id).map(|w| w.0);
+            self.notify_complete(*id, hand);
+        }
         for id in failed {
-            let e = self.failures.entry(id).or_insert((now, 0));
-            *e = (now, e.1 + 1);
-            for q in &mut self.queues {
-                queue::requeue_failed(q, id);
-            }
+            self.count_failure(id, now);
         }
         for id in &finished {
             self.failures.remove(id);
@@ -8255,9 +8731,7 @@ impl App {
             self.dirty = true;
         }
         self.tick_queues();
-        // A download started early behind Download File Info stays quiet until the dialog's
-        // answer (Start shows it in the list then; Cancel drops it).
-        let early = self.file_info.as_ref().and_then(|f| f.early);
+        self.after_notices(ctx);
         for id in finished {
             self.close_finished(id, early);
             tracing::info!("download complete: {id}");
@@ -8308,6 +8782,10 @@ impl App {
             return;
         };
         if let Some(w) = progress::when_done_of(choice, force) {
+            // Behind the dialog its notification would come after: Grabbit may be gone by then.
+            if Some(id) == early {
+                self.notify_complete(id, Some(choice));
+            }
             self.when_done(w);
         }
         if Some(id) == early {
@@ -9522,7 +10000,7 @@ impl App {
             Some(account.service.name().to_owned())
         });
         p.when = self.when_done.get(&p.id).copied().unwrap_or((
-            progress::when_done_index(self.settings.show_complete),
+            progress::when_done_index(self.settings.notify_complete),
             false,
         ));
         if p.host.is_none() {
@@ -12062,6 +12540,7 @@ impl App {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        self.flyout(ctx);
         self.help_dialogs(ctx);
         // The next question in turn; one about a download that has left the list meanwhile is
         // checked afresh instead (it may ask again, about another).
@@ -12556,7 +13035,6 @@ impl App {
         {
             self.open_file_info(new, context, ctx);
         }
-        self.finish_stopped();
     }
 }
 
@@ -12678,6 +13156,8 @@ impl App {
         // The resume states read beside the window at start.
         self.apply_state_reads();
         self.poll(ctx);
+        // Here, not with the dialogs: hidden, no pass follows the run that stopped.
+        self.finish_stopped();
         crate::crash::step(crate::crash::Step::RemoteTorrents);
         self.poll_remote_torrents();
         // What failed in any window, told here (dialogs::tell).
@@ -12697,9 +13177,9 @@ impl App {
             self.watch_clipboard(ctx);
             crate::crash::step(crate::crash::Step::Tray);
             self.tray(ctx);
-            // The taskbar button's green bar: everything running, as one.
+            // The taskbar button's bar: everything running, as one; red with an error.
             crate::crash::step(crate::crash::Step::Taskbar);
-            crate::win32::taskbar_progress(crate::MAIN_TITLE, self.overall_progress());
+            crate::win32::taskbar_progress(crate::MAIN_TITLE, self.taskbar_shows());
         }
         if self
             .ticked
@@ -15861,9 +16341,16 @@ mod start_disk_tests {
         let mut i = row(3, dir.path().join("a.bin"), Status::Stopped);
         i.url = url::Url::parse(&server.url("/gen/64K/a.bin")).unwrap();
         (i.size, i.downloaded) = (None, 0);
+        // Two more: Do nothing, and no choice.
+        let more = [(4, "b.bin"), (5, "c.bin")].map(|(id, name)| {
+            let mut i = row(id, dir.path().join(name), Status::Stopped);
+            i.url = url::Url::parse(&server.url(&format!("/gen/64K/{name}"))).unwrap();
+            (i.size, i.downloaded) = (None, 0);
+            i
+        });
         let loaded = store::Loaded {
             next_id: 100,
-            items: vec![i],
+            items: std::iter::once(i).chain(more).collect(),
             settings: Settings::default(),
             queues: Vec::new(),
         };
@@ -15876,6 +16363,38 @@ mod start_disk_tests {
             loaded,
             crate::Start::Shown,
         ));
+        app.notices_taken = true;
+        app.when_done.insert(4, (1, false));
+        app.start(4, Show::New);
+        app.start(5, Show::New);
+        let until = Instant::now() + Duration::from_secs(30);
+        while [4, 5]
+            .iter()
+            .any(|id| get(&app, *id).status != Status::Complete)
+        {
+            assert!(Instant::now() < until, "{:?}", get(&app, 4).error);
+            std::thread::sleep(Duration::from_millis(20));
+            app.poll(&ctx);
+        }
+        let told = |app: &App| -> Vec<u64> { app.notices.iter().map(|b| b.download).collect() };
+        assert_eq!(told(&app), [5], "Do nothing for 4");
+        app.notified_at = None;
+        // One that ends as Download File Info drops it, or starts it over: no end of its own.
+        for then in [None, Some((dir.path().join("d.bin"), true))] {
+            let i = app.item(5).unwrap();
+            (i.status, i.downloaded) = (Status::Stopped, 0);
+            app.when_done.insert(5, (4, false));
+            app.start(5, Show::New);
+            app.after_stop.push((5, then));
+            while get(&app, 5).status != Status::Complete {
+                assert!(Instant::now() < until, "{:?}", get(&app, 5).error);
+                std::thread::sleep(Duration::from_millis(20));
+                app.poll(&ctx);
+            }
+            app.after_stop.clear();
+            assert_eq!(told(&app), [5], "not told");
+            assert!(app.turn_off.is_none() && app.when_done.remove(&5).is_some());
+        }
         // Sleep: its countdown is asked for, and nothing more here.
         app.when_done.insert(3, (4, false));
         app.start(3, Show::New);
@@ -15886,16 +16405,20 @@ mod start_disk_tests {
             std::thread::sleep(Duration::from_millis(20));
             app.poll(&ctx);
         }
+        assert_eq!(told(&app), [5, 3]);
+        assert!(app.turn_off.is_none(), "its notification first");
+        app.notified_at = Instant::now().checked_sub(NOTICE_TIME);
+        app.poll(&ctx);
         assert!(app.turn_off.take().is_some() && app.when_done.is_empty());
         app.poll(&ctx);
         assert!(app.turn_off.is_none(), "once");
+        assert_eq!(told(&app), [5, 3], "once");
     }
 
-    /// Plan 14d: no start and no finish opens a window, whatever it shows and Options say, the
-    /// main window shown or in the tray: it goes on, and the list shows it.
+    /// No finish opens a window, and a start only the flyout: by itself for one that isn't quiet
+    /// while the main window is hidden and its check box is on (plan 14f). A finish adds none.
     #[test]
-    fn a_start_opens_no_window() {
-        let none: [String; 0] = [];
+    fn a_start_opens_only_the_flyout() {
         let dir = tempfile::tempdir().unwrap();
         for hidden in [false, true] {
             for setting in [false, true] {
@@ -15903,17 +16426,19 @@ mod start_disk_tests {
                     let at = dir.path().join("a.zip");
                     let mut app = app_with(vec![row(3, at, Status::Stopped)]);
                     app.hidden = hidden;
-                    (app.settings.show_progress, app.settings.show_complete) = (setting, setting);
+                    (app.settings.show_flyout, app.settings.notify_complete) = (setting, setting);
                     let case = format!("{show:?}, hidden: {hidden}, setting: {setting}");
+                    let opens = hidden && setting && show != Show::None;
+                    let want = vec!["Downloads".to_owned(); usize::from(opens)];
                     app.start(3, show);
                     assert!(get(&app, 3).live.is_some(), "{case}");
-                    assert_eq!(windows_drawn(&mut app), none, "{case}: started");
-                    // Done: When done not chosen, then "Show the Done window".
+                    assert_eq!(windows_drawn(&mut app), want, "{case}: started");
+                    // Done: When done not chosen, then "Notify me".
                     for choice in [None, Some((0, false))] {
                         app.item(3).unwrap().status = Status::Complete;
                         app.when_done.extend(choice.map(|c| (3, c)));
                         app.close_finished(3, None);
-                        assert_eq!(windows_drawn(&mut app), none, "{case}: done");
+                        assert_eq!(windows_drawn(&mut app), want, "{case}: done");
                     }
                 }
             }
@@ -16166,7 +16691,7 @@ mod settings_page_tests {
         for (name, page) in [
             ("options:proxy", 5),
             ("options:remote", 11),
-            ("options:progress", 3),
+            ("options:downloads", 3),
             ("options:sounds", 8),
             ("options", 0),
         ] {
@@ -18072,7 +18597,7 @@ mod row_rules_tests {
             item(2, "b.zip", Status::Complete),
             item(3, "c.zip", Status::Stopped),
         ]);
-        w.a.settings.show_complete = true;
+        w.a.settings.notify_complete = true;
         w.a.open_dock(3);
         let choose = |choice, force| progress::Action::WhenDone { choice, force };
         w.a.progress_action(1, choose(1, false), &ctx);
@@ -18087,10 +18612,10 @@ mod row_rules_tests {
         assert_eq!(when(&w, 3), (4, true));
         assert_eq!(when(&w, 1), (1, false));
         assert_eq!(when(&w, 2), (0, false), "Options'");
-        w.a.settings.show_complete = false;
+        w.a.settings.notify_complete = false;
         assert_eq!(when(&w, 2), (1, false), "follows it");
         assert_eq!(when(&w, 3), (4, true), "the hand's choice stays");
-        w.a.settings.show_complete = true;
+        w.a.settings.notify_complete = true;
         w.a.close_finished(1, None);
         assert!(w.a.turn_off.is_none(), "Do nothing");
         assert!(!w.a.when_done.contains_key(&1), "used up");
@@ -19562,5 +20087,542 @@ mod row_rules_tests {
             let want: &[Category] = if remove { &[] } else { &[Category::General] };
             assert_eq!(left, want);
         }
+    }
+}
+
+#[cfg(test)]
+mod flyout_tests {
+    //! Plan 14f: the flyout's rows and commands, the notifications, the taskbar.
+    use super::*;
+    use crate::flyout::Event;
+    use crate::win32::{BalloonKind, TaskbarShows};
+    use start_disk_tests::app_with;
+
+    fn item(id: u64, status: Status) -> Item {
+        let name = format!("{id}.zip");
+        let url = url::Url::parse(&format!("http://127.0.0.1:9/{name}")).unwrap();
+        let mut i = Item::new(id, url, PathBuf::from(&name), Category::General);
+        i.status = status;
+        i
+    }
+
+    fn app(items: Vec<Item>) -> std::mem::ManuallyDrop<App> {
+        let mut a = app_with(items);
+        a.hidden = true;
+        a
+    }
+
+    fn ids(a: &mut App) -> Vec<u64> {
+        a.flyout_view().rows.iter().map(|r| r.id).collect()
+    }
+
+    /// A download running in the list's eyes.
+    fn run(a: &mut App, id: u64, resumable: Option<bool>) {
+        let _in = a.rt.enter();
+        let url = a.item(id).unwrap().url.clone();
+        let dl = Download::start(
+            Request {
+                url,
+                headers: Default::default(),
+                dest: Destination::Dir(std::env::temp_dir().join("grabbit-no-such-folder")),
+            },
+            Default::default(),
+        );
+        let i = a.item(id).unwrap();
+        i.live = Some(Live::new(model::Job::File(dl), 0));
+        (i.status, i.resumable) = (Status::Downloading, resumable);
+    }
+
+    fn told(a: &App) -> Vec<(u64, BalloonKind)> {
+        a.notices.iter().map(|b| (b.download, b.kind)).collect()
+    }
+
+    /// A start that waits is no row but counts in the footer, and becomes one as it runs; a quiet
+    /// start never is.
+    #[test]
+    fn a_waiting_start_counts_in_the_footer() {
+        let mut a = app(vec![
+            item(1, Status::Stopped),
+            item(2, Status::Stopped),
+            item(3, Status::Queued),
+        ]);
+        (a.settings.limits_on, a.quota.blocked) = (true, true);
+        a.start(1, Show::New);
+        a.start(2, Show::None);
+        assert!(a.flyout.is_open());
+        let v = a.flyout_view();
+        assert!(v.rows.is_empty());
+        assert_eq!(v.waiting.as_deref(), Some("3 waiting"));
+        run(&mut a, 1, None);
+        run(&mut a, 2, None);
+        assert_eq!(ids(&mut a), [1], "the quiet one isn't");
+        // The main window shown: closed; what runs is a row the next time.
+        let ctx = a.ui_ctx.clone();
+        a.show_window(&ctx);
+        assert!(!a.flyout.is_open());
+        a.flyout.open_by_itself();
+        assert_eq!(ids(&mut a), [1]);
+        // From the tray, every running one.
+        a.flyout.open_from_tray();
+        assert_eq!(ids(&mut a), [1, 2]);
+    }
+
+    /// What finished, failed or stopped stays until the flyout closes, and leaves as it does.
+    #[test]
+    fn ended_rows_leave_as_it_closes() {
+        let mut a = app((1..=4).map(|n| item(n, Status::Downloading)).collect());
+        for id in 1..=4 {
+            a.show_start(id, Show::New);
+        }
+        run(&mut a, 4, None);
+        for (id, status) in [
+            (1, Status::Stopped),
+            (2, Status::Complete),
+            (3, Status::Error),
+        ] {
+            a.item(id).unwrap().status = status;
+        }
+        assert_eq!(ids(&mut a), [3, 2, 1, 4]);
+        let ctx = a.ui_ctx.clone();
+        a.flyout_event(Event::Close, &ctx);
+        assert!(!a.flyout.is_open());
+        a.flyout.open_by_itself();
+        assert_eq!(ids(&mut a), [4]);
+    }
+
+    /// A torrent that finishes and shares stays a row, as complete, until the flyout closes.
+    #[test]
+    fn a_torrent_that_shares_stays_a_row() {
+        let mut a = app(vec![item(1, Status::Stopped)]);
+        a.show_start(1, Show::New);
+        run(&mut a, 1, None);
+        assert_eq!(a.flyout_view().rows[0].state, State::Downloading);
+        let i = a.item(1).unwrap();
+        i.torrent = Some(crate::torrents::TorrentSpec {
+            hash: "0".repeat(40),
+            files: None,
+            folder: PathBuf::from("c"),
+            owns_files: true,
+            uploaded: 0,
+            seeded_secs: 0,
+            peers: 0,
+            up_speed: 0.0,
+            upload_limit: None,
+            in_order: false,
+            ends_first: true,
+        });
+        (i.live, i.status) = (None, Status::Complete);
+        a.shared.insert(1);
+        let states: Vec<State> = a.flyout_view().rows.iter().map(|r| r.state).collect();
+        assert_eq!(states, [State::Sharing]);
+        assert_eq!(crate::flyout::title(&states), "1 complete");
+        a.close_flyout();
+        a.flyout.open_from_tray();
+        assert!(ids(&mut a).is_empty());
+    }
+
+    /// Ended while the flyout was closed, a download is none of its rows once the main window
+    /// was shown.
+    #[test]
+    fn the_main_window_clears_what_ended() {
+        let mut a = app(vec![item(1, Status::Downloading), item(2, Status::Queued)]);
+        a.settings.show_flyout = false;
+        a.show_start(1, Show::New);
+        a.show_start(2, Show::New);
+        a.item(1).unwrap().status = Status::Complete;
+        let ctx = a.ui_ctx.clone();
+        a.show_window(&ctx);
+        a.hidden = true;
+        a.flyout.open_from_tray();
+        a.item(2).unwrap().status = Status::Stopped;
+        assert_eq!(ids(&mut a), [2], "the one that waited stays");
+        // One that runs as the main window comes back, and ends before it is hidden again.
+        a.item(2).unwrap().status = Status::Downloading;
+        run(&mut a, 2, None);
+        a.show_window(&ctx);
+        let i = a.item(2).unwrap();
+        (i.live, i.status) = (None, Status::Complete);
+        a.hide_to_tray(&ctx);
+        a.flyout.open_by_itself();
+        assert!(ids(&mut a).is_empty(), "seen in the list");
+        // A flyout open as the window is hidden stays open.
+        a.hide_to_tray(&ctx);
+        assert!(a.flyout.is_open());
+    }
+
+    /// The check box off, a start opens nothing; its download is a row once the flyout is opened.
+    #[test]
+    fn the_check_box_off_keeps_it_closed_but_collects() {
+        let mut a = app(vec![item(1, Status::Downloading)]);
+        a.settings.show_flyout = false;
+        a.show_start(1, Show::New);
+        assert!(!a.flyout.is_open());
+        assert_eq!(ids(&mut a), [1], "a row once opened from the tray");
+        let ctx = a.ui_ctx.clone();
+        a.flyout.open_from_tray();
+        a.flyout_event(Event::ByItself(true), &ctx);
+        assert!(a.settings.show_flyout && a.dirty);
+    }
+
+    /// A start behind Download File Info, already running or finished as the dialog is answered
+    /// with Download now, joins the flyout as any start; its finish is notified then.
+    #[test]
+    fn an_early_start_joins_as_it_is_answered() {
+        for status in [Status::Downloading, Status::Complete] {
+            let mut a = app(vec![item(1, status)]);
+            let ctx = a.ui_ctx.clone();
+            if status == Status::Downloading {
+                run(&mut a, 1, None);
+            }
+            let url = a.item(1).unwrap().url.clone();
+            let new = dialogs::NewUrl { url, login: None };
+            a.open_file_info(new, Default::default(), &ctx);
+            let fi = a.file_info.take().unwrap();
+            a.item(1).unwrap().dest = fi.dest();
+            assert!(!a.flyout.is_open());
+            a.adopt_early(&fi, 1, dialogs::Start::Now);
+            assert!(a.flyout.is_open(), "{status:?}");
+            assert_eq!(ids(&mut a), [1]);
+            let done = usize::from(status == Status::Complete);
+            assert_eq!(told(&a).len(), done);
+        }
+    }
+
+    /// Stop asks in the flyout when the server can't resume, and stops at once when it can.
+    #[test]
+    fn stop_asks_in_the_flyout_when_it_cant_resume() {
+        let mut a = app(vec![item(1, Status::Stopped), item(2, Status::Stopped)]);
+        let ctx = a.ui_ctx.clone();
+        run(&mut a, 1, Some(false));
+        run(&mut a, 2, Some(true));
+        a.flyout.open_from_tray();
+        let stop = |id| Event::Command(id, views::RowCmd::Stop);
+        a.flyout_event(stop(2), &ctx);
+        assert!(a.stopped_by_hand.contains(&2));
+        a.flyout_event(stop(1), &ctx);
+        assert!(a.confirm_stop.is_none(), "not the list's question");
+        let asks = |a: &mut App| a.flyout_view().rows.iter().any(|r| r.ask.is_some());
+        assert!(asks(&mut a) && !a.stopped_by_hand.contains(&1));
+        a.flyout_event(Event::Answer(1, false), &ctx);
+        assert!(!asks(&mut a) && !a.stopped_by_hand.contains(&1));
+        a.flyout_event(stop(1), &ctx);
+        a.flyout_event(Event::Answer(1, true), &ctx);
+        assert!(!asks(&mut a) && a.stopped_by_hand.contains(&1));
+    }
+
+    /// A row's name brings the main window back with its download selected and its dock open; Open
+    /// the list leaves the view as it was.
+    #[test]
+    fn a_rows_name_shows_it_in_the_list() {
+        let mut a = app(vec![item(1, Status::Error), item(2, Status::Complete)]);
+        let ctx = a.ui_ctx.clone();
+        a.settings.saved_view = View::Finished;
+        a.flyout.open_from_tray();
+        a.flyout_event(Event::OpenList, &ctx);
+        assert!(!a.hidden && !a.flyout.is_open() && a.dock.is_none());
+        assert_eq!(a.settings.saved_view, View::Finished);
+        a.hidden = true;
+        a.flyout.open_from_tray();
+        a.flyout_event(Event::Show(1), &ctx);
+        assert!(!a.hidden && !a.flyout.is_open());
+        assert_eq!((a.dock, a.selection.ids()), (Some(1), &[1][..]));
+    }
+
+    /// Open folder in the flyout looks first: a folder gone is said in the row.
+    #[test]
+    fn open_folder_says_a_gone_folder_in_the_row() {
+        let mut i = item(1, Status::Complete);
+        i.dest = std::env::temp_dir().join("grabbit-no-such").join("a.zip");
+        let mut a = app(vec![i]);
+        let ctx = a.ui_ctx.clone();
+        a.show_start(1, Show::New);
+        let looked = |a: &mut App| {
+            for _ in 0..500 {
+                a.poll_main_files();
+                if a.main_looks.is_empty() && a.main_files.contains_key(&1) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no answer");
+        };
+        looked(&mut a);
+        assert_eq!(a.flyout_view().rows[0].told, None, "not asked yet");
+        a.flyout_event(Event::Command(1, views::RowCmd::OpenFolder), &ctx);
+        assert_eq!(a.folder_asked, [1], "looked for, not opened");
+        looked(&mut a);
+        let told = a.flyout_view().rows[0].told.clone().expect("said");
+        assert!(told.contains("isn't there any more"), "{told}");
+    }
+
+    /// Each finish and each failure is notified once, for its download, whether the main window
+    /// is hidden or not; Do nothing is silent about a finish only.
+    #[test]
+    fn every_finish_and_failure_is_notified_once() {
+        for hidden in [false, true] {
+            let mut a = app(vec![item(1, Status::Complete), item(2, Status::Complete)]);
+            a.hidden = hidden;
+            a.notify_complete(1, None);
+            a.notify_complete(2, Some(1));
+            assert_eq!(told(&a), [(1, BalloonKind::Info)], "Do nothing for 2");
+            a.settings.notify_complete = false;
+            a.notify_complete(1, None);
+            assert_eq!(told(&a).len(), 1, "Options'");
+            a.notify_complete(2, Some(0));
+            assert_eq!(told(&a)[1..], [(2, BalloonKind::Info)]);
+            assert_eq!(a.notices[1].title, "Download complete");
+            // One that fails as it runs: the port answers nobody.
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap();
+            a.rt = rt.handle().clone();
+            a.notices.clear();
+            a.items.push(item(3, Status::Stopped));
+            run(&mut a, 3, None);
+            let ctx = a.ui_ctx.clone();
+            let until = Instant::now() + Duration::from_secs(60);
+            while a.item(3).unwrap().status != Status::Error {
+                assert!(Instant::now() < until, "never failed");
+                a.poll(&ctx);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            a.poll(&ctx);
+            assert_eq!(told(&a), [(3, BalloonKind::Error)], "once");
+            let why = a.item(3).unwrap().error.clone().unwrap();
+            assert!(a.notices[0].text.ends_with(&why));
+        }
+    }
+
+    /// A system action comes after its notification had time to show; at once without one.
+    #[test]
+    fn a_system_action_waits_for_its_notification() {
+        let ctx = egui::Context::default();
+        for taken in [false, true] {
+            let mut a = app(vec![item(1, Status::Complete)]);
+            a.notices_taken = taken;
+            a.when_done.insert(1, (4, false));
+            a.notify_complete(1, Some(4));
+            assert_eq!(told(&a), [(1, BalloonKind::Info)]);
+            a.close_finished(1, None);
+            assert_eq!(a.turn_off.is_none(), taken);
+            if taken {
+                a.after_notices(&ctx);
+                assert!(a.turn_off.is_none(), "still shown");
+                a.notified_at = Instant::now().checked_sub(NOTICE_TIME);
+                a.after_notices(&ctx);
+                assert!(a.turn_off.take().is_some());
+                a.after_notices(&ctx);
+                assert!(a.turn_off.is_none(), "once");
+            }
+        }
+    }
+
+    /// The countdown is drawn with the main window hidden: a pass is asked for.
+    #[test]
+    fn a_countdown_shows_while_hidden() {
+        let mut a = app(Vec::new());
+        a.ui_ctx.take_ui_pass_request(egui::ViewportId::ROOT);
+        a.when_done(progress::when_done_of(4, false).unwrap());
+        assert!(a.turn_off.is_some());
+        assert!(a.ui_ctx.take_ui_pass_request(egui::ViewportId::ROOT));
+    }
+
+    /// A start that fails before it runs is a failure a queue counts: told once, and tried again
+    /// after the delay, not at each look.
+    #[test]
+    fn a_start_that_fails_at_once_is_told_once() {
+        let mut a = app(vec![item(1, Status::Stopped), item(2, Status::Complete)]);
+        a.settings.proxy_from_browser = true;
+        a.item(1).unwrap().context.proxy_login = true;
+        a.queues[0].items = vec![1, 2];
+        a.queues[0].running = true;
+        a.queues[0].schedule.retries = Some(2);
+        a.tick_queues();
+        a.tick_queues();
+        assert_eq!(told(&a), [(1, BalloonKind::Error)]);
+        assert!(a.queues[0].running, "one more try");
+        let past = Instant::now().checked_sub(queue::RETRY_DELAY).unwrap();
+        a.failures.get_mut(&1).unwrap().0 = past;
+        a.tick_queues();
+        assert_eq!(told(&a).len(), 2);
+        assert!(!a.queues[0].running, "its tries used up");
+    }
+
+    /// Ended behind Download File Info: told at its answer, Later too; before a system action,
+    /// and then not again.
+    #[test]
+    fn an_early_end_is_told_once() {
+        for start in [dialogs::Start::Now, dialogs::Start::Later] {
+            for (status, hand, want) in [
+                (Status::Complete, None, Some(BalloonKind::Info)),
+                (Status::Complete, Some((1, false)), None),
+                (Status::Complete, Some((4, false)), Some(BalloonKind::Info)),
+                (Status::Error, None, Some(BalloonKind::Error)),
+            ] {
+                let mut a = app(vec![item(1, status)]);
+                a.settings.queue_panel_later = false;
+                let ctx = a.ui_ctx.clone();
+                a.when_done.extend(hand.map(|h| (1, h)));
+                if status == Status::Complete {
+                    a.close_finished(1, Some(1));
+                }
+                let action = hand.is_some_and(|h| h.0 == 4);
+                assert_eq!(a.notices.len(), usize::from(action));
+                let url = a.item(1).unwrap().url.clone();
+                let new = dialogs::NewUrl { url, login: None };
+                a.open_file_info(new, Default::default(), &ctx);
+                let fi = a.file_info.take().unwrap();
+                a.item(1).unwrap().dest = fi.dest();
+                let now = matches!(start, dialogs::Start::Now);
+                a.adopt_early(
+                    &fi,
+                    1,
+                    if now {
+                        dialogs::Start::Now
+                    } else {
+                        dialogs::Start::Later
+                    },
+                );
+                // Now starts a failed one again.
+                let want = want.filter(|_| !(now && status == Status::Error));
+                let want: Vec<_> = want.map(|k| (1, k)).into_iter().collect();
+                assert_eq!(told(&a), want, "{status:?}, {hand:?}, now: {now}");
+                assert!(a.early_hand.is_none());
+            }
+        }
+    }
+
+    /// Download File Info's answer under another name starts the download over once its run has
+    /// stopped, and the flyout opens for it, with no pass of the hidden main window's own.
+    #[test]
+    fn a_start_over_while_hidden_opens_the_flyout() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app(vec![item(1, Status::Stopped)]);
+        a.rt = rt.handle().clone();
+        let ctx = a.ui_ctx.clone();
+        run(&mut a, 1, None);
+        a.stop(1);
+        a.after_stop
+            .push((1, Some((dir.path().join("b.zip"), true))));
+        let until = Instant::now() + Duration::from_secs(30);
+        while !a.after_stop.is_empty() {
+            assert!(Instant::now() < until, "never started over");
+            a.tick(&ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(a.flyout.is_open());
+        assert_eq!(ids(&mut a), [1]);
+        assert!(a.ui_ctx.take_ui_pass_request(egui::ViewportId::ROOT));
+    }
+
+    /// A queue starts no download that waits for its new name: not at its old one.
+    #[test]
+    fn a_queue_waits_for_the_new_name() {
+        for status in [Status::Error, Status::Stopped] {
+            let dir = tempfile::tempdir().unwrap();
+            let new = dir.path().join("b.zip");
+            let mut a = app(vec![item(1, status)]);
+            let ctx = a.ui_ctx.clone();
+            a.queues[0].items = vec![1];
+            a.queues[0].running = true;
+            a.after_stop.push((1, Some((new.clone(), false))));
+            a.tick(&ctx);
+            assert!(a.after_stop.is_empty() && a.shows.is_empty());
+            assert_eq!(a.item(1).unwrap().dest, new);
+            assert!(a.queues[0].running, "not done yet");
+            a.tick(&ctx);
+            assert_eq!(a.shows, [(1, Show::None)], "then it starts");
+        }
+    }
+
+    /// Stop's question goes with its download's run: it isn't back when it runs again.
+    #[test]
+    fn stops_question_ends_with_the_run() {
+        let mut a = app(vec![item(1, Status::Stopped)]);
+        let ctx = a.ui_ctx.clone();
+        run(&mut a, 1, Some(false));
+        a.flyout.open_from_tray();
+        a.flyout_event(Event::Command(1, views::RowCmd::Stop), &ctx);
+        windows_drawn(&mut a);
+        assert_eq!(a.flyout.asking(), Some(1));
+        let i = a.item(1).unwrap();
+        (i.live, i.status) = (None, Status::Error);
+        windows_drawn(&mut a);
+        assert_eq!(a.flyout.asking(), None, "Escape closes again");
+        run(&mut a, 1, Some(false));
+        assert!(a.flyout_view().rows[0].ask.is_none());
+    }
+
+    /// The taskbar button is red while any download is in error, one loaded at start too: full
+    /// when nothing runs, else as far as what runs.
+    #[test]
+    fn the_taskbar_turns_red_with_an_error() {
+        let mut a = app(vec![item(1, Status::Stopped), item(2, Status::Stopped)]);
+        assert_eq!(a.taskbar_shows(), TaskbarShows::Nothing);
+        assert_eq!(a.errors_hint(), None);
+        a.item(1).unwrap().status = Status::Error;
+        assert_eq!(a.taskbar_shows(), TaskbarShows::Error(1.0));
+        assert_eq!(a.errors_hint().as_deref(), Some("1 download has an error"));
+        run(&mut a, 2, None);
+        let i = a.item(2).unwrap();
+        (i.size, i.downloaded) = (Some(200), 50);
+        assert_eq!(a.taskbar_shows(), TaskbarShows::Error(0.25));
+        a.item(1).unwrap().status = Status::Stopped;
+        assert_eq!(a.taskbar_shows(), TaskbarShows::Progress(0.25));
+        a.hidden = false;
+        a.item(1).unwrap().status = Status::Error;
+        assert_eq!(a.errors_hint(), None, "its button says it");
+    }
+
+    /// `/show flyout:<state>`: each of its pictures, the user's downloads untouched and the main
+    /// window as it was; an unknown one does nothing.
+    #[test]
+    fn show_pictures_the_flyout() {
+        let ctx = egui::Context::default();
+        let titles = [
+            ("running", "3 downloading"),
+            ("finished", "1 complete, 2 downloading"),
+            ("failed", "1 error, 1 complete, 2 downloading, 1 stopped"),
+            ("stopped", "1 downloading, 1 stopped"),
+            ("sharing", "1 complete, 1 downloading"),
+            ("empty", "Downloads"),
+            ("cant-resume", "2 downloading"),
+            ("done-nomain", "1 complete"),
+            ("moved", "1 complete"),
+        ];
+        let mut a = app(vec![item(7, Status::Stopped)]);
+        a.show_named("flyout:other", &ctx);
+        assert!(!a.flyout.is_open());
+        for (name, title) in titles {
+            // As `grabbit /show` hands it over.
+            let cmd = ipc::Command {
+                show: Some(format!("flyout:{name}")),
+                ..Default::default()
+            };
+            a.handle_command(cmd, &ctx);
+            let v = a.flyout_view();
+            let states: Vec<State> = v.rows.iter().map(|r| r.state).collect();
+            assert_eq!(crate::flyout::title(&states), title, "{name}");
+            assert_eq!(
+                v.rows.iter().any(|r| r.ask.is_some()),
+                name == "cant-resume"
+            );
+            assert!(a.hidden, "{name}");
+            assert_eq!(windows_drawn(&mut a), ["Downloads"], "{name}");
+            for r in v.rows {
+                let cmd = crate::flyout::commands(r.state, r.main.as_ref())[0].0;
+                a.flyout_event(Event::Command(r.id, cmd), &ctx);
+            }
+            assert!(a.flyout.is_open(), "{name}: nothing in it runs");
+        }
+        a.flyout_event(Event::Close, &ctx);
+        assert!(!a.flyout.is_open() && ids(&mut a).is_empty());
     }
 }

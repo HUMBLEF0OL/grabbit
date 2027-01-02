@@ -62,6 +62,12 @@ Fork changes a later pick may conflict with (port those picks by hand, naming th
   `done_lines`, `Side`, `Under`, `spoken` and `paint_name` are gone. Gone as well:
   `Progress::queue` (the note says it), `model::Limit::after`, `dialogs::Opens::count`.
   `winui::join_buttons` is used again, by the split Open.
+- Plan 14f: `settings.show_progress` is `show_flyout` and `show_complete` is `notify_complete` (the
+  old keys are still read). Upstream 1041's window went with its `Edit...` (`Sub::Progress`,
+  `progress_dialog`, `/show options:progress`): the flyout's own check box is the setting.
+  `App::start` is a wrapper of `App::begin`, which has upstream's `start`; a fix to starting goes in
+  `begin`. `when_done`'s exit and turning off are in `App::leave`, after a notification had its
+  time. `win32::taskbar_progress` takes a `TaskbarShows`.
 
 | upstream | status | date | ref | upstream subject | note |
 |---|---|---|---|---|---|

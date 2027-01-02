@@ -34,8 +34,14 @@ pub const NEEDS: &[(&str, &str)] = &[
         "tb-add-torrent",
         "Menus: Open a .torrent file; a magnet link",
     ),
-    ("tb-resume", "Resume, Start sharing"),
-    ("tb-stop", "Stop, Stop sharing"),
+    (
+        "tb-resume",
+        "Resume, Start sharing; the downloads window over the tray",
+    ),
+    (
+        "tb-stop",
+        "Stop, Stop sharing; the downloads window over the tray",
+    ),
     ("tb-stop-all", "Toolbar: Stop all"),
     ("tb-delete", "Delete, Delete with files"),
     ("tb-delete-completed", "Toolbar: Delete completed"),
@@ -64,7 +70,10 @@ pub const NEEDS: &[(&str, &str)] = &[
         "cat-folder",
         "A folder (a category of your own, a torrent's folder)",
     ),
-    ("cat-folder-open", "Open folder; the details dock: Saved to"),
+    (
+        "cat-folder-open",
+        "Open folder; the downloads window over the tray; the details dock: Saved to",
+    ),
     (
         "misc-emblem-ok",
         "The check badge (Finished, a synchronized queue)",
@@ -97,7 +106,7 @@ pub const NEEDS: &[(&str, &str)] = &[
     ("ui-restore", "Title bar: Restore"),
     (
         "ui-close",
-        "Title bar: Close; the selection bar: Clear the selection; the details dock: Close details",
+        "Title bar: Close; the selection bar: Clear the selection; the details dock: Close details; the downloads window over the tray: Close",
     ),
 ];
 
@@ -116,11 +125,14 @@ pub const EXTRAS: &[(&str, &str)] = &[
     ("gx-search", "Find, Find next, Look up"),
     (
         "gx-refresh",
-        "Synchronization queue, Redownload, Retry, Refresh download address",
+        "Synchronization queue, Redownload, Retry, Refresh download address; the downloads window over the tray",
     ),
     ("gx-gauge", "Download limits, Speed Limiter"),
     ("gx-filter", "Find's search options"),
-    ("gx-external", "Open, Open in browser"),
+    (
+        "gx-external",
+        "Open, Open in browser; the downloads window over the tray",
+    ),
     ("gx-apps", "Open with..."),
     ("gx-edit", "Move/Rename, Edit queue"),
     ("gx-shield", "Verify checksum, Options: Proxy / SOCKS"),

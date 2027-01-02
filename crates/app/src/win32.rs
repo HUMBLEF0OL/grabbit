@@ -2331,6 +2331,17 @@ thread_local! {
     };
 }
 
+/// The message the shell sends a window when its taskbar button is made.
+fn taskbar_button_message() -> u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| {
+        let name: Vec<u16> = "TaskbarButtonCreated\0".encode_utf16().collect();
+        // SAFETY: a NUL-terminated string read during the call.
+        unsafe { RegisterWindowMessageW(name.as_ptr()) }
+    })
+}
+
 unsafe extern "system" fn main_minimize_proc(
     hwnd: HWND,
     msg: u32,
@@ -2341,6 +2352,23 @@ unsafe extern "system" fn main_minimize_proc(
 ) -> LRESULT {
     use windows_sys::Win32::UI::WindowsAndMessaging::WM_SYSCOMMAND;
     const SC_MINIMIZE: usize = 0xF020;
+    if msg == taskbar_button_message() {
+        // A new button (the window shown again, Explorer started again) shows nothing yet.
+        TASKBAR.with(|t| {
+            if let Ok(mut t) = t.try_borrow_mut()
+                && let Some(t) = t.as_mut()
+            {
+                t.shown = None;
+            }
+        });
+        MAIN_MINIMIZE.with(|m| {
+            if let Ok(m) = m.try_borrow()
+                && let Some(ctx) = &m.ctx
+            {
+                ctx.request_repaint();
+            }
+        });
+    }
     if msg == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_MINIMIZE {
         let caught = MAIN_MINIMIZE.with(|m| {
             let Ok(mut m) = m.try_borrow_mut() else {
@@ -2510,6 +2538,159 @@ pub fn tray_icon_tip(hwnd: isize, id: u32, tip: &str) -> bool {
     }
     // SAFETY: nid lives for the call; the shell only reads it.
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) != 0 }
+}
+
+/// What a notification ([`tray_balloon`]) is about: its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BalloonKind {
+    Info,
+    Error,
+}
+
+/// `text` in `slots`, cut to leave the NUL that ends it, never in the middle of a character.
+fn fill_wide(slots: &mut [u16], text: &str) {
+    let mut at = 0;
+    for c in text.chars() {
+        let mut units = [0; 2];
+        let units = c.encode_utf16(&mut units);
+        if at + units.len() >= slots.len() {
+            break;
+        }
+        slots[at..at + units.len()].copy_from_slice(units);
+        at += units.len();
+    }
+}
+
+/// A notification from icon `id` of `hwnd`: `title` (63 characters at most) over `text` (255).
+/// Windows shows it as its own notifications are (Focus and "Do not disturb" hold it back), without
+/// its sound: Grabbit plays its own (Options → Sounds). Waits for Explorer as [`tray_icon_ask`]
+/// does, so it too runs on the tray's watcher thread. False when the shell didn't take it. Its
+/// click comes back through [`on_balloon_click`].
+pub fn tray_balloon(hwnd: isize, id: u32, kind: BalloonKind, title: &str, text: &str) -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        NIF_INFO, NIIF_ERROR, NIIF_INFO, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIM_MODIFY,
+        NOTIFYICONDATAW, Shell_NotifyIconW,
+    };
+    let icon = match kind {
+        BalloonKind::Info => NIIF_INFO,
+        BalloonKind::Error => NIIF_ERROR,
+    };
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd as HWND,
+        uID: id,
+        uFlags: NIF_INFO,
+        dwInfoFlags: icon | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME,
+        // SAFETY: a plain C struct; all zero is its empty value.
+        ..unsafe { zeroed() }
+    };
+    fill_wide(&mut nid.szInfoTitle, title);
+    fill_wide(&mut nid.szInfo, text);
+    // SAFETY: nid lives for the call; the shell only reads it.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) != 0 }
+}
+
+/// The message the tray-icon crate has the shell send its hidden window (its
+/// `WM_USER_TRAYICON`). The crate never asks for `NOTIFYICON_VERSION_4`, so lParam is the event
+/// itself.
+const TRAY_CALLBACK: u32 = 6002;
+
+thread_local! {
+    static BALLOON_CLICK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+unsafe extern "system" fn tray_window_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    use windows_sys::Win32::UI::Shell::NIN_BALLOONUSERCLICK;
+    if msg == TRAY_CALLBACK && lparam as u32 == NIN_BALLOONUSERCLICK {
+        BALLOON_CLICK.with(|f| {
+            if let Ok(f) = f.try_borrow()
+                && let Some(f) = f.as_ref()
+            {
+                f();
+            }
+        });
+        return 0;
+    }
+    // SAFETY: the message goes on as it came.
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+/// `clicked` runs, on this thread, when the user clicks a notification ([`tray_balloon`]) of the
+/// tray's hidden window `hwnd` (made on this thread). The crate passes that event by.
+pub fn on_balloon_click(hwnd: isize, clicked: impl Fn() + 'static) {
+    BALLOON_CLICK.with(|f| *f.borrow_mut() = Some(Box::new(clicked)));
+    // SAFETY: our own window, on its thread; the proc lives as long as the program.
+    unsafe { SetWindowSubclass(hwnd as HWND, Some(tray_window_proc), 0x7a2, 0) };
+}
+
+#[cfg(test)]
+mod balloon_tests {
+    use super::*;
+
+    /// A notification's text is cut to its room, its last unit NUL, a character of two units
+    /// whole or gone.
+    #[test]
+    fn a_long_text_is_cut_between_characters() {
+        let mut slots = [0xffff_u16; 5];
+        slots.fill(0);
+        fill_wide(&mut slots, "abcdef");
+        assert_eq!(slots, [97, 98, 99, 100, 0]);
+        let mut slots = [0u16; 5];
+        fill_wide(&mut slots, "abc\u{1F600}");
+        assert_eq!(slots, [97, 98, 99, 0, 0], "no half of a pair");
+        let mut slots = [0u16; 5];
+        fill_wide(&mut slots, "ab\u{1F600}");
+        assert_eq!(slots[4], 0);
+        assert_eq!(String::from_utf16(&slots[..4]).unwrap(), "ab\u{1F600}");
+    }
+
+    /// Only the click of a notification, in the crate's own message, is the notification's.
+    #[test]
+    fn only_a_notifications_click_is_heard() {
+        use windows_sys::Win32::UI::Shell::{NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SendMessageW,
+        };
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        // SAFETY: a hidden window of the system's STATIC class on this thread, destroyed below.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                1,
+                1,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        let heard = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = heard.clone();
+        on_balloon_click(hwnd as isize, move || count.set(count.get() + 1));
+        // SAFETY: our own window, destroyed after.
+        unsafe {
+            SendMessageW(hwnd, TRAY_CALLBACK, 2, NIN_BALLOONTIMEOUT as isize);
+            SendMessageW(hwnd, TRAY_CALLBACK + 1, 2, NIN_BALLOONUSERCLICK as isize);
+            assert_eq!(heard.get(), 0);
+            SendMessageW(hwnd, TRAY_CALLBACK, 2, NIN_BALLOONUSERCLICK as isize);
+            assert_eq!(heard.get(), 1);
+            DestroyWindow(hwnd);
+        }
+    }
 }
 
 /// Whether the window in front (the foreground window, which takes the keyboard) is another
@@ -4223,25 +4404,67 @@ struct TaskbarVtbl {
 /// The taskbar object (created on first use on the UI thread) and the last value shown.
 struct Taskbar {
     obj: *mut *const TaskbarVtbl,
-    shown: Option<Option<u32>>,
+    shown: Option<(u32, u32)>,
+}
+
+/// What the main window's taskbar button shows over its icon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TaskbarShows {
+    Nothing,
+    /// The green bar, this far (0 to 1).
+    Progress(f64),
+    /// The red one: a download failed.
+    Error(f64),
+}
+
+impl TaskbarShows {
+    /// The shell's state flag (`TBPF_*`) and how far, in thousandths: what it was last told.
+    fn told(self) -> (u32, u32) {
+        const TBPF_NOPROGRESS: u32 = 0;
+        const TBPF_NORMAL: u32 = 2;
+        const TBPF_ERROR: u32 = 4;
+        let of = |p: f64| (p.clamp(0.0, 1.0) * 1000.0).round() as u32;
+        match self {
+            TaskbarShows::Nothing => (TBPF_NOPROGRESS, 0),
+            TaskbarShows::Progress(p) => (TBPF_NORMAL, of(p)),
+            TaskbarShows::Error(p) => (TBPF_ERROR, of(p)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod taskbar_tests {
+    use super::*;
+
+    /// The state is part of what the shell was last told: the same bar turning red is a change,
+    /// less than a thousandth further isn't.
+    #[test]
+    fn a_change_of_state_alone_is_told() {
+        use TaskbarShows::{Error, Nothing, Progress};
+        assert_eq!(Nothing.told(), (0, 0));
+        assert_eq!(Progress(0.5).told(), (2, 500));
+        assert_eq!(Error(0.5).told(), (4, 500));
+        assert_eq!(Error(1.0).told(), (4, 1000));
+        assert_ne!(Progress(0.0).told(), Nothing.told());
+        assert_eq!(Progress(0.5).told(), Progress(0.500_1).told());
+        assert_eq!(Progress(7.0).told(), (2, 1000));
+    }
 }
 
 thread_local! {
     static TASKBAR: std::cell::RefCell<Option<Taskbar>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The window's taskbar button shows `progress` (0..=1, the green bar), or nothing (None).
-/// Only changes (in 1/1000 steps) reach the shell.
-pub fn taskbar_progress(title: &str, progress: Option<f64>) {
+/// The window's taskbar button shows `shows`. Only changes (of state, or in 1/1000 steps) reach
+/// the shell.
+pub fn taskbar_progress(title: &str, shows: TaskbarShows) {
     use windows_sys::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     };
     use windows_sys::core::GUID;
     const CLSID_TASKBARLIST: GUID = GUID::from_u128(0x56fdf344_fd6d_11d0_958a_006097c9a090);
     const IID_ITASKBARLIST3: GUID = GUID::from_u128(0xea1afb91_9e28_4b86_90e9_9e9f8a5eefaf);
-    const TBPF_NOPROGRESS: u32 = 0;
-    const TBPF_NORMAL: u32 = 2;
-    let value = progress.map(|p| (p.clamp(0.0, 1.0) * 1000.0).round() as u32);
+    let told = shows.told();
     TASKBAR.with(|cell| {
         let mut slot = cell.borrow_mut();
         if slot.is_none() {
@@ -4269,7 +4492,7 @@ pub fn taskbar_progress(title: &str, progress: Option<f64>) {
             }
         }
         let Some(tb) = slot.as_mut() else { return };
-        if tb.shown == Some(value) {
+        if tb.shown == Some(told) {
             return;
         }
         let Some(hwnd) = find_own_window(title) else {
@@ -4279,17 +4502,12 @@ pub fn taskbar_progress(title: &str, progress: Option<f64>) {
         // thread); the calls match the vtable above.
         unsafe {
             let this = tb.obj as *mut c_void;
-            match value {
-                Some(v) => {
-                    ((**tb.obj).set_progress_state)(this, hwnd, TBPF_NORMAL);
-                    ((**tb.obj).set_progress_value)(this, hwnd, u64::from(v), 1000);
-                }
-                None => {
-                    ((**tb.obj).set_progress_state)(this, hwnd, TBPF_NOPROGRESS);
-                }
+            ((**tb.obj).set_progress_state)(this, hwnd, told.0);
+            if shows != TaskbarShows::Nothing {
+                ((**tb.obj).set_progress_value)(this, hwnd, u64::from(told.1), 1000);
             }
         }
-        tb.shown = Some(value);
+        tb.shown = Some(told);
     });
 }
 

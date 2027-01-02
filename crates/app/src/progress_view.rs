@@ -118,9 +118,8 @@ fn rows_h(n: usize) -> f32 {
 
 /// When done (plan 13b): one list for every download, torrents too.
 pub const WHEN_DONE: [&str; 6] = [
-    // ponytail: does nothing until plan 14f renames it Notify me (no release between).
-    // i18n: a download's When done list: show that the download finished
-    crate::i18n::mark("Show the Done window"),
+    // i18n: a download's When done list: a Windows notification says that the download finished
+    crate::i18n::mark("Notify me"),
     // i18n: a download's When done list: nothing happens when the download finishes
     crate::i18n::mark("Do nothing"),
     // i18n: a download's When done list: Grabbit closes when the download finishes
@@ -130,10 +129,16 @@ pub const WHEN_DONE: [&str; 6] = [
     TurnOff::LABELS[2],
 ];
 
-/// When done's choice for a download without one chosen by hand: the first when Options show that
-/// downloads complete, else nothing.
-pub fn when_done_index(show_complete: bool) -> usize {
-    if show_complete { 0 } else { 1 }
+/// When done's choice for a download without one chosen by hand: Notify me when Options'
+/// "Notify me when a download completes" is on, else nothing.
+pub fn when_done_index(notify_complete: bool) -> usize {
+    if notify_complete { 0 } else { 1 }
+}
+
+/// Whether a download that finishes with When done's `choice` is notified: all but Do nothing
+/// (the system actions notify first).
+pub fn when_done_notifies(choice: usize) -> bool {
+    choice != 1
 }
 
 /// What the app does for When done's `choice` (exit, or shut down, sleep or hibernate, `force`
@@ -2962,7 +2967,11 @@ mod tests {
         }
         assert_eq!(WHEN_DONE.len(), 6);
         assert_eq!(WHEN_DONE[3..], TurnOff::LABELS);
-        // Not chosen by hand: Options' "Show download complete dialog".
+        assert_eq!(WHEN_DONE[0], "Notify me");
+        // Only Do nothing says nothing.
+        let quiet: Vec<usize> = (0..6).filter(|i| !when_done_notifies(*i)).collect();
+        assert_eq!(quiet, [1]);
+        // Not chosen by hand: Options' "Notify me when a download completes".
         assert_eq!((when_done_index(true), when_done_index(false)), (0, 1));
     }
 

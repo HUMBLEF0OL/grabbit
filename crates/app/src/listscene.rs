@@ -602,6 +602,80 @@ impl Scene {
     }
 }
 
+/// The flyout's made-up downloads (`/show flyout:<state>`, plan 14f), in start order.
+pub struct FlyoutScene {
+    pub items: Vec<Item>,
+    now: Vec<(u64, Now)>,
+    main: Vec<(u64, crate::views::MainFile)>,
+    /// Downloads waiting in the main queue.
+    pub waiting: usize,
+}
+
+impl FlyoutScene {
+    /// The scene of a state by its name, and the download whose Stop asks in it.
+    pub fn named(name: &str) -> Option<(FlyoutScene, Option<u64>)> {
+        let states: &[Docked] = match name {
+            "running" => &[Docked::Running, Docked::Video, Docked::Torrent],
+            "finished" => &[Docked::Running, Docked::Done, Docked::Video],
+            "failed" => &[
+                Docked::Running,
+                Docked::Done,
+                Docked::Expired,
+                Docked::Video,
+                Docked::Stopped,
+            ],
+            "stopped" => &[Docked::Stopped, Docked::Running],
+            "sharing" => &[Docked::Sharing, Docked::Running],
+            "empty" => &[],
+            "cant-resume" => &[Docked::CantResume, Docked::Running],
+            "done-nomain" => &[Docked::DoneNoMain],
+            "moved" => &[Docked::Moved],
+            _ => return None,
+        };
+        let kept = Kept {
+            view: View::All,
+            kind: TypeFilter::All,
+            show_finished: true,
+            sort: ListSort::default(),
+            density: Density::default(),
+            columns: ListColumns::default(),
+            find: String::new(),
+            selection: Default::default(),
+            scroll: 0.0,
+            dock: None,
+            dock_tab: crate::progress::dock::Tab::Info,
+            size: None,
+            maximized: false,
+        };
+        let mut scene = Scene::new(Board::Empty, kept);
+        let (mut main, mut asks) = (Vec::new(), None);
+        for state in states {
+            let id = scene.add_docked(*state);
+            if *state == Docked::CantResume {
+                asks = Some(id);
+            }
+            let look = scene.docked.take();
+            main.extend(look.and_then(|d| d.main).map(|m| (id, m)));
+        }
+        let waiting = if states.is_empty() { 0 } else { 2 };
+        let scene = FlyoutScene {
+            items: scene.items,
+            now: scene.now,
+            main,
+            waiting,
+        };
+        Some((scene, asks))
+    }
+
+    pub fn now(&self, id: u64) -> Option<Now> {
+        self.now.iter().find(|(i, _)| *i == id).map(|(_, n)| *n)
+    }
+
+    pub fn main(&self, id: u64) -> Option<&crate::views::MainFile> {
+        self.main.iter().find(|(i, _)| *i == id).map(|(_, m)| m)
+    }
+}
+
 /// An engine's view of `it` in `state`: eight parts, each as far as the whole, a connection
 /// each.
 fn snapshot(it: &Item, state: mdm_engine::download::State) -> mdm_engine::Snapshot {

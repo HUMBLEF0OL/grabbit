@@ -43,7 +43,7 @@ Click the torrent in the list to open its details. Its strip is the torrent's ma
 
 These three are filled while the torrent runs, and once it has finished for as long as it is shared; **Info** always is.
 
-A torrent's **Limit** row has **Down**, its download limit, and **Up**, a limit on what it sends. The upload limit is kept with the torrent: it applies again whenever the torrent runs or shares. A torrent can't be held under 16 KB/s either way. Beside **Show the Done window** and **Do nothing**, **When done** says **Then keeps sharing** when **Keep sharing torrents after they finish** is on.
+A torrent's **Limit** row has **Down**, its download limit, and **Up**, a limit on what it sends. The upload limit is kept with the torrent: it applies again whenever the torrent runs or shares. A torrent can't be held under 16 KB/s either way. Beside **Notify me** and **Do nothing**, **When done** says **Then keeps sharing** when **Keep sharing torrents after they finish** is on.
 
 ## Torrent commands
 

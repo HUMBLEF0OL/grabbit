@@ -77,9 +77,10 @@ pub struct Settings {
     /// Beyond IDM (issue #12): "Allow more than 32 connections" raises the ceiling of that
     /// number and of the exceptions from `MAX_CONNECTIONS` to `MAX_CONNECTIONS_UNLOCKED`.
     pub many_connections: bool,
-    /// "Show download complete dialog" (Options → Downloads): When done's default. The window went
-    /// (plan 14d); plan 14f makes it the notification's.
-    pub show_complete: bool,
+    /// "Notify me when a download completes" (Options → Downloads): When done's default, Notify me
+    /// or Do nothing. Saved as `show_complete` (the Done window's) before plan 14f.
+    #[serde(alias = "show_complete")]
+    pub notify_complete: bool,
     /// Ask before deleting downloads ("Don't show this dialog again" clears it). Off, Delete only
     /// takes downloads off the list: deleting files from the disk always asks (upstream #1563).
     ///
@@ -187,10 +188,11 @@ pub struct Settings {
     pub mark_downloads: bool,
     /// Downloads.
     pub show_start_dialog: bool,
-    /// Downloads → Customize "Download progress" dialog → Edit... (upstream 1041):
-    /// whether a start while the main window is hidden in the tray is shown. The window went (plan
-    /// 14d); plan 14f makes it the flyout's.
-    pub show_progress: bool,
+    /// The flyout's "Show this when a download starts": whether it opens by itself on a start while
+    /// the main window is hidden in the tray. Saved as `show_progress` (the progress window's,
+    /// upstream 1041) before plan 14f.
+    #[serde(alias = "show_progress")]
+    pub show_flyout: bool,
     pub only_add_to_queue: bool,
     /// Start downloading while Download File Info is open (app.rs `start_early`). Off by default
     /// since 1.0.1: nothing starts before the dialog's answer. Saved under a key of its own:
@@ -395,7 +397,7 @@ impl Default for Settings {
             global_only_active: false,
             max_connections: 8,
             many_connections: false,
-            show_complete: true,
+            notify_complete: true,
             confirm_delete: true,
             window: None,
             window_maximized: false,
@@ -440,7 +442,7 @@ impl Default for Settings {
             set_creation_date: false,
             mark_downloads: true,
             show_start_dialog: true,
-            show_progress: true,
+            show_flyout: true,
             only_add_to_queue: false,
             start_immediately: false,
             queue_panel_later: true,
@@ -1173,6 +1175,19 @@ mod tests {
         assert_eq!(s, before);
         s.set_category_dir(crate::model::Category::Custom(7), Some(r"E:\Lib".into()));
         assert_eq!(s.custom_categories[0].folder.as_deref(), Some(r"E:\Lib"));
+    }
+
+    /// Plan 14f: both on at first; the choices made for the windows they took the place of stay.
+    #[test]
+    fn the_flyout_and_the_notification_keep_the_old_choices() {
+        let read = |json| -> crate::settings::Settings { serde_json::from_value(json).unwrap() };
+        let s = read(serde_json::json!({}));
+        assert!(s.show_flyout && s.notify_complete);
+        let s = read(serde_json::json!({ "show_progress": false, "show_complete": false }));
+        assert!(!s.show_flyout && !s.notify_complete);
+        let saved = serde_json::to_value(&s).unwrap();
+        assert!(saved.get("show_progress").is_none() && saved.get("show_complete").is_none());
+        assert_eq!(saved["show_flyout"], false);
     }
 
     /// Upstream issue 668: the User-Agent for links added by hand is the default browser's unless

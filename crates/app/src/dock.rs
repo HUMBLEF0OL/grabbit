@@ -384,7 +384,7 @@ fn laid_out(
 }
 
 /// "<command> <name>": a header button's name for screen readers.
-fn named(command: &str, name: &str) -> String {
+pub(crate) fn named(command: &str, name: &str) -> String {
     crate::i18n::fmt(
         // i18n: a button of a download's details, for screen readers: {command} what it does ("Resume", "More ways to open"), {name} the download
         crate::i18n::t("{command} {name}"),
@@ -400,7 +400,7 @@ pub(crate) fn region_id() -> egui::Id {
     egui::Id::unique("details-dock")
 }
 
-fn say_name(resp: &Response, name: String) {
+pub(crate) fn say_name(resp: &Response, name: String) {
     resp.ctx
         .accesskit_node_builder(resp.id, |n| n.set_label(name));
 }

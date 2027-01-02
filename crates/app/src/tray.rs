@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 mod watch;
 
-pub use watch::Icon;
+pub use watch::{Balloon, Icon};
 
 use tray_icon::menu::{
     CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
@@ -33,6 +33,10 @@ pub enum TrayCmd {
     Exit,
     /// "Downloads in progress" → a download: its details in the main window, shown again (#63).
     ShowDownload(u64),
+    /// "Downloads": the flyout, with the keys (plan 14f).
+    Downloads,
+    /// A notification was clicked: the details of the download it told of.
+    Notification,
 }
 
 /// What closing the main window does.
@@ -142,6 +146,8 @@ impl Tray {
         let mark = crate::i18n::mark;
         add(&menu, mark("Add new download..."), TrayCmd::AddUrl);
         add(&menu, mark("Add batch download..."), TrayCmd::Batch);
+        // i18n: tray menu: opens the small window of the downloads now running, over the tray
+        add(&menu, mark("Downloads"), TrayCmd::Downloads);
         // i18n: tray menu: a submenu of the downloads now running; choosing one shows its details in the main window
         let downloads_label = mark("Downloads in progress");
         let downloads = Submenu::new(crate::i18n::t(downloads_label), false);
@@ -227,6 +233,12 @@ impl Tray {
                 icon_ctx.request_repaint();
             }
         }));
+        let (click_tx, click_ctx) = wake(&tx, ctx);
+        crate::win32::on_balloon_click(tray.window_handle() as isize, move || {
+            crate::crash::asked();
+            let _ = click_tx.send(TrayCmd::Notification);
+            click_ctx.request_repaint();
+        });
         let (menu_tx, menu_ctx) = wake(&tx, ctx);
         let download_ids: Arc<Mutex<Vec<(MenuId, u64)>>> = Arc::default();
         let ids = download_ids.clone();
@@ -277,6 +289,24 @@ impl Tray {
             self.start_queue.set_enabled(!running);
             self.stop_queue.set_enabled(running);
         }
+    }
+
+    /// Show a notification from the icon. False when the shell doesn't hold the icon, as it last
+    /// said: no notification then (a place alone doesn't tell the icon's id).
+    pub fn notify(&self, balloon: Balloon) -> bool {
+        let held = matches!(
+            self.seen().map(|s| s.shell),
+            Some(watch::Shell::Answered { held: true, .. })
+        );
+        if held {
+            self.watch.balloon(balloon);
+        }
+        held
+    }
+
+    /// The download of the last notification shown.
+    pub fn notified(&self) -> Option<u64> {
+        self.watch.last_balloon()
     }
 
     /// The icon's tip: the app's name, and while downloads run how many and how fast.
@@ -364,16 +394,38 @@ impl watch::Port for WindowsShell {
         self.id
             .is_some_and(|id| crate::win32::tray_icon_tip(self.hwnd, id, tip))
     }
+
+    fn balloon(&mut self, b: &Balloon) -> bool {
+        // The shell draws it: without isolates, as the tip.
+        let (title, text) = (
+            crate::i18n::os_text(&b.title),
+            crate::i18n::os_text(&b.text),
+        );
+        self.id
+            .is_some_and(|id| crate::win32::tray_balloon(self.hwnd, id, b.kind, &title, &text))
+    }
 }
 
-/// A download's name as the tray menu shows it: at most MENU_NAME_MAX characters, the rest "…";
-/// "&" doubled, which menus would read as a shortcut mark.
+/// A download's name as the tray menu shows it: "&" doubled, which menus would read as a
+/// shortcut mark.
 fn short(name: &str) -> String {
-    let mut s: String = name.chars().take(MENU_NAME_MAX).collect();
-    if name.chars().count() > MENU_NAME_MAX {
+    clipped(name, MENU_NAME_MAX).replace('&', "&&")
+}
+
+/// `text`'s first `max` characters, the rest "…".
+fn clipped(text: &str, max: usize) -> String {
+    let mut s: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
         s.push('…');
     }
-    s.replace('&', "&&")
+    s
+}
+
+/// A failed download's notification: its name, short enough to leave the reason its room in the
+/// 255 characters the shell takes, then the reason.
+pub fn failure_text(name: &str, why: &str) -> String {
+    let name = crate::i18n::isolate(&clipped(name, MENU_NAME_MAX));
+    format!("{name}\n{}", clipped(why, 200))
 }
 
 /// The icon's picture: the app icon's ([`crate::app_picture`]), square. Never an empty one
@@ -389,6 +441,17 @@ fn picture() -> Result<tray_icon::Icon, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name as long as the engine makes them leaves a failure's reason whole.
+    #[test]
+    fn a_long_name_leaves_the_reason_its_room() {
+        let why = "the server answered 403 Forbidden. ".repeat(5);
+        let text = failure_text(&"n".repeat(230), &why);
+        assert!(text.ends_with(&why) && text.contains("n…"));
+        assert!(text.encode_utf16().count() <= 255);
+        let text = failure_text("a.zip", &"w".repeat(900));
+        assert!(text.ends_with("w…") && text.encode_utf16().count() <= 255);
+    }
 
     /// The close decision (upstream issues 750, 718, 754 and 545): an icon the shell says is
     /// there, or no answer at all, hides the window; only the shell saying the icon is gone
