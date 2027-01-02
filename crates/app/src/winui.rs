@@ -4302,6 +4302,11 @@ pub fn form_label(p: &Painter, o: Pos2, x: f32, top: f32, h: f32, label: &str, e
     );
 }
 
+/// Grabbit's mark in `rc` (on screen, 16 points): the main window's title bar, the flyout's header.
+pub fn app_mark(ui: &Ui, rc: Rect) {
+    egui::Image::new(egui::include_image!("../assets/icons/app/mdm-32.png")).paint_at(ui, rc);
+}
+
 /// A hairline across English `x`..`x + w` at `y` (window-relative to `o`): what groups a
 /// form's rows where a group box was.
 pub fn rule(p: &Painter, o: Pos2, x: f32, y: f32, w: f32) {
@@ -6591,8 +6596,7 @@ pub mod caption {
             pos2(rect.left() + 12.0, (mid - 8.0).round()),
             vec2(16.0, 16.0),
         );
-        egui::Image::new(egui::include_image!("../assets/icons/app/mdm-32.png"))
-            .paint_at(ui, super::rect(icon));
+        super::app_mark(ui, super::rect(icon));
         let font = FontId::new(segoe().size, egui::FontFamily::Name("geist-medium".into()));
         let x = icon.right() + 10.0;
         let room = (buttons_start - x - reserve).max(0.0);

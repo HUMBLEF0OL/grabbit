@@ -1,6 +1,6 @@
 ﻿# Plan 14 progress
 
-Status of `14-download-list.md`, as of 2027-01-01. Goal set for this round: section A of "How to
+Status of `14-download-list.md`, as of 2027-01-02. Goal set for this round: section A of "How to
 build it" (batch A: 14a, 14b, 14c).
 
 | Part | Status | Where |
@@ -11,7 +11,7 @@ build it" (batch A: 14a, 14b, 14c).
 | 14d The progress and Done windows retired | Done: checks pass, audit approved in round 10; merged into `dev` (`50d194397`), its pictures not taken | `ui/14d-windows-retired`, on `5993835de` |
 | 14e The dock's look | Done: checks pass, audit approved in round 11; committed on `dev` (`925e38493`), its PR pictures not taken | `ui/14e-dock-look`, on `c970ddc33` |
 | 14f Flyout, notifications, taskbar, When done | Done: checks pass, audit approved in round 13; committed on `dev` without a PR, its pictures not taken | `ui/14f-flyout`, on `925e38493` |
-| 14g The flyout's look | Not started | |
+| 14g The flyout's look | Done, audited (4 rounds, approved); not merged | `ui/14g-flyout-look`, on `f03535d95` |
 
 ## 14a, bullet by bullet
 
@@ -333,7 +333,7 @@ Laid down by file, each site by name, then done in this order.
 | `gx-grip` redescribed | `themeicons.rs` | Done |
 | A log line when a download completes | `app.rs`, `tests/minimized_clock.rs` | Done ("download complete: <id>") |
 | Shot scripts | `docs-shots.ps1`, `baseline.ps1`, `shots.toml`, `showcase.ps1`, `upd-win.ps1`, `docs-shots.yml` | Done; they take the dock's scenes |
-| Ledger, ROADMAP, CHANGELOG, PLAN.md, help pages' text | | Done; the pages' pictures and captions stay until 14g, as planned |
+| Ledger, ROADMAP, CHANGELOG, PLAN.md, help pages' text | | Done; the pages' pictures and captions came with 14g, as planned |
 
 Beyond the plan:
 
@@ -572,6 +572,62 @@ Checks on the approved code (2027-01-02): fmt, clippy on the workspace, every cr
 851), the extension's 86 checks; every `/show flyout:` picture looked at, light and dark. Not tried:
 a real notification and the taskbar button's colour on a desktop.
 
+## 14g, bullet by bullet
+
+Laid down from the canvas' source (`Flyout.dc.html`, with `FlyoutDone` and `FlyoutError`, which
+are its other states) and the plan's 14g section and "The flyout".
+
+| Plan bullet | Where | Status |
+| --- | --- | --- |
+| The panel: 384 wide, the window's ground, rounded and edged by Windows 11, a hairline before it | `flyout::draw` | Done |
+| The header, 48 high: Grabbit's mark, the title (13.5, semibold), the rate in figures, a quiet Close | `flyout::draw`, `winui::app_mark` | Done |
+| Rows 54 high, a failed one 81 with its command on a line of its own; the glyph, the name (medium, a finished one regular and quieter), its line at 12.5; the row's wash under the pointer | `flyout::{lay, draw_row}` | Done |
+| Commands without a face: Stop, Resume and Open folder as icons, Open and an error's named in the accent | `flyout::commands`, `progress_view::icon_button_as`, `ButtonKind::QuietAccent` | Done |
+| Finished, sharing and error rows highlighted | `flyout::on_card`, `winui::card` | Done |
+| The can't-resume question inside the flyout, as the list's (a filled Keep downloading, Stop anyway) | `flyout::draw_row` | Done |
+| The empty state, the scrolling rows, the footer (75 high: what waits, Open the list, the check box) | `flyout::draw` | Done |
+| Above the tray's corner of the screen it is on | `win32::taskbar`, `flyout::{tray_area, docked, beside, corner}` | Done |
+| Accessibility: the names as 14f gave them, told of the same controls | `flyout.rs` | Done |
+| Docs: the pages and pictures that showed the progress window, the Done window or the old list | `docs/`, `README.md`, `tools/shots/shots.toml` | Done |
+| Tests: the corner for each side of the taskbar, one that hides by itself, the rows' heights and cards | `flyout.rs` | Done |
+
+Chosen where the plan left it open: Resume is an icon as Stop is, which it takes the place of; the
+row whose Stop asks is on a card too; two cards in a row are 4 apart; the colours are the theme's
+own (the window's ground and `panel` for a card), no new ones; a taskbar that hides by itself is
+left its room.
+
+Known differences from the boards: Windows' corners (8) in place of 14, and its shadow; an error's
+reason wraps in place of ending in "..."; Stop is the app's own icon (two bars); the check box is
+the one every window has, in the text's ink; a title of all four counts is cut beside the rate
+(whole under the pointer and to screen readers); the taskbar button is Windows' own.
+
+## Audit of 14g
+
+Done as 14f's.
+
+Round 1: changes requested, 2 to fix and 2 small ones, all fixed. To fix: a line of an error's
+reason as wide as the room was cut with "..." in the middle of the sentence; a taskbar that hides
+by itself at an edge two screens share put the flyout on the wrong one. The rest: the icon commands
+showed nothing under the pointer on a row lit by it; on Windows 10 the scroll bar covered the
+window's edge.
+
+Round 2: 1 small one, fixed: while a taskbar at an edge two screens share slid in or out, the
+flyout could go to the other screen and stay there.
+
+Round 3: 1 small one, fixed: a comment in the shot list. Its remark on what stays of a hidden taskbar
+was taken up too: 1 to 4 pixels count, not exactly 2.
+
+Round 4: approved, no findings.
+
+On the approved code: clippy and fmt clean; the app's 855 unit tests and its two kinds of run test,
+and every other crate's tests, one crate at a time (`fake_ytdlp`, 7 minutes
+long, failed twice at low priority in a live recording's timed wait and passed at normal priority;
+nothing it is built from changed); the extension's 86 checks,
+the upstream sync's and the rename's; the shot list's check names only the four website pictures
+kept for its own PR. The nine scenes were pictured light and dark, and some at 150 % and 200 %.
+Not tried: the flyout over a real notification area (a taskbar at each side, one that hides, two
+screens), Windows 10, a person's pass with the keyboard and a screen reader.
+
 ## Differences from the plan's process
 
 - One branch (`docs/14-plan`) instead of `ui/14a-list-model` in its own worktree; no
@@ -580,8 +636,6 @@ a real notification and the taskbar button's colour on a desktop.
 
 ## Next steps
 
-1. 14g, the rest of batch C.
-2. One integration build for each batch: workspace tests, clippy, fmt, extension tests.
-3. External audit (the `claude` CLI is installed) on each part's diff; fix all findings in one
-   pass; one verification build.
-4. Screenshots light and dark, before and after; PRs per part.
+1. The PRs' screenshots, light and dark, before and after.
+2. The website's pages and pictures (their own PR, as the plan says); they still use the help
+   pictures `list-categories` and `category-properties`, which nothing else does.

@@ -69,9 +69,9 @@ When Grabbit takes a download, the browser's own copy is cancelled and removed f
 
 1. ![Download file info in Grabbit for a file clicked in the browser](images/help/catch-file-info.webp)
    *Click a download link in the browser: Download file info opens in Grabbit.*
-2. ![The progress window of a download coming in over several connections](images/help/catch-progress.webp)
-   *Download now: the progress window shows it coming in.*
-3. ![The Done window, with Open and its arrow, Open folder and Close](images/help/catch-complete.webp)
+2. ![A download's details under the list as it comes in over several connections](images/help/catch-progress.webp)
+   *Download now: its details under the list show it coming in.*
+3. ![A finished download's details under the list, with Open and its arrow](images/help/catch-complete.webp)
    *Done: Open the file, or Open folder.*
 
 Downloads from a private window use that window's cookies, never the normal ones, and aren't kept in Grabbit's list after it closes.

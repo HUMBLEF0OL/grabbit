@@ -20,9 +20,9 @@ From a copied link to an opened file in a minute or two.
    *Add: Grabbit puts the address you copied in the box (paste it there if it isn't). Click Download 1.*
 2. ![Download file info with the file's name, size and folder](images/help/first-file-info.webp)
    *Check the folder, then Download now.*
-3. ![The progress window: how far it is, the time left, a strip of the file's parts and the speed](images/help/first-progress.webp)
-   *The progress window shows it coming in.*
-4. ![The Done window with Open and Open folder](images/help/first-complete.webp)
+3. ![A download's details under the list: how far it is, the time left, a strip of the file's parts and the speed](images/help/first-progress.webp)
+   *Its details under the list show it coming in.*
+4. ![A finished download's details under the list, with Open and its folder](images/help/first-complete.webp)
    *Done: Open the file, or Open folder.*
 
 The download stays in the list under **Finished**. To get rid of the entry later, select it and press **Delete**; tick **Also move the file to the Recycle Bin** only if you want the file gone too.

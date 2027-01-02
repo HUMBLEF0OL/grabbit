@@ -898,7 +898,7 @@ pub fn thin_frame(title: &str, client: [f32; 2], scale: f32) -> Option<isize> {
 /// #802). Windows 11 colours the sizing frame's strip above its title bar ([`caption_colour`]);
 /// Windows 10 can't (DWMWA_CAPTION_COLOR is Windows 11's), so there the strip, 7 px at 100 %, keeps
 /// the system's title bar colour (white, the accent colour, or black in dark mode).
-fn windows_11() -> bool {
+pub fn windows_11() -> bool {
     use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -4283,6 +4283,21 @@ pub fn screens() -> Vec<([i32; 4], [i32; 4])> {
     // The primary first (a stable sort keeps the others' order).
     found.sort_by_key(|(primary, ..)| !primary);
     found.into_iter().map(|(_, r, w)| (r, w)).collect()
+}
+
+/// The taskbar with the notification area: its rect in screen pixels (mostly off its screen while
+/// it hides by itself). None without one (Explorer isn't running).
+pub fn taskbar() -> Option<[i32; 4]> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect};
+    let class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+    // SAFETY: a NUL-ended class name and no title; then a plain query about that window, which
+    // sends it no message, into a writable local.
+    unsafe {
+        let bar = FindWindowW(class.as_ptr(), std::ptr::null());
+        let mut r: RECT = zeroed();
+        (!bar.is_null() && GetWindowRect(bar, &mut r) != 0)
+            .then_some([r.left, r.top, r.right, r.bottom])
+    }
 }
 
 /// Our window titled `title`: its rect in screen pixels ([left, top, right, bottom]) and

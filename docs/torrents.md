@@ -18,10 +18,10 @@ Grabbit downloads BitTorrent files from magnet links and `.torrent` files. Torre
 
 1. ![Add torrent with a torrent's files as a folder tree, the folder they go to, and Download now](images/help/torrent-add.webp)
    *Untick what you don't want, then Download now.*
-2. ![A torrent's progress window: how far it is, with its pieces lit in the strip](images/help/torrent-files.webp)
-   *Its progress window: the pieces it has light up in the strip.*
-3. ![A torrent's progress window with its details: its pieces, peers and limits, and its files](images/help/torrent-pieces.webp)
-   *Show details: the torrent's numbers, its files, peers and trackers.*
+2. ![A torrent's details under the list: how far it is, with its pieces lit in the strip](images/help/torrent-files.webp)
+   *Its details: the pieces it has light up in the strip.*
+3. ![A torrent's details with the Peers tab open: who its pieces come from](images/help/torrent-pieces.webp)
+   *The tabs beside it: the torrent's numbers, its files, peers and trackers.*
 
 You can also paste a magnet link into the paste bar (its button says **Add torrent**), drop a magnet link or a `.torrent` file on the main window, or drop a magnet link or a `.torrent` file on the drop target (**Tasks → Show drop target**). If a torrent is already in the list, Grabbit says so instead of adding it twice.
 

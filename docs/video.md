@@ -17,8 +17,8 @@ Any other page address that turns out to be a web page, not a file, is offered t
    *Paste the page's address and click Look up.*
 2. ![The video window after Look up: the qualities with their sizes, Save to, File name and Subtitles](images/help/video-qualities.webp)
    *Pick a quality, then Download now.*
-3. ![A video's progress window while yt-dlp brings it in](images/help/video-progress.webp)
-   *It downloads like any other file, in its own row and window.*
+3. ![A video's details under the list while yt-dlp brings it in](images/help/video-progress.webp)
+   *It downloads like any other file, in its own row.*
 
 ## yt-dlp and ffmpeg
 

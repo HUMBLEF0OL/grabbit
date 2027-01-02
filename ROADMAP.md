@@ -782,7 +782,10 @@ These ship in a later version, when they're ready.
   over a thin strip, a filled speed graph, framed tables, its parts one under the other in a
   narrow window; and a small window over the tray for downloads started while Grabbit is hidden
   there, a Windows notification for each finish and failure, and a red taskbar button while a
-  download is failed (14f). Left: the small window's look (14g)
+  download is failed (14f); and the small window's look (14g): the list's rings, quiet commands,
+  what finished or failed on a card, at the notification area's corner whatever side the taskbar
+  is on, and the help pages' pictures of the list and the details taken again. Left: the website's
+  pages and pictures
 - 🔄 The browser extension's media list naming a file after its page, as an option: in review
 - ✅ A new look, "Graphite": a theme with its own colours, icons and typeface, the main window
   and every dialog restyled, with an optional paste bar and details pane; the plan and mockups are

@@ -22,7 +22,7 @@ The video appears in the list and downloads like any other file.
 
 1. ![The video window listing a video's qualities with their sizes](images/help/vfp-qualities.webp)
    *Grabbit lists the qualities: pick one.*
-2. ![A video's progress window](images/help/vfp-progress.webp)
+2. ![A video's details under the list](images/help/vfp-progress.webp)
    *It downloads like any other file.*
 
 ## Good to know

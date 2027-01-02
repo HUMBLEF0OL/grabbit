@@ -3,8 +3,9 @@
 //! keys from the program in front, and from the tray menu's "Downloads" with them.
 //!
 //! [`Flyout`] keeps which downloads it shows and how it is open; `App::flyout` gives it what to
-//! draw ([`View`]) and carries out what was pressed ([`Event`]). Drawn plainly with the widgets
-//! every window shares: its look is plan 14g's.
+//! draw ([`View`]) and carries out what was pressed ([`Event`]). Its look (plan 14g) is the
+//! download list design's Flyout boards: the list's ring glyphs, quiet commands, what finished or
+//! failed on a card.
 
 use std::collections::HashSet;
 
@@ -12,6 +13,7 @@ use egui::{Pos2, Rect, Response, Sense, Ui, ViewportId, pos2, vec2};
 
 use crate::glyph::Glyph;
 use crate::progress::dock::{named, say_name};
+use crate::progress::view::icon_button_as;
 use crate::views::{MainFile, RowCmd, State};
 use crate::winui::{self, ButtonKind};
 
@@ -21,18 +23,40 @@ const SPARE: f32 = 96.0;
 /// How far it stays from the work area's edges.
 const MARGIN: f32 = 12.0;
 const PAD: f32 = 14.0;
-const HEADER_H: f32 = 44.0;
-const TEXT_X: f32 = PAD + crate::glyph::SIDE + 10.0;
-/// A row's room over and under what it says, its name's line and the others'.
-const ROW_PAD: f32 = 9.0;
-const NAME_H: f32 = 18.0;
+const HEADER_H: f32 = 48.0;
+/// The rows' room around them; a row's height, its glyph's and its text's place in it, and how
+/// far its commands stay from its end.
+const AROUND: f32 = 6.0;
+const ROW_H: f32 = 54.0;
+const GLYPH_X: f32 = 10.0;
+const TEXT_X: f32 = GLYPH_X + crate::glyph::SIDE + 12.0;
+const ROW_END: f32 = 6.0;
+/// The name's baseline in a row, the next line's under it, and a further line's.
+const NAME_BASE: f32 = 22.0;
+const SUB_BASE: f32 = NAME_BASE + 19.0;
 const LINE_H: f32 = 17.0;
-const BUTTON_H: f32 = 26.0;
-/// A command on a line of its own under the row's text, and the question's answers.
-const UNDER_H: f32 = BUTTON_H + 8.0;
-const EMPTY_H: f32 = 56.0;
-const LINK_H: f32 = 38.0;
-const CHECK_H: f32 = 32.0;
+/// A failed download's row, one line of why: its text a point lower, its command under it.
+const ERROR_H: f32 = 81.0;
+const FIX_H: f32 = 24.0;
+/// Two cards in a row stay this far apart.
+const CARD_GAP: f32 = 4.0;
+const BUTTON_H: f32 = 28.0;
+/// Under the last line of what a row says more; the question's answers with their room.
+const MORE_END: f32 = 5.0;
+const ANSWERS_H: f32 = 8.0 + BUTTON_H + 5.0;
+const EMPTY_H: f32 = 72.0;
+/// The footer: its rule and the room under it, Open the list's row, the check box's.
+const FOOTER_TOP: f32 = 9.0;
+const CHECK_Y: f32 = FOOTER_TOP + BUTTON_H + 4.0;
+const FOOTER_H: f32 = CHECK_Y + 24.0 + 10.0;
+/// The names' size; that of the lines under them, the rate and the footer.
+const NAME: f32 = 13.0;
+const SMALL: f32 = 12.5;
+
+/// A row's second line, and what it says more.
+fn small() -> egui::FontId {
+    egui::FontId::new(SMALL, winui::tahoma().family)
+}
 
 /// What one row shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +106,8 @@ pub enum Event {
 /// The flyout while it is open.
 #[derive(Default)]
 struct Open {
+    /// The taskbar's screen and side there, where it last rested.
+    bar: Option<([i32; 4], Side)>,
     /// Opened from the tray: it shows every running download too.
     all: bool,
     /// The downloads `all` brought in, kept until it closes.
@@ -234,20 +260,28 @@ impl Flyout {
         let title = crate::i18n::t("Downloads");
         let vid = ViewportId::from_hash_of("flyout");
         // Where it goes, in pixels: [`place`] has the last word once its window is there.
-        let area = (!crate::offscreen())
-            .then(|| crate::win32::screens().first().map(|(_, work)| *work))
-            .flatten();
+        let area = if crate::offscreen() {
+            None
+        } else {
+            let (area, sliding) = tray_area(&mut open.bar);
+            if sliding {
+                // Looked at again until it rests: it may belong to another screen.
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            area
+        };
         let ppp = ctx.pixels_per_point();
         let height = if open.height > 0.0 {
             open.height
         } else {
-            HEADER_H + LINK_H + CHECK_H
+            HEADER_H + FOOTER_H
         };
         let at = match area {
-            Some([_, _, r, b]) => pos2(
-                r as f32 / ppp - MARGIN - W,
-                b as f32 / ppp - MARGIN - height,
-            ),
+            Some((area, side)) => {
+                let px = |v: f32| (v * ppp).round() as i32;
+                let (x, y) = corner(area, [px(W), px(height)], px(MARGIN), side);
+                pos2(x as f32, y as f32) / ppp
+            }
             // Off-screen test copies: beside the main window, off the screens too.
             None => crate::dialogs::main_rect(ctx).map_or(pos2(0.0, 0.0), |m| m.min),
         };
@@ -263,7 +297,7 @@ impl Flyout {
             styled = crate::chrome::style_popup(title, crate::chrome::PopupLook::Floating);
             let focused = ui.input(|i| i.viewport().focused);
             lost = open.loses(focused);
-            let max = area.map_or(f32::INFINITY, |[_, t, _, b]| {
+            let max = area.map_or(f32::INFINITY, |([_, t, _, b], _)| {
                 (b - t) as f32 / ui.ctx().pixels_per_point() - SPARE
             });
             let close = ui.input(|i| i.viewport().close_requested());
@@ -289,22 +323,126 @@ impl Flyout {
     }
 }
 
-/// The window put at the bottom right of work area `area`, in pixels, whatever the scales of the
-/// screens; where it is already, nothing is asked of Windows.
-fn place(title: &str, area: [i32; 4], ppp: f32) {
+/// The side of its screen the taskbar is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+/// What the taskbar leaves free on the notification area's screen, in pixels, and its side there
+/// (without a taskbar, the primary screen's work area); and whether it is sliding in or out.
+/// `last`: its screen and side where it last rested, kept up here.
+fn tray_area(last: &mut Option<([i32; 4], Side)>) -> (Option<([i32; 4], Side)>, bool) {
+    let screens = crate::win32::screens();
+    let found = crate::win32::taskbar()
+        .and_then(|bar| docked(bar, &screens, *last).map(|(n, side, rests)| (bar, n, side, rests)));
+    let Some((bar, n, side, rests)) = found else {
+        let first = screens.first().map(|(_, work)| (*work, Side::Bottom));
+        return (first, false);
+    };
+    let (screen, work) = screens[n];
+    if rests {
+        *last = Some((screen, side));
+    }
+    (Some((beside(bar, screen, work, side), side)), !rests)
+}
+
+/// The most that stays on its screen of a taskbar that hides by itself, in pixels (2 at 100 %).
+const PEEK: i32 = 4;
+
+/// Which of `screens` (each one's rect and work area, the primary first) the taskbar `bar` belongs
+/// to, its side there, and whether it rests (shown or hidden, not on its way). One that hides is
+/// mostly off its screen, over the next one where there is one: so it is where it lies along an
+/// edge. Where that is true of two screens, it is the one where it last rested (`last`), else the
+/// one at whose edge it rests, else the first.
+fn docked(
+    bar: [i32; 4],
+    screens: &[([i32; 4], [i32; 4])],
+    last: Option<([i32; 4], Side)>,
+) -> Option<(usize, Side, bool)> {
+    let [l, t, r, b] = bar;
+    let (w, h) = (r - l, b - t);
+    let sides = if w >= h {
+        [Side::Bottom, Side::Top]
+    } else {
+        [Side::Left, Side::Right]
+    };
+    let mut found = Vec::new();
+    for (n, (screen, _)) in screens.iter().enumerate() {
+        let [sl, st, sr, sb] = screen;
+        // Most of its length is along this screen.
+        let along = if w >= h {
+            2 * (r.min(*sr) - l.max(*sl)) > w
+        } else {
+            2 * (b.min(*sb) - t.max(*st)) > h
+        };
+        if !along {
+            continue;
+        }
+        for side in sides {
+            // How far it is off the screen past its edge, and its thickness.
+            let (off, thick) = match side {
+                Side::Left => (sl - l, w),
+                Side::Top => (st - t, h),
+                Side::Right => (r - sr, w),
+                Side::Bottom => (b - sb, h),
+            };
+            if (0..thick).contains(&off) {
+                let rests = off == 0 || off >= thick - PEEK;
+                found.push((n, side, rests));
+            }
+        }
+    }
+    let known = |f: &&(usize, Side, bool)| last == Some((screens[f.0].0, f.1));
+    let best = found.iter().find(known);
+    best.or_else(|| found.iter().find(|f| f.2))
+        .or(found.first())
+        .copied()
+}
+
+/// Work area `work` without the room of `bar` at `side` of `screen`: one that hides by itself
+/// leaves the work area whole, and comes back over what is there.
+fn beside([l, t, r, b]: [i32; 4], screen: [i32; 4], work: [i32; 4], side: Side) -> [i32; 4] {
+    let mut free = work;
+    match side {
+        Side::Left => free[0] = free[0].max(screen[0] + (r - l)),
+        Side::Top => free[1] = free[1].max(screen[1] + (b - t)),
+        Side::Right => free[2] = free[2].min(screen[2] - (r - l)),
+        Side::Bottom => free[3] = free[3].min(screen[3] - (b - t)),
+    }
+    free
+}
+
+/// The window put in the notification area's corner of `area`, in pixels, whatever the scales of
+/// the screens; where it is already, nothing is asked of Windows.
+fn place(title: &str, (area, side): ([i32; 4], Side), ppp: f32) {
     let Some(([l, t, r, b], _)) = crate::win32::window_rect(title) else {
         return;
     };
-    let (x, y) = corner(area, [r - l, b - t], (MARGIN * ppp).round() as i32);
+    let (x, y) = corner(area, [r - l, b - t], (MARGIN * ppp).round() as i32, side);
     if (x, y) != (l, t) {
         crate::win32::move_window(title, x, y);
     }
 }
 
-/// The top left of a window of `size` in the bottom right corner of `area`, `margin` from its
-/// edges, never above or left of it.
-fn corner([l, t, r, b]: [i32; 4], [w, h]: [i32; 2], margin: i32) -> (i32, i32) {
-    ((r - margin - w).max(l), (b - margin - h).max(t))
+/// The top left of a window of `size` in the corner of `area` the notification area is at, with
+/// the taskbar at `side`, `margin` from its edges: the bottom right one, the top right one under a
+/// taskbar at the top, the bottom left one beside one at the left. Never above or left of `area`.
+fn corner([l, t, r, b]: [i32; 4], [w, h]: [i32; 2], margin: i32, side: Side) -> (i32, i32) {
+    let x = if side == Side::Left {
+        l + margin
+    } else {
+        r - margin - w
+    };
+    let y = if side == Side::Top {
+        t + margin
+    } else {
+        b - margin - h
+    };
+    (x.max(l), y.max(t))
 }
 
 /// The rows' order: what failed, what finished (and shares), then the rest; each as they started.
@@ -369,20 +507,41 @@ pub fn waiting(queues: &[Option<&str>]) -> Option<String> {
     })
 }
 
-/// A row's commands in order; true: shown as its icon alone. The first is the named one. A
-/// finished download's are Open and Open folder (a sharing one's too), Open folder alone when it
-/// has no file to open.
+/// A row's commands in order; true: shown as its icon alone, as Stop and Resume are. A finished
+/// download's are Open, named, and Open folder (a sharing one's too), Open folder alone and named
+/// when it has no file to open; a failed one's is named, on a line of its own.
 pub fn commands(state: State, main: Option<&MainFile>) -> Vec<(RowCmd, bool)> {
     match state {
         State::Complete | State::Sharing if MainFile::opens(main) => {
             vec![(RowCmd::Open, false), (RowCmd::OpenFolder, true)]
         }
         State::Complete | State::Sharing => vec![(RowCmd::OpenFolder, false)],
-        _ => vec![(crate::views::primary(state, main), false)],
+        _ => vec![(crate::views::primary(state, main), !state.is_error())],
     }
 }
 
-/// How a row is laid out: its wrapped lines and its height.
+/// On a card: what finished or failed, and the one whose Stop asks.
+fn on_card(row: &Row) -> bool {
+    row.state.is_error()
+        || matches!(row.state, State::Complete | State::Sharing)
+        || row.ask.is_some()
+}
+
+/// The room over each row: none, but between two cards.
+fn gaps(rows: &[Row]) -> Vec<f32> {
+    (0..rows.len())
+        .map(|k| {
+            if k > 0 && on_card(&rows[k - 1]) && on_card(&rows[k]) {
+                CARD_GAP
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// How a row is laid out: its wrapped lines, its height, and that of its first part (without what
+/// it says more).
 struct Laid {
     text: Vec<String>,
     told: Vec<String>,
@@ -390,39 +549,45 @@ struct Laid {
     /// Its commands, each with its width, and whether they are on a line of their own.
     buttons: Vec<(RowCmd, bool, f32)>,
     under: bool,
+    head: f32,
     h: f32,
 }
 
-fn lay(p: &egui::Painter, row: &Row, right: f32) -> Laid {
+/// `row` laid out `w` wide.
+fn lay(p: &egui::Painter, row: &Row, w: f32) -> Laid {
     let buttons: Vec<(RowCmd, bool, f32)> = commands(row.state, row.main.as_ref())
         .into_iter()
         .map(|(c, icon)| {
             let w = if icon {
                 BUTTON_H
             } else {
-                winui::icon_label_button_width(p, c.label())
+                winui::quiet_button_width(p, c.label())
             };
             (c, icon, w)
         })
         .collect();
     let under = row.state.is_error();
-    let whole = right - TEXT_X - 4.0;
-    let lines = |s: &Option<String>| {
-        s.as_ref()
-            .map_or(Vec::new(), |s| winui::wrap_lines(p, s, whole))
-    };
+    let whole = w - TEXT_X - GLYPH_X;
+    let wrapped = |s: &str| winui::wrap_lines_font(p, small(), s, whole);
+    let lines = |s: &Option<String>| s.as_deref().map_or(Vec::new(), wrapped);
     let text = if under {
-        winui::wrap_lines(p, &row.text, whole)
+        wrapped(&row.text)
     } else {
         vec![row.text.clone()]
     };
     let (told, ask) = (lines(&row.told), lines(&row.ask));
-    let mut h = 2.0 * ROW_PAD + NAME_H + LINE_H * (text.len() + told.len() + ask.len()) as f32;
-    if under {
-        h += UNDER_H;
+    let head = if under {
+        ERROR_H + LINE_H * (text.len() as f32 - 1.0)
+    } else {
+        ROW_H
+    };
+    let more = told.len() + ask.len();
+    let mut h = head + LINE_H * more as f32;
+    if more > 0 {
+        h += MORE_END;
     }
     if !ask.is_empty() {
-        h += UNDER_H;
+        h += ANSWERS_H;
     }
     Laid {
         text,
@@ -430,6 +595,7 @@ fn lay(p: &egui::Painter, row: &Row, right: f32) -> Laid {
         ask,
         buttons,
         under,
+        head,
         h,
     }
 }
@@ -450,30 +616,48 @@ fn draw(ui: &mut Ui, open: &mut Open, view: &View, max: f32) -> Option<Event> {
         });
     }
 
-    // The header: its title, the rate, Close (the first Tab stop).
+    // The header: Grabbit's mark, its title, the rate, Close (the first Tab stop).
+    let mid = o.y + (HEADER_H - 1.0) / 2.0;
+    let base = (mid + 4.5).round();
     let at = winui::rect(Rect::from_min_size(
-        pos2(o.x + W - 8.0 - 28.0, o.y + 8.0),
-        vec2(28.0, 28.0),
+        pos2(o.x + W - 8.0 - BUTTON_H, (mid - BUTTON_H / 2.0).round()),
+        vec2(BUTTON_H, BUTTON_H),
     ));
     // i18n: a button that closes the small downloads window
     let close = crate::i18n::mark("Close");
-    if winui::icon_only_button(ui, at, "ui-close", close, true).clicked() {
+    if icon_button_as(
+        ui,
+        at,
+        egui::Id::unique("flyout-close"),
+        "ui-close",
+        close,
+        false,
+    )
+    .clicked()
+    {
         event = Some(Event::Close);
     }
     let states: Vec<State> = view.rows.iter().map(|r| r.state).collect();
     let said = title(&states);
-    let mut end = o.x + W - 44.0;
+    let side = crate::glyph::SIDE;
+    let mark = Rect::from_min_size(
+        pos2(o.x + PAD, (mid - side / 2.0).round()),
+        vec2(side, side),
+    );
+    winui::app_mark(ui, winui::rect(mark));
+    let mut end = o.x + W - 8.0 - BUTTON_H - 10.0;
     if let Some(rate) = &view.rate {
-        let w = winui::text_width(&p, rate);
-        let drawn = winui::text(&p, end - w, o.y + 27.0, rate, c.text_secondary);
+        let figures = egui::FontId::new(SMALL, crate::list::numbers_font().family);
+        let w = winui::text_width_font(&p, figures.clone(), rate);
+        let drawn = winui::text_font(&p, figures, end - w, base, rate, c.text_secondary);
         winui::readable(ui, drawn, "flyout-rate", rate);
         end -= w + 10.0;
     }
     one_line(
         ui,
         "flyout-title",
-        winui::tahoma_bold(),
-        pos2(o.x + PAD, o.y + 27.0),
+        egui::FontId::new(13.5, winui::tahoma_bold().family),
+        pos2(mark.right() + 10.0, base),
         end,
         &said,
         winui::TEXT(),
@@ -481,19 +665,22 @@ fn draw(ui: &mut Ui, open: &mut Open, view: &View, max: f32) -> Option<Event> {
     winui::rule(&p, o, 0.0, HEADER_H - 1.0, W);
 
     // The rows, scrolled when the screen has no room for them all.
-    let footer = CHECK_H + LINK_H;
-    let room = (max - HEADER_H - footer).max(ROW_PAD + NAME_H);
-    let mut right = W - PAD;
-    let mut laid: Vec<Laid> = view.rows.iter().map(|r| lay(&p, r, right)).collect();
-    let mut total: f32 = laid.iter().map(|l| l.h).sum();
+    let room = (max - HEADER_H - FOOTER_H).max(ROW_H);
+    let gaps = gaps(&view.rows);
+    let all = |w: f32| {
+        let laid: Vec<Laid> = view.rows.iter().map(|r| lay(&p, r, w)).collect();
+        let rows: f32 = laid.iter().map(|l| l.h).chain(gaps.iter().copied()).sum();
+        (laid, rows + 2.0 * AROUND)
+    };
+    let mut w = W - 2.0 * AROUND;
+    let (mut laid, mut total) = all(w);
     if view.rows.is_empty() {
         total = EMPTY_H;
     }
     let scrolls = total > room;
     if scrolls {
-        right -= crate::scrollbar::THICK;
-        laid = view.rows.iter().map(|r| lay(&p, r, right)).collect();
-        total = laid.iter().map(|l| l.h).sum::<f32>().max(total);
+        w -= crate::scrollbar::THICK;
+        (laid, total) = all(w);
     }
     let shown = total.min(room).round();
     let body = Rect::from_min_size(o + vec2(0.0, HEADER_H), vec2(W, shown));
@@ -510,14 +697,15 @@ fn draw(ui: &mut Ui, open: &mut Open, view: &View, max: f32) -> Option<Event> {
     }
     let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
     rows.set_clip_rect(ui.clip_rect().intersect(winui::rect(body)));
-    let mut y = body.top() - open.scroll;
+    let mut y = body.top() + AROUND - open.scroll;
     let mut focused = None;
-    for (row, l) in view.rows.iter().zip(&laid) {
-        let rc = Rect::from_min_size(pos2(o.x, y), vec2(right + PAD, l.h));
-        let (pressed, ids) = draw_row(&mut rows, open, row, l, rc, right);
+    for ((row, l), gap) in view.rows.iter().zip(&laid).zip(&gaps) {
+        y += gap;
+        let rc = Rect::from_min_size(pos2(o.x + AROUND, y), vec2(w, l.h));
+        let (pressed, ids) = draw_row(&mut rows, open, row, l, rc);
         event = pressed.or(event);
         if let Some(id) = ids.iter().find(|id| ui.memory(|m| m.has_focus(**id))) {
-            focused = Some((*id, rc));
+            focused = Some((*id, rc.expand(AROUND)));
         }
         y += l.h;
     }
@@ -552,31 +740,32 @@ fn draw(ui: &mut Ui, open: &mut Open, view: &View, max: f32) -> Option<Event> {
     // The footer: what waits, Open the list, whether it opens by itself.
     let top = HEADER_H + shown;
     // Its controls keep the keys as the rows above change.
-    let pane = winui::rect(Rect::from_min_size(o + vec2(0.0, top), vec2(W, footer)));
+    let pane = winui::rect(Rect::from_min_size(o + vec2(0.0, top), vec2(W, FOOTER_H)));
     let _place = winui::Place::enter(egui::Id::unique("flyout-footer"), pane.min);
     winui::rule(&p, o, 0.0, top, W);
     // i18n: a button of the small downloads window: shows Grabbit's main window, with its list
     let list = crate::i18n::mark("Open the list");
-    let w = winui::button_width(&p, list, 96.0);
-    let at = winui::r(o, W - PAD - w, top + 8.0, w, BUTTON_H);
+    // Its label ends where the rest does, its wash 6 past it.
+    let w = (winui::text_width(&p, crate::i18n::t(list)) + 2.0 * ROW_END).ceil();
+    let at = winui::r(o, W - PAD + ROW_END - w, top + FOOTER_TOP, w, BUTTON_H);
     if let Some(said) = &view.waiting {
         one_line(
             ui,
             "flyout-waiting",
-            winui::tahoma(),
-            pos2(o.x + PAD, o.y + top + 8.0 + 17.0),
+            small(),
+            pos2(o.x + PAD, o.y + top + FOOTER_TOP + 17.0),
             o.x + W - PAD - w - 10.0,
             said,
             c.text_secondary,
         );
     }
-    if winui::button(ui, at, list, ButtonKind::Normal, false, None).clicked() {
+    if winui::button(ui, at, list, ButtonKind::QuietAccent, false, None).clicked() {
         event = Some(Event::OpenList);
     }
     let mut on = view.by_itself;
     winui::checkbox_light(
         ui,
-        o + vec2(PAD, top + LINK_H + 6.0),
+        o + vec2(PAD, top + CHECK_Y + 5.0),
         &mut on,
         // i18n: check box of the small downloads window over the notification area: whether it opens by itself
         crate::i18n::mark("Show this when a download starts"),
@@ -585,18 +774,23 @@ fn draw(ui: &mut Ui, open: &mut Open, view: &View, max: f32) -> Option<Event> {
     if on != view.by_itself {
         event = Some(Event::ByItself(on));
     }
-    open.height = top + footer;
+    // Windows 11 rounds and edges a window without a frame; before it, nothing else parts it from
+    // what is behind. Last: over the scroll bar too.
+    if !crate::win32::windows_11() {
+        let edge = egui::Stroke::new(1.0, c.menu_border);
+        p.rect_stroke(ui.max_rect(), 0.0, edge, egui::StrokeKind::Inside);
+    }
+    open.height = top + FOOTER_H;
     event
 }
 
-/// One row at `rc`, its text up to `right`; what was pressed, and its controls.
+/// One row at `rc`; what was pressed, and its controls.
 fn draw_row(
     ui: &mut Ui,
     open: &mut Open,
     row: &Row,
     l: &Laid,
     rc: Rect,
-    right: f32,
 ) -> (Option<Event>, Vec<egui::Id>) {
     let c = crate::theme::colors();
     let p = ui.painter().clone();
@@ -604,27 +798,51 @@ fn draw_row(
     // scroll bar comes or a text wraps.
     let pane = egui::Id::unique(("flyout-row", row.id));
     let (mut event, mut ids) = (None, Vec::new());
-    let right = rc.left() + right;
+    // A failed row's text is a point lower, its glyph beside its name.
+    let down = if l.under { 1.0 } else { 0.0 };
     let beside: f32 = if l.under {
-        0.0
+        GLYPH_X
     } else {
-        l.buttons.iter().map(|(.., w)| w + 6.0).sum()
+        ROW_END + l.buttons.iter().map(|(.., w)| w + 2.0).sum::<f32>()
     };
-    let text_end = right - beside;
+    let (x, text_end) = (rc.left() + TEXT_X, rc.right() - beside);
 
-    // The name and what it says: a button that shows the download in the list.
+    // What it is on: a card, or the row's wash under the pointer.
+    let whole = winui::rect(rc);
+    let card = on_card(row);
+    let hot = ui.rect_contains_pointer(whole);
+    let radius = crate::theme::metrics().card_radius;
+    if card {
+        winui::card(&p, whole, true);
+    }
+    if hot {
+        p.rect_filled(
+            whole.shrink(if card { 1.0 } else { 0.0 }),
+            radius,
+            c.button_hot,
+        );
+    }
+    let ground = match (hot, card) {
+        (true, _) => c.button_hot,
+        (_, true) => c.panel,
+        _ => winui::BG(),
+    };
+
+    // The glyph, the name and what it says: a button that shows the download in the list.
     let face = winui::rect(Rect::from_min_max(
-        pos2(rc.left() + 6.0, rc.top() + 3.0),
+        rc.min,
         pos2(
-            text_end - if beside > 0.0 { 2.0 } else { -6.0 },
-            rc.top() + ROW_PAD + NAME_H + LINE_H * l.text.len() as f32 + 4.0,
+            text_end,
+            rc.top()
+                + if l.under {
+                    l.head - FIX_H - 9.0
+                } else {
+                    l.head
+                },
         ),
     ));
     let name = ui.interact(face, pane.with("name"), Sense::click());
     winui::focus_on_press(&name);
-    if name.hovered() {
-        p.rect_filled(face, 4.0, c.button_hot);
-    }
     let finished = matches!(row.state, State::Complete | State::Sharing);
     let secondary = c.text_secondary;
     let inks = crate::glyph::Inks {
@@ -633,26 +851,34 @@ fn draw_row(
         error: winui::ERROR(),
         quiet: winui::MUTED(),
         mark: secondary,
-        ground: winui::BG(),
+        ground,
     };
-    let glyph = crate::glyph::place(rc.left() + PAD, rc.top() + ROW_PAD + NAME_H / 2.0);
+    let middle = if l.under { 20.0 } else { l.head / 2.0 };
+    let glyph = crate::glyph::place(rc.left() + GLYPH_X, rc.top() + middle);
     crate::glyph::paint(ui, &p, winui::rect(glyph), row.glyph, inks);
-    let x = rc.left() + TEXT_X;
-    let base = rc.top() + ROW_PAD + 13.0;
-    let font = winui::tahoma();
+    // One that goes on, or needs something done, in the medium weight; a finished one quieter.
+    let (font, ink) = if finished {
+        let regular = egui::FontId::new(NAME, winui::tahoma().family);
+        (regular, secondary)
+    } else {
+        (crate::list::medium(NAME), winui::TEXT())
+    };
     let shown = winui::ellipsize(&p, &font, &row.name, text_end - 4.0 - x);
-    let ink = if finished { secondary } else { winui::TEXT() };
-    winui::text(&p, x, base, &shown, ink);
+    winui::text_font(&p, font, x, rc.top() + NAME_BASE + down, &shown, ink);
     let ink = if row.state.is_error() {
         winui::ERROR()
     } else {
         secondary
     };
-    let mut y = base + LINE_H;
-    for line in &l.text {
-        let line = winui::ellipsize(&p, &font, line, text_end - 4.0 - x);
-        winui::text(&p, x, y, &line, ink);
-        y += LINE_H;
+    for (k, line) in l.text.iter().enumerate() {
+        // A reason is wrapped already ([`lay`]).
+        let line = if l.under {
+            line.clone()
+        } else {
+            winui::ellipsize(&p, &small(), line, text_end - 4.0 - x)
+        };
+        let y = rc.top() + SUB_BASE + down + LINE_H * k as f32;
+        winui::text_font(&p, small(), x, y, &line, ink);
     }
     let spoken = crate::i18n::fmt(
         // i18n: a row of the small downloads window, a button, to screen readers; {row} is "debian.iso, 38% downloading"
@@ -672,48 +898,30 @@ fn draw_row(
     // i18n: tooltip of a download's name in the small downloads window
     let tip = crate::i18n::t("Show it in the list");
     // A name cut short is whole in the tip.
-    let whole = format!("{}\n{tip}", row.name);
-    winui::tip(name, if shown == row.name { tip } else { &whole });
+    let cut = format!("{}\n{tip}", row.name);
+    winui::tip(name, if shown == row.name { tip } else { &cut });
     if pressed {
         event = Some(Event::Show(row.id));
     }
-    for line in &l.told {
-        winui::text(&p, x, y, line, winui::ERROR());
-        y += LINE_H;
-    }
-    if let Some(told) = &row.told {
-        let at = Rect::from_min_max(
-            pos2(x, y - LINE_H * (l.told.len() as f32 + 0.8)),
-            pos2(right, y - 12.0),
-        );
-        announced(ui, at, pane.with("told"), told);
-    }
 
-    // Its commands: beside the text, or under a long one.
+    // Its commands: beside the text, or a failed one's under it.
     let mut commands = Vec::new();
-    let (mut bx, by) = if l.under {
-        let by = y - 13.0 + 8.0;
-        y += UNDER_H;
-        (x, by)
+    let (mut bx, by, high) = if l.under {
+        // Its icon under the text's start.
+        (x - 8.0, rc.top() + l.head - 8.0 - FIX_H, FIX_H)
     } else {
-        let all: f32 = beside - 6.0;
-        (right - all, rc.top() + ROW_PAD + 4.0)
+        let y = rc.top() + (l.head - BUTTON_H) / 2.0;
+        (text_end + 2.0, y, BUTTON_H)
     };
-    for (k, &(cmd, icon, w)) in l.buttons.iter().enumerate() {
-        let w = if l.under { w.min(right - x) } else { w };
-        let at = winui::rect(Rect::from_min_size(pos2(bx, by), vec2(w, BUTTON_H)));
-        bx += w + 6.0;
-        let accent = k == 0 && (finished || row.state.is_error());
-        let kind = if accent {
-            ButtonKind::Accent
-        } else {
-            ButtonKind::Normal
-        };
-        let _place = winui::Place::enter(pane.with(cmd.label()), at.min);
+    for &(cmd, icon, w) in &l.buttons {
+        let w = w.min(rc.right() - ROW_END - bx);
+        let at = winui::rect(Rect::from_min_size(pos2(bx, by), vec2(w, high)));
+        bx += w + 2.0;
         let resp = if icon {
-            winui::icon_only_button(ui, at, cmd.icon(), cmd.label(), true)
+            icon_button_as(ui, at, pane.with(cmd.label()), cmd.icon(), cmd.label(), hot)
         } else {
-            winui::icon_label_button(ui, at, cmd.icon(), cmd.label(), kind)
+            let _place = winui::Place::enter(pane.with(cmd.label()), at.min);
+            winui::icon_label_button(ui, at, cmd.icon(), cmd.label(), ButtonKind::QuietAccent)
         };
         say_name(&resp, named(cmd.label(), &row.name));
         if resp.clicked() {
@@ -722,20 +930,30 @@ fn draw_row(
         commands.push(resp);
     }
 
-    // Stop's question, with its answers.
-    if let Some(ask) = &row.ask {
-        let top = y - 13.0;
-        for line in &l.ask {
-            winui::text(&p, x, y, line, winui::TEXT());
-            y += LINE_H;
+    // What it says more: why Open folder opened nothing, or Stop's question with its answers.
+    let top = rc.top() + l.head;
+    let more = |lines: &[String], id: &str, text: &str, ink| {
+        for (k, line) in lines.iter().enumerate() {
+            winui::text_font(&p, small(), x, top + 9.0 + LINE_H * k as f32, line, ink);
         }
-        let at = Rect::from_min_max(pos2(x, top), pos2(right, y - 12.0));
-        announced(ui, at, pane.with("ask"), ask);
-        let by = y - 13.0 + 8.0;
+        let end = pos2(rc.right() - GLYPH_X, top + LINE_H * lines.len() as f32);
+        announced(
+            ui,
+            Rect::from_min_max(pos2(x, top - 4.0), end),
+            pane.with(id),
+            text,
+        );
+    };
+    if let Some(told) = &row.told {
+        more(&l.told, "told", told, winui::ERROR());
+    }
+    if let Some(ask) = &row.ask {
+        more(&l.ask, "ask", ask, winui::TEXT());
+        let by = rc.bottom() - 10.0 - BUTTON_H;
         let keep = crate::i18n::mark("Keep downloading");
         let anyway = crate::i18n::mark("Stop anyway");
-        let keep_w = winui::button_width(&p, keep, 120.0);
-        let any_w = winui::button_width(&p, anyway, 96.0);
+        let keep_w = winui::button_fit_width(&p, keep, 120.0, 180.0);
+        let any_w = winui::button_fit_width(&p, anyway, 96.0, 130.0);
         let mut answer = |x: f32, w: f32, label: &str, kind| {
             let at = winui::rect(Rect::from_min_size(pos2(x, by), vec2(w, BUTTON_H)));
             let _place = winui::Place::enter(pane.with(label), at.min);
@@ -998,7 +1216,8 @@ mod tests {
             (State::ExpiredLink, RowCmd::RefreshAddress),
             (State::WebPage, RowCmd::OpenInBrowser),
         ] {
-            assert_eq!(commands(state, None), [(cmd, false)], "{state:?}");
+            let icon = matches!(state, State::Downloading | State::Stopped);
+            assert_eq!(commands(state, None), [(cmd, icon)], "{state:?}");
         }
     }
 
@@ -1114,14 +1333,153 @@ mod tests {
             })
             .expect("drawn");
         let at = n.bounds().unwrap();
-        let foot = (300.0 - LINK_H - CHECK_H) as f64;
+        let foot = (300.0 - FOOTER_H) as f64;
         assert!(at.y0 >= HEADER_H as f64 && at.y1 <= foot + 1.0, "{at:?}");
     }
 
-    /// The window goes to the bottom right of the work area, never past its top or left.
+    /// The window goes to the corner of the screen the notification area is at, never past the
+    /// work area's top or left.
     #[test]
-    fn it_goes_to_the_work_areas_corner() {
-        assert_eq!(corner([0, 0, 1920, 1040], [384, 200], 12), (1524, 828));
-        assert_eq!(corner([-800, 30, 0, 500], [900, 900], 12), (-800, 30));
+    fn it_goes_to_the_trays_corner() {
+        let (area, size) = ([0, 40, 1920, 1040], [384, 200]);
+        assert_eq!(corner(area, size, 12, Side::Bottom), (1524, 828));
+        assert_eq!(corner(area, size, 12, Side::Right), (1524, 828));
+        assert_eq!(corner(area, size, 12, Side::Top), (1524, 52));
+        assert_eq!(corner(area, size, 12, Side::Left), (12, 828));
+        let low = [-800, 30, 0, 500];
+        assert_eq!(corner(low, [900, 900], 12, Side::Bottom), (-800, 30));
+    }
+
+    /// The taskbar's side, and the room it takes, also where it hides by itself (the work area is
+    /// then the whole screen).
+    #[test]
+    fn the_taskbar_leaves_its_room() {
+        let screen = [1920, 0, 3840, 1080];
+        let primary = [0, 0, 1920, 1080];
+        for (bar, on, free) in [
+            (
+                [1920, 1032, 3840, 1080],
+                Side::Bottom,
+                [1920, 0, 3840, 1032],
+            ),
+            ([1920, 0, 3840, 48], Side::Top, [1920, 48, 3840, 1080]),
+            ([1920, 0, 1982, 1080], Side::Left, [1982, 0, 3840, 1080]),
+            ([3778, 0, 3840, 1080], Side::Right, [1920, 0, 3778, 1080]),
+            // Hidden: all but a line of it is off the screen.
+            (
+                [1920, 1078, 3840, 1126],
+                Side::Bottom,
+                [1920, 0, 3840, 1032],
+            ),
+        ] {
+            let screens = [(primary, primary), (screen, screen)];
+            assert_eq!(docked(bar, &screens, None), Some((1, on, true)), "{bar:?}");
+            assert_eq!(beside(bar, screen, screen, on), free, "hides: {bar:?}");
+            assert_eq!(beside(bar, screen, free, on), free, "stays: {bar:?}");
+        }
+        assert_eq!(docked([5000, 0, 6000, 48], &[(screen, screen)], None), None);
+    }
+
+    /// One that hides at the edge two screens share is its own screen's, though it is mostly over
+    /// the other: hidden, shown, and on its way from where it rested, whichever screen that is.
+    #[test]
+    fn a_hidden_taskbar_stays_on_its_screen() {
+        let (upper, lower) = ([0, 0, 1920, 1080], [0, 1080, 1920, 2160]);
+        let screens = [(upper, upper), (lower, lower)];
+        let at = |t: i32, last| docked([0, t, 1920, t + 48], &screens, last);
+        for (n, screen, side, rest, other) in [
+            (0, upper, Side::Bottom, [1032, 1078], 1080),
+            (1, lower, Side::Top, [1034, 1080], 1032),
+        ] {
+            for t in rest {
+                assert_eq!(at(t, None), Some((n, side, true)), "{t}");
+            }
+            let last = Some((screen, side));
+            for t in rest[0]..=rest[1] {
+                let found = at(t, last).map(|(n, side, _)| (n, side));
+                assert_eq!(found, Some((n, side)), "{t}");
+            }
+            // Hidden with less or more of it left.
+            let hidden = if n == 0 { [1076, 1079] } else { [1036, 1033] };
+            for t in hidden {
+                assert_eq!(at(t, None), Some((n, side, true)), "{t}");
+            }
+            // On its way with nothing known: looked at again.
+            assert!(at(1060, None).is_some_and(|(.., rests)| !rests));
+            assert_eq!(at(1060, last), Some((n, side, false)));
+            // Moved to the other screen: that one, whatever was known.
+            assert_eq!(at(other, last).map(|f| f.0), Some(1 - n), "{other}");
+        }
+        let (left, right) = ([-1920, 0, 0, 1080], [0, 0, 1920, 1080]);
+        let screens = [(right, right), (left, left)];
+        for l in [-60, 0] {
+            let bar = [l, 0, l + 62, 1080];
+            assert_eq!(
+                docked(bar, &screens, None),
+                Some((0, Side::Left, true)),
+                "{l}"
+            );
+        }
+    }
+
+    /// A long reason is drawn whole, however its lines come out, those as wide as the room too:
+    /// none cut with "...". (Tried at several widths: the tests' font has one width of letter.)
+    #[test]
+    fn a_long_reason_is_never_cut() {
+        let d = Drawn::new(900.0);
+        let mut failed = row(1, State::Error);
+        failed.text = format!("Error: {}", "nn n ".repeat(30).trim_end());
+        let mut tight = false;
+        for more in 0..16 {
+            let w = W - 2.0 * AROUND + more as f32;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, 900.0))),
+                ..Default::default()
+            };
+            let mut open = Open::default();
+            let mut full = d.ctx.run_ui(input, |ui| {
+                let l = lay(ui.painter(), &failed, w);
+                let rc = Rect::from_min_size(Pos2::ZERO, vec2(w, l.h));
+                draw_row(ui, &mut open, &failed, &l, rc);
+            });
+            full.textures_delta.clear();
+            let room = w - TEXT_X - GLYPH_X;
+            let mut drawn = Vec::new();
+            for s in &full.shapes {
+                if let egui::Shape::Text(t) = &s.shape {
+                    drawn.push(t.galley.job.text.clone());
+                    tight |= t.galley.job.text.contains("nn n") && t.galley.size().x > room - 4.0;
+                }
+            }
+            let whole = drawn.join(" ");
+            assert!(whole.contains(&failed.text), "{w}: {drawn:?}");
+        }
+        assert!(tight, "no line as wide as the room");
+    }
+
+    /// The boards' heights: a row 54, a failed one 81, the header 48, the footer 75; what failed,
+    /// finished or asks is on a card, two of them apart.
+    #[test]
+    fn the_rows_are_as_high_as_drawn() {
+        let height = |rows: Vec<Row>| {
+            let mut d = Drawn::new(900.0);
+            d.pass(&view(rows), vec![]);
+            d.open.height
+        };
+        let around = 48.0 + 12.0 + 75.0;
+        assert_eq!(height(vec![]), 48.0 + EMPTY_H + 75.0);
+        let run = |id| row(id, State::Downloading);
+        assert_eq!(height(vec![run(1), run(2), run(3)]), around + 3.0 * 54.0);
+        let failed = || row(4, State::Error);
+        assert_eq!(height(vec![failed(), run(1)]), around + 81.0 + 54.0);
+        let both = vec![failed(), row(5, State::Complete), run(1)];
+        assert_eq!(gaps(&both), [0.0, CARD_GAP, 0.0]);
+        assert_eq!(height(both), around + 81.0 + CARD_GAP + 2.0 * 54.0);
+        let mut asks = run(1);
+        assert!(!on_card(&asks));
+        asks.ask = Some("It can't resume.".to_owned());
+        assert!(on_card(&asks));
+        let one = 54.0 + LINE_H + MORE_END + ANSWERS_H;
+        assert_eq!(height(vec![asks]), around + one);
     }
 }

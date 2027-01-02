@@ -52,8 +52,8 @@ window offers them when you first need them. More in [Videos](video.md).
 
 ## The main window
 
-![The main window: the menu bar, the toolbar, the categories on the left and the download list on the right](images/help/main-window.webp)
-*1 the menu bar, 2 the toolbar, 3 the categories, 4 the download list.*
+![The main window: the menu bar, the toolbar, the paste bar, the views, the download list and a download's details under it](images/help/main-window.webp)
+*1 the menu bar, 2 the toolbar, 3 the views, 4 the download list, 5 the chosen download's details.*
 
 From top to bottom:
 
@@ -105,7 +105,10 @@ Closing the main window doesn't quit Grabbit. It hides in the notification area,
 
 Minimize hides the main window there too, while **Minimize to the notification area** is on in **Options → General**. It is on by default; where the tray has no icon, Minimize sends the window to the taskbar instead.
 
-When you start a download while the main window is hidden there, the small **Downloads** window opens at the bottom right of the screen, without taking the keyboard from the program you are in. It shows each download you started that way: how far it is, its speed and time left, with **Stop**; **Resume** once stopped; **Open** and **Open folder** once finished; why it failed and what to do about it. Click a name to see that download in the list, or **Open the list** for the main window as you left it. It closes with its ×, with **Esc** or a click elsewhere (once you clicked in it, or at once when you opened it from the tray menu), and when the main window opens; finished, stopped and failed downloads leave it then. Untick **Show this when a download starts** at its foot to keep it from opening by itself: **Downloads** in the tray menu still opens it, with every running download. Several addresses added at once, and downloads a queue starts, start quietly: the window doesn't open for them, and **Downloads** shows them.
+When you start a download while the main window is hidden there, the small **Downloads** window opens beside the notification area, at that corner of the screen, without taking the keyboard from the program you are in. It shows each download you started that way: how far it is, its speed and time left, with **Stop**; **Resume** once stopped; **Open** and **Open folder** once finished; why it failed and what to do about it. Click a name to see that download in the list, or **Open the list** for the main window as you left it. It closes with its ×, with **Esc** or a click elsewhere (once you clicked in it, or at once when you opened it from the tray menu), and when the main window opens; finished, stopped and failed downloads leave it then. Untick **Show this when a download starts** at its foot to keep it from opening by itself: **Downloads** in the tray menu still opens it, with every running download. Several addresses added at once, and downloads a queue starts, start quietly: the window doesn't open for them, and **Downloads** shows them.
+
+![The small Downloads window: a finished file with Open and Open folder, two downloads coming in with Stop, what waits, and Open the list](images/help/tray-downloads.webp)
+*The small window over the notification area: what finished or failed first, then what is coming in.*
 
 When a download finishes or fails, a Windows notification says so, whether the main window is hidden or not; click it to see the download in the list. **Options → Downloads → Notify me when a download completes** turns off the one for finished downloads. While a download is failed, Grabbit's taskbar button is red, or the tray icon's tip says so when the main window is hidden.
 

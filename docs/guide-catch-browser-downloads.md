@@ -16,9 +16,9 @@ Once it is set up, a download link goes like this:
 
 1. ![Download file info in Grabbit for a file clicked in the browser](images/help/catch-file-info.webp)
    *Click a download link in the browser: Download file info opens in Grabbit.*
-2. ![The progress window of a download coming in over several connections](images/help/catch-progress.webp)
-   *Download now: the progress window shows it coming in.*
-3. ![The Done window, with Open and its arrow, Open folder and Close](images/help/catch-complete.webp)
+2. ![A download's details under the list as it comes in over several connections](images/help/catch-progress.webp)
+   *Download now: its details under the list show it coming in.*
+3. ![A finished download's details under the list, with Open and its arrow](images/help/catch-complete.webp)
    *Done: Open the file, or Open folder.*
 
 ## In Chrome, Edge, Brave, Opera or Vivaldi {#chromium}

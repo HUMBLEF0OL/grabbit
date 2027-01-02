@@ -6,7 +6,7 @@
 
 A download shows its progress in its [details](download-list.md#a-downloads-details), under the list: click it there. One you start while the main window is hidden in the notification area shows in a small window over it, unless you turned that off. In the tray icon's menu, **Downloads** opens that window with every running download, a queue's too, and **Downloads in progress** opens one's details in the main window. See [The tray icon](getting-started.md#the-tray-icon).
 
-![The progress window](images/progress.webp)
+![A download's details under the list: how far it is, its strip, its speed and the Info tab](images/progress.webp)
 
 The details show the file's name, with where it comes from beside it (a finished one's folder), then:
 

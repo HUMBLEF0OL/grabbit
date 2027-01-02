@@ -111,7 +111,7 @@ one:
     <td width="50%"><img src="docs/images/video-button-page.webp" alt="The Download video button over a video file playing in Chrome"><br><sub><b>Any video on any page</b>: drag the button where you like, it stays there.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/progress.webp" alt="Progress window"><br><sub><b>Watch it fly</b>: every connection's share of the file, live speed and time left.</sub></td>
+    <td width="50%"><img src="docs/images/progress.webp" alt="A download's details under the list"><br><sub><b>Watch it fly</b>: every connection's share of the file, live speed and time left.</sub></td>
     <td width="50%"><img src="docs/images/main-dark.webp" alt="Dark mode"><br><sub><b>Dark mode</b> that follows Windows.</sub></td>
   </tr>
   <tr>
@@ -119,8 +119,8 @@ one:
     <td><img src="docs/images/add-torrent.webp" alt="Add torrent"><br><sub><b>Torrents and magnet links</b>: pick the files you want, skip the rest.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/progress-torrent.webp" alt="A torrent's progress window"><br><sub><b>A torrent's progress</b>: its pieces light up in the strip, with its files, peers and trackers beside it.</sub></td>
-    <td><img src="docs/images/progress-video.webp" alt="A video's progress window"><br><sub><b>A video's progress</b>: speed and time left while yt-dlp brings it in.</sub></td>
+    <td><img src="docs/images/progress-torrent.webp" alt="A torrent's details under the list"><br><sub><b>A torrent's progress</b>: its pieces light up in the strip, with its files, peers and trackers beside it.</sub></td>
+    <td><img src="docs/images/progress-video.webp" alt="A video's details under the list"><br><sub><b>A video's progress</b>: speed and time left while yt-dlp brings it in.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/scheduler.webp" alt="Scheduler"><br><sub><b>Download overnight</b>: queues that start and stop on their own.</sub></td>

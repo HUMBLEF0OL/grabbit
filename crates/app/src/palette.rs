@@ -232,7 +232,7 @@ palette! {
     drop_edge: "drop-target.edge", "The drop target's edge at rest" = grey(0x8d), grey(0x8d);
     // ---- the Graphite layout's parts: drawn only where `[controls] chrome = "graphite"`. The
     // classic look keeps today's colours, derived themes get theirs from derive.rs ----
-    panel: "panel", "A band behind the title bar, toolbar, status bar, dialog footers and a download's details (Graphite layout)" = grey(0x39), grey(0xf0);
+    panel: "panel", "A band behind the title bar, toolbar, status bar, dialog footers and a download's details, and a card: a finished or failed download's in the downloads window over the tray (Graphite layout)" = grey(0x39), grey(0xf0);
     tile: "tile", "The square behind a dialog's or an empty list's icon (Graphite layout)" = grey(0x44), grey(0xe6);
     text_secondary: "text.secondary", "Secondary text: toolbar labels, menu titles and icons, the Categories tree, the Status column, the status bar, the empty list's reason (Graphite layout)" = grey(0xd8), grey(0x40);
     menu_shortcut: "menu.shortcut", "A menu item's keyboard shortcut, and Find's (Graphite layout)" = grey(0xab), grey(0x6d);

@@ -68,6 +68,9 @@ Fork changes a later pick may conflict with (port those picks by hand, naming th
   `App::start` is a wrapper of `App::begin`, which has upstream's `start`; a fix to starting goes in
   `begin`. `when_done`'s exit and turning off are in `App::leave`, after a notification had its
   time. `win32::taskbar_progress` takes a `TaskbarShows`.
+- Plan 14g: the flyout's look, all in `flyout.rs`. New: `win32::taskbar`, `winui::app_mark` (the
+  title bar's icon, drawn by `main_bar` too), `progress_view::icon_button_as`; `win32::windows_11`
+  is `pub`.
 
 | upstream | status | date | ref | upstream subject | note |
 |---|---|---|---|---|---|

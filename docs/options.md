@@ -51,8 +51,8 @@ Grabbit doesn't use a temporary folder: every connection writes straight into th
 
 ## Downloads
 
-![Options on its Downloads page: the start download dialog, Download complete and duplicate links](images/help/options-downloads.webp)
-*Downloads: which windows show, and what a duplicate link does.*
+![Options on its Downloads page: the start download dialog, the notification of a finished download and duplicate links](images/help/options-downloads.webp)
+*Downloads: what shows, and what a duplicate link does.*
 
 - **Show start download dialog** — show **Download file info** for each new download. With it off, downloads start at once, or only join the queue if you tick **Do not start downloading, only add files to the queue**. Neither changes how a queue starts its downloads.
 - **Notify me when a download completes** — on by default: a Windows notification says which file finished, one a queue downloaded too; click it to see the download in the list. It is what **When done** starts at for every download: **Notify me**, or **Do nothing** with this off. A download that fails is always notified.

@@ -125,7 +125,8 @@ A phase is ticked when its PR is merged into `dev` on origin (00, Paperwork).
       900 points, its rise)
 - [x] 14f Flyout, notifications, taskbar, When done (the small Downloads window over the tray, Windows
       notifications, the red taskbar button; `/show flyout:<state>`)
-- [ ] 14g The flyout's look
+- [x] 14g The flyout's look (the boards' rows, cards, quiet commands and footer; at the tray's
+  corner for a taskbar on any side; the help pictures of the list and the details retaken)
 
 ## What is in this folder
 

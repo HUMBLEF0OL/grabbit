@@ -1035,16 +1035,38 @@ fn cell_right(
 /// keyboard focus.
 fn icon_button(ui: &mut Ui, rc: Rect, icon: &str, tip: &str) -> Response {
     let id = egui::Id::unique(("progress-icon-button", ui.ctx().viewport_id(), icon));
+    icon_button_as(ui, rc, id, icon, tip, false)
+}
+
+/// [`icon_button`] known as `id`: one of several with the same icon (the flyout's rows). `lit`: on
+/// a row that is washed under the pointer itself, so its face is a step further, its icon in the
+/// text's ink.
+pub(crate) fn icon_button_as(
+    ui: &mut Ui,
+    rc: Rect,
+    id: egui::Id,
+    icon: &str,
+    tip: &str,
+    lit: bool,
+) -> Response {
     let resp = ui.interact(rc, id, Sense::click());
     winui::focus_on_press(&resp);
     let tip = crate::i18n::t(tip);
     winui::expose(&resp, egui::Role::Button, tip, true, None);
     let p = ui.painter();
-    if resp.hovered() || resp.has_focus() {
-        p.rect_filled(rc, WASH_R, crate::theme::colors().button_hot);
+    let c = crate::theme::colors();
+    let (face, hot_ink) = if lit {
+        (c.button_pressed, ink())
+    } else {
+        (c.button_hot, secondary())
+    };
+    let hot = resp.hovered() || resp.has_focus();
+    if hot {
+        p.rect_filled(rc, WASH_R, face);
     }
     let glyph = Rect::from_center_size(rc.center(), vec2(14.0, 14.0));
-    crate::themeicons::paint_graphite_in(ui, p, icon, glyph, secondary());
+    let ink = if hot { hot_ink } else { secondary() };
+    crate::themeicons::paint_graphite_in(ui, p, icon, glyph, ink);
     winui::show_focus(ui, &resp, rc);
     winui::tip(resp, tip)
 }
