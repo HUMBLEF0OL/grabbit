@@ -1358,7 +1358,7 @@ fn shown_downloaded(live: Option<mdm_tools::video::LiveState>, now: u64, shown: 
 }
 
 /// Every byte of a download is in (#736): the last of it is written out (its whole size
-/// received and no connection receiving or connecting, as the details dock's "Finishing..."),
+/// received and no connection receiving or connecting, as the details dock's `Phase::Finishing`),
 /// the file checked, a video's streams joined, or the file named. Nothing comes in any more.
 fn every_byte_in(s: &mdm_engine::Snapshot) -> bool {
     use mdm_engine::download::ConnStatus;
@@ -1478,8 +1478,8 @@ pub fn limit_rate(bps: u64) -> String {
     format!("{kb} KB/s") // not translated: as `rate` writes it
 }
 
-/// The speed limit that holds a running download back (upstream issue 1191): what its
-/// Transfer rate says beside the speed, so a limiter left on is not forgotten.
+/// The speed limit that holds a running download back (upstream issue 1191), so a limiter left
+/// on is not forgotten: its Transfer rate's tip and its details' graph say it.
 ///
 /// It names the limit, not that the download is "limited": the speed measured goes a little
 /// above and below a limit it runs at, and a download slower than its limit (a slow server) is
@@ -1521,19 +1521,6 @@ impl Limit {
         match self {
             Limit::One(r) | Limit::All(r) => r,
         }
-    }
-
-    /// The Transfer rate with the limit after the speed `shown` (a
-    /// [`rate`]): `512.000 KB/s (limit: 512 KB/s)`.
-    pub fn after(self, shown: &str) -> String {
-        let limit = limit_rate(self.rate());
-        let template = match self {
-            // i18n: a download's Transfer rate while a speed limit applies: {rate} is the download's speed now ("512.000 KB/s"), {limit} the most this download may take ("512 KB/s"). The row is narrow: keep it short
-            Limit::One(_) => crate::i18n::t("{rate} (limit: {limit})"),
-            // i18n: a download's Transfer rate while the limit for all downloads together applies: {rate} is this download's speed now ("512.000 KB/s"), {limit} the most all downloads together may take ("1024 KB/s"). The row is narrow: keep it short
-            Limit::All(_) => crate::i18n::t("{rate} (limit for all downloads: {limit})"),
-        };
-        crate::i18n::fmt(template, &[("rate", shown), ("limit", &limit)])
     }
 
     /// The tip of a download's Transfer rate cell in the list (the column is too narrow for
@@ -2102,15 +2089,7 @@ mod limit_tests {
     }
 
     #[test]
-    fn transfer_rate_tip_and_hint() {
-        assert_eq!(
-            Limit::One(512 * KB).after("511.998 KB/s"),
-            "511.998 KB/s (limit: 512 KB/s)"
-        );
-        assert_eq!(
-            Limit::All(1024 * KB).after("340.112 KB/s"),
-            "340.112 KB/s (limit for all downloads: 1024 KB/s)"
-        );
+    fn the_limits_tip_and_hint() {
         assert_eq!(
             Limit::One(10 * KB).tip(),
             "Speed Limiter: at most 10 KB/s for this download"

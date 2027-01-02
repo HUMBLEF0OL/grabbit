@@ -64,7 +64,7 @@ pub const NEEDS: &[(&str, &str)] = &[
         "cat-folder",
         "A folder (a category of your own, a torrent's folder)",
     ),
-    ("cat-folder-open", "Open folder"),
+    ("cat-folder-open", "Open folder; the details dock: Saved to"),
     (
         "misc-emblem-ok",
         "The check badge (Finished, a synchronized queue)",
@@ -97,7 +97,7 @@ pub const NEEDS: &[(&str, &str)] = &[
     ("ui-restore", "Title bar: Restore"),
     (
         "ui-close",
-        "Title bar: Close; the selection bar: Clear the selection",
+        "Title bar: Close; the selection bar: Clear the selection; the details dock: Close details",
     ),
 ];
 

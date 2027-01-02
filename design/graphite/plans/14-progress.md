@@ -8,8 +8,9 @@ build it" (batch A: 14a, 14b, 14c).
 | 14a The list's model | Code, tests and docs complete, all automated checks pass; audit approved (round 5); merged into `dev` (PR 136) | `docs/14-plan`, commits `5f27da562` and `eecd9b8fe` |
 | 14b The list's look | Code, tests and docs written; audit approved (round 13); merged into `dev` without a PR, its pictures not taken | `ui/14b-list-look`, on `eecd9b8fe` |
 | 14c The details dock | Code, tests and docs complete, all automated checks pass; audit approved (round 14); committed on `dev` without a PR, its pictures not taken | `dev`, on `c4f40659b` |
-| 14d The progress and Done windows retired | Done: checks pass, audit approved in round 10; not committed | `ui/14d-windows-retired`, on `5993835de` |
-| 14e to 14g | Not started (rest of batch B, batch C) | |
+| 14d The progress and Done windows retired | Done: checks pass, audit approved in round 10; merged into `dev` (`50d194397`), its pictures not taken | `ui/14d-windows-retired`, on `5993835de` |
+| 14e The dock's look | Done: checks pass, audit approved in round 11; not committed yet, its PR pictures not taken | `ui/14e-dock-look`, on `c970ddc33` |
+| 14f, 14g | Not started (batch C) | |
 
 ## 14a, bullet by bullet
 
@@ -410,6 +411,95 @@ workspace tests 1547 pass, 0 fail, 35 ignored (the app's 802, the other crates' 
 Not run: `e2e.mjs` in real browsers (its quality-menu case changed), the docs-shots workflow, a
 keyboard and screen-reader pass, a release build. The PR's pictures are still to be taken.
 
+## 14e, bullet by bullet
+
+Laid down by file before the code, from the canvas' source (`Main.dc.html`, its `expandedView` and
+the `dock` markup) and the plan's Left part, Right part and Info rows tables.
+
+**Geometry** (`dock.rs`, `Geo`, worked out each frame from the pane's width; the constants
+`LEFT_W`, `RIGHT_X`, `RIGHT_W`, `STRIP_W`, `TABLE_W`, `EDGE + ...` go):
+
+| | 900 points and wider | narrower (`views::folded`) |
+| --- | --- | --- |
+| Left part | the width less 40, 36 and 440 | the width less 40 |
+| Right part | 440, 36 after the left one | as wide, 18 under the left one |
+
+A painter gets its column's origin and width. The right part is a `winui::Place` of its own, so a
+control keeps the keys and what is typed in it while the window is resized, also across 900.
+
+| Plan bullet | Where | Status |
+| --- | --- | --- |
+| Geometry as runtime values; `Glide`'s frames take the strip's width (`BAR_WIDTH` goes) | `dock.rs`, `progress_view.rs`, `progress.rs` | Done |
+| The header, 40 high: the name, its note (the host for an error), the command as a quiet named button (accent, or grey for Stop and Stop sharing), Close details at 28 | `dock.rs`, `winui.rs` (`ButtonKind::Quiet`, `QuietAccent`) | Done |
+| Open and "More ways to open" as one split button | `dock.rs`; `winui::join_buttons`, its divider seen on quiet buttons too | Done |
+| The left part: reading, detail and right side on one line, the strip with round ends, the reason, by the state table; `Phase::Done` a state like the others | `progress_view.rs`: `StateView`, `state_view`, `paint_state`; `done_view` and the Done path go | Done |
+| The strip's label by the table | `StateView::label` | Done |
+| The graph: an area in the accent, its caption and limit over it, its summary | `graph` | Done |
+| Tabs, Info's rows (26 high, 6 apart; the folder and the address as buttons; Limit and When done on one row each), framed tables with their header row, commands under them on a line that wraps | `tabs`, `fact_rows`, `table`, `tab_table`, `torrent_commands` | Done |
+| Stacked below 900 points | `Geo` | Done |
+| The rise: 28 points up and in, 0.26 s, once as the dock opens; none with `animation_time` 0, nor for a scene | `dock::rise`; `app.rs`: `Dock::opened`, `paint_dock` | Done |
+| Tokens: the strip's are there since plan 13 (`strip.error`, `strip.error.hatch`, `strip.accent`), the warning ink too (`warning`) | no new ones; Retrying uses `warning` | Done |
+| Accessibility: tabs in a tab list, tables with rows, heads and cells, Info alone a group, buttons named with their path | `dock.rs`, `progress_view.rs` | Done |
+| Tests: stacked at 899 and not at 900; segments at the dock's widths; the primary-command rule | `dock.rs`, `progress_view.rs`, `app.rs` | Done |
+| Docs, ROADMAP, CHANGELOG, PLAN.md, ledger | | Done |
+
+Plan 13's states without a row in the table keep their readings; the word that stood beside the
+name has no place in the new header, so it goes where the state's line is: an unknown size "No time
+estimate" at the right and why as its reason; finishing, joining and checking name the step as the
+right side or the reason; a web page reads "Got a web page".
+
+Chosen where the plan left it open: a waiting download that has bytes in keeps its grey strip
+("Waiting at 41%"); a torrent's "Remember for this file" has a row of its own, as Down and Up fill
+theirs; a torrent's dock no longer says which limit holds it (the plan gives the graph's limit to
+files and videos); the graph's summary says the mean of the last minute's readings; the
+connections' count is not written over their table, and what a failed download kept is grey, not in
+the accent (both as the mock has them).
+
+## Audit of 14e
+
+Each round is a fresh, read-only `claude` CLI run on the whole diff (Read, Grep and Glob only).
+
+Round 1: changes requested, 1 to fix and 9 small ones, all fixed. The one to fix: nothing read
+Windows' "Animation effects", so the rise (and a row's turning ring) went on with them off;
+`theme::set_animations` follows it now. The rest: "Recording..." said twice before its first block,
+a help page, comments.
+
+Round 2: 6 small ones, all fixed: a magnet link without its files yet said 0 KB/s; a torrent tab's
+commands lost the keys as its table grew; the folder couldn't be copied; the height was short for
+one frame when a download has a reason; a comment; the ledger.
+
+Round 3: 4 small ones, all fixed: Ctrl+C on the folder's button copied the folder too; "&" left out
+of names for screen readers; a test that could not fail; help pages.
+
+Round 4: 3 small ones, all fixed: ids changed as the rise ended; a long name hid its note; comments.
+
+Round 5: 5 small ones, all fixed: a tick box's "&"; room for a scroll bar that isn't drawn; the
+CHANGELOG; a help page; a heading.
+
+Round 6: 1 to fix and 2 small ones, all fixed. The one to fix: the detail, what is at the row's end
+and the note were painted only, no longer told to screen readers; every text of the dock is now,
+the Server row too (and where else it shows). A waiting download of unknown size said 0 %.
+
+Round 7: 2 small ones, both fixed: a help picture's ring, an icon's description.
+
+Round 8: 5 small ones, all fixed: a long reason's lines without a test, "Open file" not underlined,
+what a failed download kept being grey not recorded, comments.
+
+Round 9: 1 small one, fixed: the theme keys' descriptions without their uses in the dock.
+
+Round 10: 1 small one, fixed: a comment.
+
+Round 11: **approved**, no findings.
+
+Checks on the approved code: `cargo fmt --all --check` and clippy (`--workspace --all-targets
+-D warnings`) clean; the workspace's tests, one crate at a time to spare the computer's memory, 1565
+pass, 0 fail, 35 ignored (the app's 820, the other crates' 745); the extension's 86 checks pass.
+Pictures of the dock's scenes looked at: light and dark, Interface
+size 100, 150 and 200 % (stacked).
+
+Not run: the ignored tests on the real app, a keyboard and screen-reader pass by a person, a release
+build. The PR's before-and-after pictures are still to be taken.
+
 ## Differences from the plan's process
 
 - One branch (`docs/14-plan`) instead of `ui/14a-list-model` in its own worktree; no
@@ -418,7 +508,7 @@ keyboard and screen-reader pass, a release build. The PR's pictures are still to
 
 ## Next steps
 
-1. Batch B's 14e, then batch C (14f, 14g).
+1. Batch C (14f, 14g).
 2. One integration build for each batch: workspace tests, clippy, fmt, extension tests.
 3. External audit (the `claude` CLI is installed) on each part's diff; fix all findings in one
    pass; one verification build.

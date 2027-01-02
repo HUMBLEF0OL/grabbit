@@ -4151,6 +4151,18 @@ pub fn assistive_technology_listening() -> bool {
     unsafe { windows_sys::Win32::UI::Accessibility::UiaClientsAreListening() != 0 }
 }
 
+/// Windows' "Animation effects" (Accessibility settings → Visual effects) is on.
+pub fn animations_on() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut on: i32 = 1;
+    // SAFETY: a plain query into a BOOL it writes.
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    ok == 0 || on != 0
+}
+
 /// Rows a notch of the mouse wheel scrolls (Mouse settings → "lines to scroll at a time", 3
 /// unless changed); None when it is set to a screen at a time.
 pub fn wheel_lines() -> Option<f32> {

@@ -1781,15 +1781,6 @@ impl Opens {
         }
     }
 
-    /// How many files the download is.
-    pub fn count(&self) -> usize {
-        if self.folder {
-            self.largest.len() + self.more
-        } else {
-            1
-        }
-    }
-
     /// Open with...'s file: the main one, else the largest.
     pub fn with_target(&self) -> Option<&PathBuf> {
         self.main

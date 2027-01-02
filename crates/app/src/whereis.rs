@@ -291,6 +291,11 @@ pub fn line(ui: &Ui, x: f32, baseline: f32, right: f32, seen: Option<&Seen>, id:
         (right - time_w).max(at + 30.0),
     );
     let mut all = shown.map_or(rc, |s| s.union(rc));
+    // As it reads, for screen readers: "Germany, about 20 ms (near)".
+    let said = match &time {
+        Some((t, _)) => format!("{words}, {t}"), // not translated: two texts
+        None => words.clone(),
+    };
     if let Some((t, colour)) = time {
         let after = at + rc.width() + 6.0;
         let dot = winui::separator_dot(&p, after, baseline, winui::MUTED());
@@ -302,8 +307,10 @@ pub fn line(ui: &Ui, x: f32, baseline: f32, right: f32, seen: Option<&Seen>, id:
     } else {
         tooltip(seen)
     };
-    ui.interact(all, egui::Id::unique(("server-line", id)), Sense::hover())
-        .on_hover_text(full);
+    let resp = ui.interact(all, egui::Id::unique(("server-line", id)), Sense::hover());
+    let role = egui::Role::Label;
+    winui::expose(&resp, role, &winui::literal(&said), true, None);
+    resp.on_hover_text(full);
 }
 
 #[cfg(test)]

@@ -721,6 +721,21 @@ pub fn apply(ctx: &egui::Context) {
     });
     egui_extras::install_image_loaders(ctx);
     apply_theme(ctx);
+    set_animations(ctx, crate::win32::animations_on());
+}
+
+/// Whether what Grabbit draws may move: Windows' "Animation effects". Off, `animation_time` is 0,
+/// which egui's own animations, a row's turning ring (glyph.rs) and the dock's rise go by. Read
+/// at the start and as the window gets the keys back (from Windows' settings, say).
+pub fn set_animations(ctx: &egui::Context, on: bool) {
+    let time = if on {
+        egui::Style::default().animation_time
+    } else {
+        0.0
+    };
+    if ctx.global_style().animation_time != time {
+        ctx.all_styles_mut(|s| s.animation_time = time);
+    }
 }
 
 /// egui's own visuals from the active theme: each variant into its egui theme (the mode

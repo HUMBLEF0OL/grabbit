@@ -53,9 +53,15 @@ Fork changes a later pick may conflict with (port those picks by hand, naming th
     `look_done`, `done_targets`, `main_file`, `Opens`, `drag_out`, `dragged_out`
   - `win32.rs`: `take_hide_asked`, `HIDE_ASKED`, `SC_HIDE_TO_TRAY`, `thin_frame`'s `hide_item`,
     `copy_file_to_clipboard`; `winui.rs`: `CaptionButton::ToTray`, `buttons_at` (`join_buttons` is
-    kept, unused, for 14e's split Open); `chrome.rs`:
+    kept for 14e's split Open); `chrome.rs`:
     `popup_width`; the icon `ui-to-tray`
   - `tools/lab/progress-shots.ps1`: the dock's scenes (`/show dock:<state>`) take its pictures
+- Plan 14e: the dock's look. `dock.rs` works its places out each frame (`Geo`); no fixed `LEFT_W`,
+  `RIGHT_X`, `STRIP_W`, `TABLE_W`, and `progress::BAR_WIDTH` is gone (`glide_frame` takes the strip's
+  width). In `progress_view.rs` one `StateView` is every state's left part, Done too: `done_view`,
+  `done_lines`, `Side`, `Under`, `spoken` and `paint_name` are gone. Gone as well:
+  `Progress::queue` (the note says it), `model::Limit::after`, `dialogs::Opens::count`.
+  `winui::join_buttons` is used again, by the split Open.
 
 | upstream | status | date | ref | upstream subject | note |
 |---|---|---|---|---|---|

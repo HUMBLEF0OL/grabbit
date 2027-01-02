@@ -778,8 +778,10 @@ These ship in a later version, when they're ready.
   Details pane, its toolbar button and the Torrent submenu: a download's command, progress, Info,
   connections, and a torrent's files, peers and trackers; a start with the window shown opens it
   instead of a progress window; and the progress and Done windows are gone (14d): a download that
-  starts or finishes shows in the list alone. Left: the dock's own look, notifications,
-  and a small window by the tray for downloads started while Grabbit is hidden
+  starts or finishes shows in the list alone; and the dock's look (14e): the progress on one line
+  over a thin strip, a filled speed graph, framed tables, its parts one under the other in a
+  narrow window. Left: notifications, and a small window by the tray for downloads started while
+  Grabbit is hidden
 - 🔄 The browser extension's media list naming a file after its page, as an option: in review
 - ✅ A new look, "Graphite": a theme with its own colours, icons and typeface, the main window
   and every dialog restyled, with an optional paste bar and details pane; the plan and mockups are

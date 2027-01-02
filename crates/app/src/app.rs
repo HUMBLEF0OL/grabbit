@@ -60,6 +60,8 @@ struct Dock {
     from: Option<f64>,
     /// Its height last frame: the subject's row is scrolled clear when it grows.
     height: f32,
+    /// When it opened (egui's clock, seconds), while it comes up; none once it is there.
+    opened: Option<f64>,
     /// Where it was drawn, and its primary command, on screen.
     at: Option<egui::Rect>,
     primary: Option<egui::Rect>,
@@ -9495,9 +9497,18 @@ impl App {
         }
     }
 
+    /// Download `id`'s `Progress`, for the dock to open on it.
+    fn new_dock_view(&self, id: u64) -> Progress {
+        let mut pr = Progress::new(id);
+        if let Some(scene) = &self.scene {
+            scene.dress(&mut pr);
+        }
+        pr
+    }
+
     /// What the dock's `Progress` is told each frame: the limit its download is under
-    /// (upstream issue 1191; `running` downloads share the one for all), its queue, its When
-    /// done, the torrent session.
+    /// (upstream issue 1191; `running` downloads share the one for all), its When done,
+    /// its debrid service, the torrent session.
     fn feed(&self, p: &mut Progress, running: usize) {
         let item = self.items.iter().find(|i| i.id == p.id);
         p.limit = item.and_then(|i| self.limit_of(i, running));
@@ -9514,12 +9525,6 @@ impl App {
             progress::when_done_index(self.settings.show_complete),
             false,
         ));
-        // The queue it waits in, named in the dock (plan 13b).
-        p.queue = self
-            .queues
-            .iter()
-            .find(|q| q.items.contains(&p.id))
-            .map(|q| q.name.clone());
         if p.host.is_none() {
             p.host = Some(self.torrent_host.clone());
         }
@@ -9629,15 +9634,15 @@ impl App {
         why.into_iter().chain(it.notices.iter().cloned()).collect()
     }
 
-    /// The dock's height in a list pane `pane` high; 0 while it is closed, or a click opened it
-    /// and may become a double-click ([`Dock::from`]).
-    fn dock_height(&mut self, ctx: &egui::Context, pane: f32) -> f32 {
+    /// The dock's height in a list pane `pane` in size (its width lays the parts out); 0
+    /// while it is closed, or a click opened it and may become a double-click ([`Dock::from`]).
+    fn dock_height(&mut self, ctx: &egui::Context, pane: egui::Vec2) -> f32 {
         let now = ctx.input(|i| i.time);
         if let Some(wait) = self.dock_now.from.map(|from| from - now)
             && wait > 0.0
         {
             ctx.request_repaint_after(Duration::from_secs_f64(wait));
-            return self.dock_now.height.min(pane);
+            return self.dock_now.height.min(pane.y);
         }
         self.dock_now.from = None;
         let Some(it) = self
@@ -9647,7 +9652,32 @@ impl App {
             return 0.0;
         };
         let state = self.state(it);
-        progress::dock::height(ctx, it, state, &self.dock_lines(it, state), pane)
+        // Its `Progress` is here before the dock is drawn: what it says takes room.
+        let new;
+        let pr = match self.dock_view.as_ref().filter(|p| p.id == it.id) {
+            Some(pr) => pr,
+            None => {
+                new = self.new_dock_view(it.id);
+                &new
+            }
+        };
+        progress::dock::height(ctx, it, state, &self.dock_lines(it, state), pr, pane)
+    }
+
+    /// The dock header's note, a waiting download's detail too: the row's, but where an error
+    /// comes from (its reason is under the strip).
+    fn dock_note(&self, it: &Item, state: State) -> String {
+        if !state.is_error() {
+            return self.note(it, state);
+        }
+        if it.torrent.is_some() {
+            return crate::i18n::t("Torrent").to_owned();
+        }
+        // A debrid download's address is the service's, not where it came from.
+        match it.remote {
+            Some(_) => String::new(),
+            None => crate::i18n::ltr(it.url.host_str().unwrap_or_default()),
+        }
     }
 
     /// The details dock in `rc` (plan 14c): download `self.dock` with the
@@ -9656,6 +9686,7 @@ impl App {
     /// only; the rest of what it asks for is done here.
     fn paint_dock(&mut self, ui: &mut Ui, rc: egui::Rect, chosen: &mut Option<(Cmd, Option<u64>)>) {
         use progress::dock;
+        let closed = self.dock_now.at.is_none();
         (self.dock_now.at, self.dock_now.primary) = (None, None);
         let ctx = ui.ctx().clone();
         let Some(id) = self.dock.filter(|_| rc.height() > 0.0) else {
@@ -9664,13 +9695,10 @@ impl App {
             self.dock_now.focus = self.dock_now.focus.filter(|_| self.dock.is_some());
             return;
         };
-        let mut pr = self.dock_view.take_if(|p| p.id == id).unwrap_or_else(|| {
-            let mut pr = Progress::new(id);
-            if let Some(scene) = &self.scene {
-                scene.dress(&mut pr);
-            }
-            pr
-        });
+        let mut pr = self
+            .dock_view
+            .take_if(|p| p.id == id)
+            .unwrap_or_else(|| self.new_dock_view(id));
         self.feed(&mut pr, self.running());
         if let Some(d) = self.scene_dock(id) {
             (pr.limit, pr.service) = (d.limit, d.service.clone());
@@ -9680,6 +9708,39 @@ impl App {
         if self.in_dock(&ctx) {
             crate::chrome::drop_repeats(&ctx);
         }
+        // It comes up as it opens (a picture's scene has it there at once).
+        let now = ctx.input(|i| i.time);
+        if closed && self.scene.is_none() {
+            self.dock_now.opened = Some(now);
+        }
+        let rise = self
+            .dock_now
+            .opened
+            .filter(|_| self.scene.is_none())
+            .and_then(|at| dock::rise(&ctx, rc, now - at));
+        let mut rising = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("details-dock")
+                .max_rect(ui.max_rect()),
+        );
+        // The same `Ui` once it is there: what is in it keeps its ids.
+        let drawn = match rise {
+            Some((at, solid)) => {
+                // Over the dock's own place only: what is below the pane isn't drawn on.
+                let clip = ui
+                    .clip_rect()
+                    .intersect(winui::rect(rc.with_min_y(rc.top() - 64.0)));
+                rising.set_clip_rect(clip);
+                rising.multiply_opacity(solid);
+                ctx.request_repaint();
+                at
+            }
+            None => {
+                self.dock_now.opened = None;
+                rc
+            }
+        };
+        let ui = &mut rising;
         // What is drawn after this in the window's layer is the dock's.
         let layer = ui.layer_id();
         let before = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).count());
@@ -9688,6 +9749,7 @@ impl App {
             let input = dock::Input {
                 item,
                 state,
+                note: &self.dock_note(item, state),
                 main: self.docked_main(id),
                 opens: self.docked_opens(id),
                 lines: &self.dock_lines(item, state),
@@ -9696,7 +9758,7 @@ impl App {
                 focus: self.dock_now.focus,
                 menu_open: matches!(self.popup, Some((Popup::OpenFile(_), ..))),
             };
-            let out = dock::show(&mut pr, ui, rc, &input);
+            let out = dock::show(&mut pr, ui, drawn, &input);
             if out.drag && self.scene.is_none() {
                 dialogs::drag_out(&ctx, crate::MAIN_TITLE, id, &item.dest);
             }
@@ -10454,7 +10516,7 @@ impl App {
         self.list.room = room;
         // The dock at the pane's bottom; the list keeps the rest. As it opens or grows, its
         // row is scrolled clear of it, unless the user had scrolled that row out of sight.
-        let dock_h = self.dock_height(&ctx, pane.height());
+        let dock_h = self.dock_height(&ctx, pane.size());
         if dock_h > self.dock_now.height
             && let Some(row) = (self.dock)
                 .and_then(|d| ids.iter().position(|x| *x == d))
@@ -12538,6 +12600,10 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let back = |e: &egui::Event| matches!(e, egui::Event::WindowFocused(true));
+        if ui.input(|i| i.events.iter().any(back)) {
+            crate::theme::set_animations(ui.ctx(), crate::win32::animations_on());
+        }
         self.paint_frame(ui, frame);
     }
 }
@@ -17645,9 +17711,12 @@ mod row_rules_tests {
     /// The dock drawn on `id` after a click, past the time of a double-click.
     fn docked(w: &mut Win, id: u64) {
         w.click_row(id, PointerButton::Primary, Modifiers::NONE);
-        w.now += 1.0;
-        w.frame(vec![], Modifiers::NONE);
-        w.frame(vec![], Modifiers::NONE);
+        // Past the double-click's wait, then past its rise.
+        for _ in 0..2 {
+            w.now += 1.0;
+            w.frame(vec![], Modifiers::NONE);
+            w.frame(vec![], Modifiers::NONE);
+        }
         assert!(w.a.dock == Some(id) && w.a.dock_now.at.is_some());
     }
 
@@ -18446,6 +18515,166 @@ mod row_rules_tests {
         assert_eq!(focused, Some(crate::panes::paste_field_id()));
     }
 
+    /// The dock comes up once as it opens: not again for another row, nor in a picture's scene;
+    /// what is pressed has its place from the first frame.
+    #[test]
+    fn the_dock_rises_once() {
+        let mut w = Win::new(three());
+        // Whatever this computer's Windows says.
+        crate::theme::set_animations(&w.ctx, true);
+        w.a.open_dock(1);
+        w.frame(vec![], Modifiers::NONE);
+        let first = w.a.dock_now.primary.unwrap();
+        assert!(w.a.dock_now.opened.is_some());
+        let place = w.a.dock_now.at.unwrap();
+        let ids = w.a.dock_now.ids.clone();
+        w.now += 1.0;
+        w.frame(vec![], Modifiers::NONE);
+        let there = w.a.dock_now.primary.unwrap();
+        assert_eq!(w.a.dock_now.at, Some(place), "its place from the start");
+        assert_eq!(ids, w.a.dock_now.ids, "its controls are the same ones");
+        assert!(there.top() < first.top() && w.a.dock_now.opened.is_none());
+        docked(&mut w, 2);
+        w.a.open_dock(1);
+        w.frame(vec![], Modifiers::NONE);
+        assert!(w.a.dock_now.opened.is_none(), "already up");
+        w.a.close_dock();
+        w.frame(vec![], Modifiers::NONE);
+        w.a.open_dock(1);
+        w.frame(vec![], Modifiers::NONE);
+        assert!(w.a.dock_now.opened.is_some(), "opened again");
+        // Windows' animations off: there at once.
+        w.a.close_dock();
+        w.frame(vec![], Modifiers::NONE);
+        crate::theme::set_animations(&w.ctx, false);
+        w.a.open_dock(1);
+        w.frame(vec![], Modifiers::NONE);
+        assert!(w.a.dock_now.opened.is_none(), "no animations");
+        w.a.close_dock();
+        crate::theme::set_animations(&w.ctx, true);
+        w.frame(vec![], Modifiers::NONE);
+        let ctx = w.ctx.clone();
+        w.a.show_named("dock:running", &ctx);
+        w.frame(vec![], Modifiers::NONE);
+        assert!(w.a.dock_now.opened.is_none(), "a picture has it there");
+    }
+
+    /// What the dock is to a screen reader (plan 14e): tabs in a tab list, a table with its heads,
+    /// rows and cells, Info alone a group, its controls named for what they do.
+    #[test]
+    fn the_dock_reads_as_its_parts() {
+        use egui::accesskit::Role;
+        let mut w = Win::new(three());
+        w.ctx.enable_accesskit();
+        let ctx = w.ctx.clone();
+        let has = |w: &mut Win, role: Role, name: &str| {
+            nodes(w).iter().any(|(_, n)| {
+                n.role() == role
+                    && n.label().map(craft_i18n::strip_isolates).as_deref() == Some(name)
+            })
+        };
+        let show = |w: &mut Win, name: &str| {
+            w.a.show_named(name, &ctx);
+            w.frame(vec![], Modifiers::NONE);
+            w.frame(vec![], Modifiers::NONE);
+        };
+        show(&mut w, "dock:running:connections");
+        for (role, name) in [
+            (Role::TabList, "Details"),
+            (Role::Tab, "Connections"),
+            (Role::Table, "Connections"),
+            (Role::ColumnHeader, "Received"),
+            (Role::Cell, "1"),
+            (Role::ProgressIndicator, "Progress"),
+            (Role::Button, "Close details"),
+        ] {
+            assert!(has(&mut w, role, name), "{role:?} {name}");
+        }
+        show(&mut w, "dock:running");
+        // What is painted beside the strip and in Info: the amount and speed, the time left, the note.
+        let said: Vec<String> = (nodes(&mut w).iter())
+            .filter(|(_, n)| n.role() == Role::Label)
+            .filter_map(|(_, n)| n.label().or(n.value()).map(craft_i18n::strip_isolates))
+            .collect();
+        for text in [
+            "2.28 of 6.00 GB, 2.900 MB/s",
+            "21m left",
+            "downloads.example.org",
+            "unknown, about 80 ms (medium)",
+            "Can resume",
+            "Yes",
+        ] {
+            assert!(said.iter().any(|s| s == text), "{text}: {said:?}");
+        }
+        let all = nodes(&mut w);
+        let named = |start: &str| {
+            all.iter().any(|(_, n)| {
+                n.label()
+                    .is_some_and(|l| craft_i18n::strip_isolates(l).starts_with(start))
+            })
+        };
+        assert!(named("Open folder: ") && named("Copy address") && named("When done: "));
+        assert!(named("Limit in KB/s") && !named("Saved to"));
+        show(&mut w, "dock:video");
+        assert!(has(&mut w, Role::Group, "Info"));
+        assert!(!has(&mut w, Role::TabList, "Details"));
+    }
+
+    /// A folder's or a file's own "&" is in its name for screen readers.
+    #[test]
+    fn names_keep_their_ampersands_for_screen_readers() {
+        let mut items = three();
+        items[0].file_name = "R&D.zip".into();
+        items[0].dest = r"D:\R&D\R&D.zip".into();
+        let mut w = Win::new(items);
+        w.ctx.enable_accesskit();
+        docked(&mut w, 1);
+        let all = nodes(&mut w);
+        let named = |name: &str| {
+            all.iter()
+                .any(|(_, n)| n.label().map(craft_i18n::strip_isolates).as_deref() == Some(name))
+        };
+        assert!(named(r"Open folder: D:\R&D") && named("Details for R&D.zip"));
+    }
+
+    /// Below 900 points the right part goes under the left one, and what is typed in it stays.
+    #[test]
+    fn the_dock_stacks_in_a_narrow_window_and_keeps_its_box() {
+        let mut w = Win::new(three());
+        (w.width, w.height) = (1000.0, 900.0);
+        docked(&mut w, 1);
+        let text = limit_box(&mut w);
+        let ctx = w.ctx.clone();
+        ctx.memory_mut(|m| m.request_focus(text));
+        let wide = w.a.dock_now.height;
+        let x = ctx.read_response(text).unwrap().rect.left();
+        w.width = 800.0;
+        for _ in 0..3 {
+            w.frame(vec![], Modifiers::NONE);
+        }
+        let now = ctx.read_response(text).expect("the same box").rect.left();
+        assert!(now < x - 200.0 && w.a.dock_now.height > wide, "{x} {now}");
+        assert!(ctx.memory(|m| m.has_focus(text)), "still its keys");
+    }
+
+    /// What is said under the strip has its room from the first frame: the list over the dock
+    /// doesn't jump as its download changes.
+    #[test]
+    fn the_dock_has_its_height_at_once() {
+        for scene in ["dock:unknown-size", "dock:sharing", "dock:finishing"] {
+            let mut w = Win::new(three());
+            (w.width, w.height) = (800.0, 1400.0);
+            let ctx = w.ctx.clone();
+            w.a.show_named(scene, &ctx);
+            w.frame(vec![], Modifiers::NONE);
+            let first = w.a.dock_now.height;
+            for _ in 0..3 {
+                w.frame(vec![], Modifiers::NONE);
+            }
+            assert_eq!(w.a.dock_now.height, first, "{scene}");
+        }
+    }
+
     /// The dock's graph goes on while the dock is out of sight.
     #[test]
     fn the_docks_graph_goes_on_out_of_sight() {
@@ -18739,7 +18968,7 @@ mod row_rules_tests {
                     w.frame(vec![], Modifiers::NONE);
                 }
                 let at = w.a.dock_now.at.unwrap_or_else(|| panic!("{name}: drawn"));
-                assert!(at.height() > 150.0 && at.top() > 200.0, "{name}: {at:?}");
+                assert!(at.height() > 120.0 && at.top() > 200.0, "{name}: {at:?}");
                 assert_eq!(w.a.confirm_stop.is_some(), kind == Docked::CantResume);
                 assert!(w.a.items.len() == 3 && w.a.dock != Some(2), "{name}");
                 let k = w.a.shown_ids().iter().position(|id| Some(*id) == w.a.dock);

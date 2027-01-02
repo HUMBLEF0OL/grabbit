@@ -35,9 +35,9 @@ Grabbit refuses a torrent with file names your system can't write safely, says w
 
 ## While it downloads
 
-Click the torrent in the list to open its details. Its strip is the torrent's map of pieces, each place brighter the more of its pieces are in. **Info** lists the folder it's saved in, **From** (the copy button copies its magnet link; point at **Magnet link**, or move to it with Tab, for its info hash), its peers (connected and known), what it sent and its **Ratio**, its pieces (how many are here, of how many, and their size: a torrent waiting on its last piece shows it there), **Limit** and **When done**. What was sent adds up over all of the torrent's runs: it doesn't start again at 0 after a pause or a restart of Grabbit. The other tabs:
+Click the torrent in the list to open its details. Its strip is the torrent's map of pieces, each place brighter the more of its pieces are in. **Info** lists the folder it's saved in, **From** (click **Magnet link** to copy it; point at it for its info hash), its peers (connected and known), what it sent and its **Ratio**, its pieces (how many are here, of how many, and their size: a torrent waiting on its last piece shows it there), **Limit** and **When done**. What was sent adds up over all of the torrent's runs: it doesn't start again at 0 after a pause or a restart of Grabbit. The other tabs:
 
-- **Files** — each file, its size and how much of it is done. Files you unticked show **Skipped**. Tick or untick a file's box to change what is downloaded, even while the torrent runs. At least one file stays ticked. If you untick everything still missing, the torrent finishes. For a stopped torrent, or a finished one no longer shared, choose its files in **Properties → Files...**; a finished one that gets a file back there waits as stopped until you resume it, so nothing downloads unseen. Under the list: **Download in order** and **First and last pieces first**; **Recheck files** is at the right, beside them (see [Torrent commands](#torrent-commands)).
+- **Files** — each file, its size and how much of it is done. Files you unticked show **Skipped**. Tick or untick a file's box to change what is downloaded, even while the torrent runs. At least one file stays ticked. If you untick everything still missing, the torrent finishes. For a stopped torrent, or a finished one no longer shared, choose its files in **Properties → Files...**; a finished one that gets a file back there waits as stopped until you resume it, so nothing downloads unseen. Under the list: **Download in order** and **First and last pieces first**; then **Recheck files** (see [Torrent commands](#torrent-commands)).
 - **Peers** — the computers you are downloading from, with how much you received from and sent to each.
 - **Trackers** — the torrent's trackers. With none, Grabbit still finds peers without them (from the DHT and other peers). Under the list: **Add trackers...** and **Ask trackers again**.
 
@@ -60,7 +60,7 @@ These are in the right-click menu itself:
 - **Copy magnet link** — copies a magnet link for the torrent, with its trackers.
 - **Stop sharing** — on a finished torrent shared because **Keep sharing torrents after they finish** is on: it stops sending to other peers, and stays so after Grabbit restarts. **Start sharing** (in its place) shares it again; so does resuming it.
 
-The **From** row's copy button, in the torrent's details, copies the magnet link too.
+**Magnet link** in the **From** row of the torrent's details copies it too.
 
 Each command's outcome goes into the torrent's event log; point at its name in the list to read it.
 

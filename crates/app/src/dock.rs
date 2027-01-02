@@ -1,36 +1,96 @@
-//! The details dock's painter (plan 14c), a child module of progress_view.rs: the download
-//! chosen in the list, at the bottom of its pane. It draws one [`Progress`] with that module's
-//! painters at their own widths: the header (the name, its command, Close details), the
-//! reading, the strip, the reason and the speed graph at the left, and at the right the tabs
-//! (Info, Connections, a torrent's Files, Peers and Trackers). The app holds the `Progress` and
-//! runs what the dock asks for (app.rs).
+//! The details dock's painter (plan 14c, its look 14e), a child module of progress_view.rs: the
+//! download chosen in the list, at the bottom of its pane. It draws one [`Progress`] with that
+//! module's painters in the columns it works out ([`Geo`]): the header (the name, its note, its
+//! command, Close details), the reading, the strip, the reason and the speed graph at the left,
+//! and at the right the tabs (Info, Connections, a torrent's Files, Peers and Trackers), or all in
+//! one column where the list pane is narrow. The app holds the `Progress` and runs what the dock
+//! asks for (app.rs).
 
 use super::*;
 use crate::views::{MainFile, RowCmd, State};
 
-/// The header's height, its top rule included.
-pub const HEADER_H: f32 = 44.0;
-/// The body's width: the left part, then the right one from the right column's place.
-const BODY_W: f32 = RIGHT_X + LEFT_W + EDGE;
+/// The header's height, its top rule included; its text's baseline.
+pub const HEADER_H: f32 = 40.0;
+const HEADER_BASE: f32 = 23.0;
+/// The header's buttons' height (Close details as wide), the room between its parts.
+const BUTTON_H: f32 = 28.0;
+const HEADER_GAP: f32 = 10.0;
 /// The most of the list pane's height the dock takes.
 const SHARE: f32 = 0.62;
-/// The body's left part starts this much above the left block's origin: its name is the
-/// header's.
-const LIFT: f32 = 36.0;
-/// Where the left part's rows end, under two lines of a message, and where the graph starts.
-const MESSAGE_END: f32 = DETAIL_BASE - LIFT + 2.0 + MESSAGE_LINE + 4.0 + 8.0;
-// Without a reading (board 9) the reason and the advice, two lines each, end above it too.
-const _: () = assert!(
-    DETAIL_BASE - LIFT - NO_READING_LIFT + 2.0 + 3.0 * MESSAGE_LINE + 4.0 + 8.0 <= MESSAGE_END
-);
-const GRAPH_Y: f32 = MESSAGE_END + GAP;
-const GRAPH_END: f32 = GRAPH_Y + HEAD + GAP + GRAPH_H;
-/// The tables' rows shown at once.
-const ROWS: usize = 4;
-/// Where a tab's content starts, under the tabs; where Info's does without them.
-const TAB_Y: f32 = TOP + HEAD;
+/// The body's edges: either side, over it and under it.
+const EDGE: f32 = 20.0;
+const BODY_TOP: f32 = 2.0;
+const BODY_END: f32 = 18.0;
+/// The right part's width, and the room before it; stacked, the room over it.
+const RIGHT_W: f32 = 440.0;
+const PARTS_GAP: f32 = 36.0;
+const STACK_GAP: f32 = 18.0;
+/// The body's least width: narrower, it scrolls sideways.
+const MIN_W: f32 = 400.0;
 /// The header's arrow button.
-const MORE_W: f32 = 28.0;
+const MORE_W: f32 = 24.0;
+/// The dock comes up from this far below, in this long (seconds).
+const RISE: f32 = 28.0;
+const RISE_TIME: f64 = 0.26;
+
+/// Where the body's two parts are, from the body's top left corner: side by side, or the right
+/// one under the left where the list pane is narrow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Geo {
+    /// The body's width.
+    w: f32,
+    left_w: f32,
+    right_x: f32,
+    right_w: f32,
+    stacked: bool,
+}
+
+impl Geo {
+    /// For a body `w` wide, `stacked` or not.
+    fn new(w: f32, stacked: bool) -> Geo {
+        let w = w.max(MIN_W);
+        let inner = w - 2.0 * EDGE;
+        if stacked {
+            Geo {
+                w,
+                left_w: inner,
+                right_x: EDGE,
+                right_w: inner,
+                stacked,
+            }
+        } else {
+            let left_w = inner - PARTS_GAP - RIGHT_W;
+            Geo {
+                w,
+                left_w,
+                right_x: EDGE + left_w + PARTS_GAP,
+                right_w: RIGHT_W,
+                stacked,
+            }
+        }
+    }
+
+    /// For a dock `w` wide, `bar` of it its scroll bar's: stacked by the pane's own width, so
+    /// the bar's coming and going doesn't change it.
+    fn of(w: f32, bar: f32) -> Geo {
+        Geo::new(w - bar, crate::views::folded(w))
+    }
+
+    /// Where the right part starts under the body's top, the left one `left_h` high.
+    fn right_y(&self, left_h: f32) -> f32 {
+        if self.stacked {
+            BODY_TOP + left_h + STACK_GAP
+        } else {
+            BODY_TOP
+        }
+    }
+
+    /// The body's height with parts that high.
+    fn height(&self, left_h: f32, right_h: f32) -> f32 {
+        let right = self.right_y(left_h) + right_h;
+        ((BODY_TOP + left_h).max(right) + BODY_END).ceil()
+    }
+}
 
 /// The right part's tabs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,19 +158,21 @@ pub fn shown_tab(chosen: Tab, set: &[Tab]) -> Tab {
 
 /// Info's rows for a download of `kind` in `state` (plan 14's Info rows).
 fn info_rows(kind: Kind, state: State) -> Vec<Fact> {
-    const LIMIT: [Fact; 3] = [Fact::Limit, Fact::Remember, Fact::Note];
-    const WHEN: [Fact; 2] = [Fact::WhenDone, Fact::Force];
     let mut v = vec![Fact::Saved];
     if kind == Kind::Torrent {
         v.push(Fact::Source);
         match state {
-            State::Sharing => v.extend([Fact::Peers, Fact::Sent, Fact::UpLimit]),
-            State::Complete => v.push(Fact::Sent),
-            _ => {
-                v.extend([Fact::Peers, Fact::Sent, Fact::Pieces]);
-                v.extend(LIMIT);
-                v.extend(WHEN);
-            }
+            State::Sharing => v.extend([Fact::Peers, Fact::Sent, Fact::Ratio, Fact::UpLimit]),
+            State::Complete => v.extend([Fact::Sent, Fact::Ratio]),
+            _ => v.extend([
+                Fact::Peers,
+                Fact::Sent,
+                Fact::Ratio,
+                Fact::Pieces,
+                Fact::Limit,
+                Fact::Remember,
+                Fact::WhenDone,
+            ]),
         }
         return v;
     }
@@ -122,20 +184,15 @@ fn info_rows(kind: Kind, state: State) -> Vec<Fact> {
             } else {
                 v.extend([Fact::Source, Fact::Format, Fact::By]);
             }
-            v.extend(LIMIT);
-            v.extend(WHEN);
+            v.extend([Fact::Limit, Fact::WhenDone]);
         }
         State::Error | State::ExpiredLink | State::WebPage => {
             if file {
                 v.extend([Fact::Server, Fact::CanResume]);
             }
-            v.push(Fact::Source);
-            v.extend(WHEN);
+            v.extend([Fact::Source, Fact::WhenDone]);
         }
-        State::Waiting => {
-            v.push(Fact::Source);
-            v.extend(WHEN);
-        }
+        State::Waiting => v.extend([Fact::Source, Fact::WhenDone]),
         State::Complete | State::Sharing => {
             if file {
                 v.push(Fact::Server);
@@ -180,6 +237,9 @@ pub fn buttons(state: State, main: Option<&MainFile>, files: bool) -> Vec<(Butto
 pub struct Input<'a> {
     pub item: &'a Item,
     pub state: State,
+    /// Its row's note, the header's too (an error's: where it comes from); a waiting download's
+    /// detail.
+    pub note: &'a str,
     /// A finished download's look (the app's main-file cache) and its files.
     pub main: Option<&'a MainFile>,
     pub opens: Option<&'a crate::dialogs::Opens>,
@@ -222,36 +282,40 @@ pub struct Output {
     pub primary: Rect,
 }
 
-/// The body's height for a download of `kind` in `state` (`lines`: how many lines each of a
-/// finished one's messages takes): the taller of its left part and of its tallest tab, so a
-/// change of tab doesn't move the list.
-fn body_height(kind: Kind, state: State, graph: bool, lines: &[usize]) -> f32 {
-    let said: f32 = lines.iter().map(|n| *n as f32 * DONE_LINE + GAP).sum();
-    let left = if graph {
-        GRAPH_END
-    } else {
-        MESSAGE_END.max(DETAIL_BASE - LIFT + GAP + said)
-    };
-    let set = tab_set(kind, state);
-    let table = TITLES_H + ROWS as f32 * ROW_H;
-    let right = set
-        .iter()
-        .map(|tab| match tab {
-            Tab::Info => rows_end(&info_rows(kind, state), info_top(set)),
-            Tab::Connections => TAB_Y + GAP + HEAD + table,
-            Tab::Files | Tab::Peers | Tab::Trackers => TAB_Y + table + COMMANDS_H,
-        })
-        .fold(0.0, f32::max);
-    left.max(right) + 16.0
+/// What is said under the strip: the state's reason, then a finished download's `lines` (why its
+/// file can't open, its notices), in the error colour.
+fn said(reason: Option<&Reason>, lines: &[String]) -> Vec<Reason> {
+    let lines = lines.iter().map(|line| Reason {
+        text: line.clone(),
+        advice: None,
+        error: true,
+    });
+    reason.cloned().into_iter().chain(lines).collect()
 }
 
-/// Where Info's rows start: under the tabs, or at the top without them.
-fn info_top(set: &[Tab]) -> f32 {
-    if set.len() > 1 {
-        TAB_Y + 12.0
-    } else {
-        TOP + 4.0
-    }
+/// How many lines each of `said` takes `w` wide.
+fn line_counts(p: &egui::Painter, said: &[Reason], w: f32) -> Vec<usize> {
+    said.iter().map(|r| reason_lines(p, r, w).len()).collect()
+}
+
+/// The right part's height for a download of `kind` in `state`: its tallest tab's, so a
+/// change of tab doesn't move the list. `commands`: how high a torrent tab's commands are.
+fn right_height(kind: Kind, state: State, commands: impl Fn(TTab) -> f32) -> f32 {
+    let set = tab_set(kind, state);
+    let top = tabs_height(set);
+    set.iter()
+        .map(|tab| match tab.torrent() {
+            Some(part) => TABLE_H + commands(part),
+            None if *tab == Tab::Info => rows_h(info_rows(kind, state).len()),
+            None => TABLE_H,
+        })
+        .fold(0.0, f32::max)
+        + top
+}
+
+/// What the tabs take over the open one's content: nothing with Info alone.
+fn tabs_height(set: &[Tab]) -> f32 {
+    if set.len() > 1 { ROW_H + ROW_GAP } else { 0.0 }
 }
 
 /// The speed graph shows: a file or a video that runs.
@@ -259,13 +323,64 @@ fn has_graph(kind: Kind, state: State) -> bool {
     kind != Kind::Torrent && state == State::Downloading
 }
 
-/// The dock's height in a list pane `pane` high: as its content needs, at most 62 % of the pane
-/// (the rest scrolls).
-pub fn height(ctx: &egui::Context, item: &Item, state: State, lines: &[String], pane: f32) -> f32 {
+/// The dock's height in a list pane `pane` in size: as its content needs, at most 62 % of the
+/// pane (the rest scrolls). `pr`: the download's.
+pub fn height(
+    ctx: &egui::Context,
+    item: &Item,
+    state: State,
+    lines: &[String],
+    pr: &Progress,
+    pane: egui::Vec2,
+) -> f32 {
+    let reason = shown(
+        pr,
+        item,
+        item.snap.as_ref(),
+        state == State::Sharing,
+        None,
+        "",
+    )
+    .reason;
+    let p = ctx.layer_painter(egui::LayerId::background());
+    let most = (pane.y * SHARE).floor();
+    let (_, _, whole) = laid_out(
+        &p,
+        item,
+        state,
+        &said(reason.as_ref(), lines),
+        pane.x,
+        most - HEADER_H,
+    );
+    (HEADER_H + whole).min(most)
+}
+
+/// The body of `item`'s dock `width` wide with `room` under its header: where its parts are (what
+/// a scroll bar takes left out when it needs one), the left part's height and its own.
+fn laid_out(
+    p: &egui::Painter,
+    item: &Item,
+    state: State,
+    said: &[Reason],
+    width: f32,
+    room: f32,
+) -> (Geo, f32, f32) {
     let kind = Kind::of(item);
-    let counts = done_line_counts(ctx, lines);
-    let whole = HEADER_H + body_height(kind, state, has_graph(kind, state), &counts);
-    whole.min((pane * SHARE).floor())
+    let at = |bar: f32| {
+        let geo = Geo::of(width, bar);
+        let left = left_height(&line_counts(p, said, geo.left_w), has_graph(kind, state));
+        let right = right_height(kind, state, |tab| {
+            extras_height(p, &extras_of(tab, item), geo.right_w)
+        });
+        (geo, left, geo.height(left, right))
+    };
+    let whole = at(0.0);
+    // As the pane they are in decides it (`scale::pane`).
+    if crate::scale::over(whole.2, room, p.pixels_per_point()) {
+        at(crate::scrollbar::THICK)
+    } else {
+        whole
+    }
 }
 
 /// "<command> <name>": a header button's name for screen readers.
@@ -290,22 +405,45 @@ fn say_name(resp: &Response, name: String) {
         .accesskit_node_builder(resp.id, |n| n.set_label(name));
 }
 
-/// The primary's look: filled for what gets the download going or opens it, plain for what
-/// stops it (plan 13's filled-button rule).
-fn look(cmd: RowCmd, primary: bool, enabled: bool) -> ButtonKind {
+/// A command's look (plan 14's primary-command rule): never filled; what gets the download going
+/// or opens it in the accent, what stops it in the secondary ink; one that can't be pressed greyed.
+fn look(cmd: RowCmd, enabled: bool) -> ButtonKind {
     match cmd {
-        _ if !enabled => ButtonKind::Disabled,
-        RowCmd::Stop | RowCmd::StopSharing => ButtonKind::Normal,
-        _ if primary => ButtonKind::Accent,
-        _ => ButtonKind::Normal,
+        _ if !enabled => ButtonKind::QuietDisabled,
+        RowCmd::Stop | RowCmd::StopSharing => ButtonKind::Quiet,
+        _ => ButtonKind::QuietAccent,
     }
+}
+
+/// How far up the dock is `gone` seconds after it opened, 0 to 1 (fast, then slowing).
+fn risen(gone: f64) -> f32 {
+    let left = 1.0 - (gone / RISE_TIME).clamp(0.0, 1.0);
+    (1.0 - left * left * left) as f32
+}
+
+/// The dock on its way up `gone` seconds after it opened: where it is drawn for its place `rc`,
+/// and how solid. None once it is there, or where Windows' animations are off.
+pub fn rise(ctx: &egui::Context, rc: Rect, gone: f64) -> Option<(Rect, f32)> {
+    let moves = ctx.global_style().animation_time > 0.0;
+    (moves && gone < RISE_TIME).then(|| {
+        let up = risen(gone.max(0.0));
+        (rc.translate(vec2(0.0, (RISE * (1.0 - up)).round())), up)
+    })
 }
 
 /// The dock in `rc` (English points), at the bottom of the list pane.
 pub(crate) fn show(pr: &mut Progress, ui: &mut Ui, rc: Rect, input: &Input) -> Output {
     let p = ui.painter().clone();
     let c = crate::theme::colors();
-    p.rect_filled(winui::rect(rc), 0.0, winui::BG());
+    // A soft shadow over the list's end (the board's `0 -14px 32px -20px`).
+    let shadow = egui::epaint::Shadow {
+        offset: [0, -14],
+        blur: 32,
+        spread: 0,
+        color: Color32::from_black_alpha(115),
+    };
+    p.add(shadow.as_shape(winui::rect(rc.shrink(20.0)), 0.0));
+    p.rect_filled(winui::rect(rc), 0.0, c.panel);
     winui::solid(
         &p,
         winui::rect(Rect::from_min_size(rc.min, vec2(rc.width(), 1.0))),
@@ -320,7 +458,10 @@ pub(crate) fn show(pr: &mut Progress, ui: &mut Ui, rc: Rect, input: &Input) -> O
         &crate::i18n::fmt(
             // i18n: the region at the bottom of the list with the chosen download's details, for screen readers; {name} the download
             crate::i18n::t("Details for {name}"),
-            &[("name", &crate::i18n::isolate(&item.file_name))],
+            &[(
+                "name",
+                &winui::literal(&crate::i18n::isolate(&item.file_name)),
+            )],
         ),
         true,
         None,
@@ -334,10 +475,14 @@ pub(crate) fn show(pr: &mut Progress, ui: &mut Ui, rc: Rect, input: &Input) -> O
         .is_some()
         .then(|| pr.torrent_data(item))
         .flatten();
-    let shown = shown(pr, item, snap, d.as_ref());
+    let sharing = input.state == State::Sharing;
+    let shown = shown(pr, item, snap, sharing, d.as_ref(), input.note);
+    let said = said(shown.reason.as_ref(), input.lines);
+    let room = rc.height() - HEADER_H;
+    let laid = laid_out(&p, item, input.state, &said, rc.width(), room);
     let ppp = ctx.pixels_per_point();
     if item.live.is_some()
-        && let Some(every) = super::super::glide_frame(drawn.rate, item.size, ppp)
+        && let Some(every) = super::super::glide_frame(drawn.rate, item.size, ppp, laid.0.left_w)
     {
         ctx.request_repaint_after(every);
     }
@@ -356,14 +501,15 @@ pub(crate) fn show(pr: &mut Progress, ui: &mut Ui, rc: Rect, input: &Input) -> O
         // or the window's width changes.
         let id = egui::Id::unique("dock-header");
         let _place = winui::Place::enter(id, pos2(rc.right(), rc.top()));
-        header_row(ui, &p, rc, input, &shown, &mut out);
+        header_row(ui, &p, rc, input, &mut out);
     }
     body(
         pr,
         ui,
         rc,
         input,
-        &shown,
+        laid,
+        (&shown, &said),
         (bar, &drawn.segments),
         d.as_ref(),
         &mut out,
@@ -373,16 +519,20 @@ pub(crate) fn show(pr: &mut Progress, ui: &mut Ui, rc: Rect, input: &Input) -> O
     out
 }
 
-/// The header: the name (a finished download's file is dragged out of it) with the state's word,
-/// an error's site, the commands, Close details.
-fn header_row(
-    ui: &mut Ui,
-    p: &egui::Painter,
-    rc: Rect,
-    input: &Input,
-    shown: &StateView,
-    out: &mut Output,
-) {
+/// The room for the name of the `room` up to the commands: what its note, `note_w` wide, leaves,
+/// and never less than 60 % of it.
+fn name_room(room: f32, note_w: f32) -> f32 {
+    let note = if note_w > 0.0 {
+        (note_w.ceil() + HEADER_GAP + 1.0).min(room * 0.4)
+    } else {
+        0.0
+    };
+    (room - note).max(0.0)
+}
+
+/// The header: the name (a finished download's file is dragged out of it) and its note, the
+/// commands, Close details.
+fn header_row(ui: &mut Ui, p: &egui::Painter, rc: Rect, input: &Input, out: &mut Output) {
     let item = input.item;
     let name = item.file_name.as_str();
     let set = buttons(
@@ -391,55 +541,52 @@ fn header_row(
         input.opens.is_some_and(|o| !o.largest.is_empty()),
     );
     let width = |b: Button| match b {
-        Button::Cmd(c) => winui::icon_label_button_width(p, c.label()),
+        Button::Cmd(c) => winui::quiet_button_width(p, c.label()),
         Button::More => MORE_W,
         Button::OpenFile => {
-            (winui::text_width(p, crate::i18n::t("Open file")) + 28.0 + 18.0).ceil()
+            let text = winui::text_width(p, crate::i18n::t("Open file"));
+            (text + 8.0 + MORE_W).ceil()
         }
     };
+    // Open and its arrow are one button, in two parts.
+    let gap = |b: Button| if b == Button::More { 0.0 } else { 2.0 };
     let y = rc.top() + (HEADER_H - BUTTON_H) / 2.0;
-    let close_x = rc.right() - 12.0 - ICON_BUTTON;
-    let all: f32 = set.iter().map(|(b, _)| width(*b) + GAP).sum();
-    let mut x = (close_x - all).max(rc.left() + EDGE);
+    let close_x = rc.right() - 12.0 - BUTTON_H;
+    let all: f32 = set.iter().map(|(b, _)| width(*b) + gap(*b)).sum();
+    let mut x = (close_x - HEADER_GAP - all).max(rc.left() + EDGE);
 
-    // The name, up to the commands.
-    let o = pos2(rc.left(), rc.top() + 5.0);
-    let room = (x - 16.0 - rc.left() - EDGE).clamp(0.0, LEFT_W);
+    // The name, then its note in the room left up to the commands.
+    let (from, to) = (rc.left() + EDGE, x - HEADER_GAP);
+    let base = rc.top() + HEADER_BASE;
+    // A long name leaves the note its room.
+    let note_w = winui::text_width_font(p, small(), input.note);
+    let room = name_room(to - from, note_w);
     let gone = matches!(
         input.main,
         Some(MainFile::Gone(_) | MainFile::FolderGone(_))
     );
     let finished = matches!(input.state, State::Complete | State::Sharing);
     let mut first = None;
-    if finished && !gone {
+    let mut note = input.note;
+    let end = if finished && !gone {
         let folder = input.opens.is_some_and(|o| o.folder);
         let id = egui::Id::unique(("dock-name", item.id));
-        let resp = name_row(ui, o, room, (name, folder), id);
+        let (resp, end) = name_row(ui, from, base, room, (name, folder), id);
         out.drag = resp.drag_started();
-        first = Some(resp);
-    } else {
-        // A finished one's word is its reading.
-        let word = shown.word.as_ref().filter(|_| !finished);
-        paint_name(ui, p, o, room, name, word);
-    }
-    // An error's site, where there is room for it.
-    if input.state.is_error() && item.torrent.is_none() && item.remote.is_none() {
-        let host = crate::i18n::ltr(item.url.host_str().unwrap_or_default());
-        let (from, to) = (rc.left() + RIGHT_X, x - 16.0);
-        if to - from > 60.0 {
-            let base = o.y + NAME_BASE;
-            cell(
-                ui,
-                p,
-                face(12.0),
-                from,
-                base,
-                to,
-                &host,
-                muted(),
-                "dock-note",
-            );
+        if resp.hovered() || resp.has_focus() {
+            // i18n: a finished download's name in its details, under the pointer or with the keys: what it does
+            note = crate::i18n::t("Drag out");
         }
+        first = Some(resp);
+        end
+    } else {
+        let f = medium(13.0);
+        let at = cell(ui, p, f, from, base, from + room, name, ink(), "dock-name");
+        winui::rect(at).right()
+    };
+    let from = end + HEADER_GAP;
+    if to - from > 24.0 {
+        cell(ui, p, small(), from, base, to, note, muted(), "dock-note");
     }
 
     // The commands. The primary keeps the keys when it becomes another one (Resume, then Stop)
@@ -448,14 +595,16 @@ fn header_row(
         .ctx()
         .data(|d| d.get_temp::<egui::Id>(primary_key()))
         .is_some_and(|id| ui.ctx().memory(|m| m.has_focus(id)));
+    let mut opens: Option<(Response, ButtonKind)> = None;
     for (k, &(button, on)) in set.iter().enumerate() {
         let w = width(button);
+        x += gap(button);
         let at = winui::rect(Rect::from_min_size(pos2(x, y), vec2(w, BUTTON_H)));
-        x += w + GAP;
+        x += w;
         match button {
             Button::Cmd(cmd) => {
                 let on = on && (k > 0 || input.enabled);
-                let kind = look(cmd, k == 0, on);
+                let kind = look(cmd, on);
                 let resp = winui::icon_label_button(ui, at, cmd.icon(), cmd.label(), kind);
                 say_name(&resp, named(cmd.label(), name));
                 if resp.clicked() && on {
@@ -468,40 +617,52 @@ fn header_row(
                         resp.request_focus();
                     }
                     ui.ctx().data_mut(|d| d.insert_temp(primary_key(), resp.id));
-                    first.get_or_insert(resp);
+                    first.get_or_insert(resp.clone());
                 }
+                opens = Some((resp, kind));
             }
             Button::More | Button::OpenFile => {
-                let kind = if on {
-                    ButtonKind::Normal
-                } else {
-                    ButtonKind::Disabled
+                let kind = match button {
+                    _ if !on => ButtonKind::QuietDisabled,
+                    Button::More => ButtonKind::QuietAccent,
+                    _ => ButtonKind::Quiet,
                 };
                 let label = if button == Button::More {
                     ""
                 } else {
                     crate::i18n::mark("Open file")
                 };
-                let resp = winui::button(ui, at, label, kind, false, None);
-                let chevron = resp.clone().with_new_rect(Rect::from_min_max(
-                    pos2(
-                        if winui::rtl() {
-                            at.left()
-                        } else {
-                            at.right() - MORE_W
-                        },
-                        at.top(),
-                    ),
-                    pos2(
-                        if winui::rtl() {
-                            at.left() + MORE_W
-                        } else {
-                            at.right()
-                        },
-                        at.bottom(),
-                    ),
-                ));
-                winui::button_chevron(ui, &chevron, kind);
+                // Its label before its arrow, not centred in it.
+                let resp = winui::button(ui, at, "", kind, false, None);
+                if button == Button::OpenFile {
+                    let color = if on {
+                        secondary()
+                    } else {
+                        super::super::disabled()
+                    };
+                    let (text_x, base) = (x - w + 8.0, rc.top() + HEADER_BASE);
+                    let text = crate::i18n::t(label);
+                    let drawn = winui::text(p, text_x, base, text, color);
+                    // Underlined under the pointer, as the other commands.
+                    if on && resp.hovered() && !resp.is_pointer_button_down_on() {
+                        let y = base + 2.0;
+                        winui::fill(p, drawn.left(), y, drawn.right(), y, color);
+                    }
+                }
+                let arrow = if winui::rtl() {
+                    Rect::from_min_size(at.min, vec2(MORE_W, at.height()))
+                } else {
+                    Rect::from_min_size(
+                        pos2(at.right() - MORE_W, at.top()),
+                        vec2(MORE_W, at.height()),
+                    )
+                };
+                if button == Button::More
+                    && let Some((open, its)) = &opens
+                {
+                    winui::join_buttons(ui, (open, *its), (&resp, kind));
+                }
+                winui::button_chevron(ui, &resp.clone().with_new_rect(arrow), kind);
                 let command = if button == Button::More {
                     crate::i18n::mark("More ways to open")
                 } else {
@@ -526,8 +687,8 @@ fn header_row(
         }
     }
     let at = winui::rect(Rect::from_min_size(
-        pos2(close_x, rc.top() + (HEADER_H - ICON_BUTTON) / 2.0),
-        vec2(ICON_BUTTON, ICON_BUTTON),
+        pos2(close_x, y),
+        vec2(BUTTON_H, BUTTON_H),
     ));
     // i18n: the button that closes the details at the bottom of the list
     let tip = crate::i18n::mark("Close details");
@@ -548,23 +709,20 @@ fn primary_key() -> egui::Id {
 }
 
 /// Under the header, scrolled when the dock is too low or too narrow for it: the left part and
-/// the tabs.
+/// the tabs, where `laid` puts them.
 #[allow(clippy::too_many_arguments)]
 fn body(
     pr: &mut Progress,
     ui: &mut Ui,
     rc: Rect,
     input: &Input,
-    shown: &StateView,
+    (geo, left_h, whole): (Geo, f32, f32),
+    (shown, said): (&StateView, &[Reason]),
     drawn: (f64, &[(u64, f64)]),
     d: Option<&Details>,
     out: &mut Output,
 ) {
     let (item, state) = (input.item, input.state);
-    let kind = Kind::of(item);
-    let graph_on = has_graph(kind, state);
-    let counts = done_line_counts(ui.ctx(), input.lines);
-    let size = vec2(BODY_W, body_height(kind, state, graph_on, &counts));
     let below = winui::rect(Rect::from_min_max(
         pos2(rc.left(), rc.top() + HEADER_H),
         rc.max,
@@ -574,62 +732,42 @@ fn body(
     pr.init_limits(item);
     // Scrolled from its top for another download.
     let id = egui::Id::unique(("dock-body", item.id));
-    crate::scale::pane(&mut rest, id, size, |ui, o| {
-        let _surface = winui::Surface::enter(o.x, o.x + BODY_W);
+    crate::scale::pane(&mut rest, id, vec2(geo.w, whole), |ui, o| {
+        let _surface = winui::Surface::enter(o.x, o.x + geo.w);
         let p = ui.painter().clone();
-        left_part(pr, ui, &p, o, input, shown, drawn, d, graph_on);
-        out.action = right_part(pr, ui, &p, o, input, d, &mut out.tab);
+        let at = o + vec2(EDGE, BODY_TOP);
+        let w = geo.left_w;
+        let strip = shown.strip.clone().unwrap_or_else(|| {
+            let no_size = pr.sample_look == Some(Look::UnknownSize);
+            let (snap, merging) = (item.snap.as_ref(), pr.sample_merging);
+            strip_of(item, snap, merging, d, drawn, no_size, w)
+        });
+        paint_state(ui, &p, at, w, shown, &strip, said);
+        if has_graph(Kind::of(item), state) {
+            graph(ui, &p, at + vec2(0.0, left_h - GRAPH_H), w, pr);
+        }
+        // Its controls are known by their place in it: they keep the keys and what is typed in
+        // them as the window is resized, also across the width where it goes under the left part.
+        let at = o + vec2(geo.right_x, geo.right_y(left_h));
+        let _place = winui::Place::enter(egui::Id::unique(("dock-right", item.id)), at);
+        out.action = right_part(pr, ui, &p, at, geo.right_w, input, d, &mut out.tab);
     });
 }
 
-#[allow(clippy::too_many_arguments)]
-fn left_part(
-    pr: &Progress,
-    ui: &Ui,
-    p: &egui::Painter,
-    o: Pos2,
-    input: &Input,
-    shown: &StateView,
-    drawn: (f64, &[(u64, f64)]),
-    d: Option<&Details>,
-    graph_on: bool,
-) {
-    let item = input.item;
-    let at = o - vec2(0.0, LIFT);
-    if input.state == State::Complete {
-        let files = input.opens.map_or(1, |o| o.count());
-        let view = done_view(item.size.unwrap_or(item.downloaded), files);
-        if let Some(strip) = &view.strip {
-            paint_state(ui, p, at, &view, strip);
-        }
-    } else {
-        let no_size = pr.sample_look == Some(Look::UnknownSize);
-        let strip = shown.strip.clone().unwrap_or_else(|| {
-            strip_of(
-                item,
-                item.snap.as_ref(),
-                pr.sample_merging,
-                d,
-                drawn,
-                no_size,
-            )
-        });
-        paint_state(ui, p, at, shown, &strip);
-    }
-    if matches!(input.state, State::Complete | State::Sharing) {
-        done_lines(ui, p, at, DETAIL_BASE + GAP, input.lines);
-    }
-    if graph_on {
-        graph(ui, p, o + vec2(EDGE - RIGHT_X, GRAPH_Y - TOP), pr);
-    }
+/// The commands under `tab`'s table of `item`, for their room: as they are whatever runs.
+fn extras_of(tab: TTab, item: &Item) -> Vec<Extra> {
+    extras(None, tab, item, None)
 }
 
-/// The tabs (none with Info alone) and the open one's content. What it asks for.
+/// The tabs (none with Info alone) and the open one's content, `w` wide from `o`. What it asks
+/// for.
+#[allow(clippy::too_many_arguments)]
 fn right_part(
     pr: &mut Progress,
     ui: &mut Ui,
     p: &egui::Painter,
     o: Pos2,
+    w: f32,
     input: &Input,
     d: Option<&Details>,
     chosen: &mut Tab,
@@ -638,46 +776,69 @@ fn right_part(
     let kind = Kind::of(item);
     let set = tab_set(kind, state);
     let tab = shown_tab(input.tab, set);
+    let current = set.iter().position(|t| *t == tab).unwrap_or(0);
     if set.len() > 1 {
         let labels: Vec<&str> = set.iter().map(|t| t.label()).collect();
-        let current = set.iter().position(|t| *t == tab).unwrap_or(0);
-        if let Some(i) = tabs(ui, p, o, TOP, &labels, current) {
+        if let Some(i) = tabs(ui, p, o, w, &labels, current) {
             *chosen = set[i];
         }
     }
+    let at = o + vec2(0.0, tabs_height(set));
+    // The open tab's panel, named by its tab; Info alone: a group of that name.
+    let panel = Rect::from_min_size(
+        at,
+        vec2(w, rows_h(info_rows(kind, state).len()).max(TABLE_H)),
+    );
+    let id = egui::Id::unique(("progress-panel", ui.ctx().viewport_id()));
+    let panel = ui.interact(winui::rect(panel), id, Sense::hover());
+    if set.len() > 1 {
+        winui::expose(&panel, egui::Role::TabPanel, "", true, None);
+        let tab = tab_id(ui.ctx(), current).accesskit_id();
+        ui.ctx()
+            .accesskit_node_builder(id, |n| n.set_labelled_by(vec![tab]));
+    } else {
+        let name = crate::i18n::t(Tab::Info.label());
+        winui::expose(&panel, egui::Role::Group, name, true, None);
+    }
+    let mut inside = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("progress-panel")
+            .max_rect(panel.rect)
+            .accessibility_parent(id),
+    );
+    inside.set_clip_rect(ui.clip_rect());
+    let ui = &mut inside;
     match (tab, tab.torrent()) {
         (Tab::Connections, _) => {
-            connections(ui, p, o, TAB_Y + GAP, item.snap.as_ref(), ROWS);
+            connections(ui, p, at, w, item.snap.as_ref());
             Action::None
         }
         (_, Some(part)) => {
-            tab_table(pr, part, ui, p, o, d, TAB_Y, ROWS);
-            let under = TAB_Y + TITLES_H + ROWS as f32 * ROW_H + 12.0;
-            let action = torrent_commands(pr, part, ui, o, item, d, under);
-            // After the boxes, for Tab: the order they are read in.
-            let recheck = if part == TTab::Files {
-                recheck_files(pr, ui, o, item, under - 4.0)
-            } else {
-                Action::None
-            };
-            if matches!(action, Action::None) {
-                recheck
-            } else {
-                action
-            }
+            let end = tab_table(pr, part, ui, p, at, w, d);
+            let commands = extras(Some(pr), part, item, d);
+            // They keep the keys as the table over them grows.
+            let at = pos2(at.x, end + GAP);
+            let id = egui::Id::unique(("dock-commands", item.id, tab.label()));
+            let _place =
+                winui::Place::enter(id, winui::rect(Rect::from_min_size(at, vec2(w, 0.0))).min);
+            torrent_commands(ui, at, w, &commands)
         }
-        _ => {
-            let at = o + vec2(RIGHT_X - EDGE, 0.0);
-            let rows = info_rows(kind, state);
-            let snap = item.snap.as_ref();
-            fact_rows(pr, ui, p, at, item, snap, d, info_top(set), &rows)
-        }
+        _ => fact_rows(pr, ui, p, at, w, item, d, &info_rows(kind, state)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long name is cut before its note goes.
+    #[test]
+    fn a_long_name_leaves_its_note_room() {
+        assert_eq!(name_room(400.0, 0.0), 400.0);
+        assert_eq!(name_room(400.0, 99.0), 400.0 - 100.0 - HEADER_GAP);
+        assert_eq!(name_room(400.0, 900.0), 240.0, "a long note is cut too");
+        assert_eq!(name_room(-5.0, 0.0), 0.0);
+    }
 
     const STATES: [State; 9] = [
         State::Downloading,
@@ -691,18 +852,79 @@ mod tests {
         State::Complete,
     ];
 
-    /// The primary is filled for what gets the download going or opens it, never for what stops
-    /// it; what can't be pressed is greyed; any other command is plain.
+    /// Plan 14's primary-command rule (it replaces plan 13's filled-button one): no command is
+    /// filled; what gets the download going or opens it is in the accent, what stops it isn't.
     #[test]
-    fn only_a_primary_that_does_not_stop_is_filled() {
-        for stops in [RowCmd::Stop, RowCmd::StopSharing] {
-            assert_eq!(look(stops, true, true), ButtonKind::Normal);
+    fn a_primary_command_is_quiet_and_in_the_accent_unless_it_stops() {
+        for state in STATES {
+            for main in [None, Some(MainFile::FolderOnly)] {
+                let cmd = crate::views::primary(state, main.as_ref());
+                let stops = matches!(state, State::Downloading | State::Checking | State::Sharing);
+                let want = if stops {
+                    ButtonKind::Quiet
+                } else {
+                    ButtonKind::QuietAccent
+                };
+                assert_eq!(look(cmd, true), want, "{state:?}");
+                assert_eq!(look(cmd, false), ButtonKind::QuietDisabled);
+            }
         }
-        for goes in [RowCmd::Resume, RowCmd::Open, RowCmd::OpenFolder] {
-            assert_eq!(look(goes, true, true), ButtonKind::Accent);
-            assert_eq!(look(goes, false, true), ButtonKind::Normal);
-            assert_eq!(look(goes, true, false), ButtonKind::Disabled);
+    }
+
+    /// Side by side from 900 points of the list pane's width, the right part 440 wide and 36 after
+    /// the left one; stacked below, each as wide as the dock between its edges.
+    #[test]
+    fn the_parts_stack_below_900_points() {
+        let wide = Geo::of(900.0, 0.0);
+        assert!(!wide.stacked);
+        assert_eq!((wide.left_w, wide.right_w), (384.0, RIGHT_W));
+        assert_eq!(wide.right_x, EDGE + 384.0 + PARTS_GAP);
+        assert_eq!(wide.right_y(100.0), BODY_TOP);
+        assert_eq!(wide.height(100.0, 200.0), BODY_TOP + 200.0 + BODY_END);
+        let narrow = Geo::of(899.0, 0.0);
+        assert!(narrow.stacked);
+        assert_eq!((narrow.left_w, narrow.right_w), (859.0, 859.0));
+        assert_eq!(narrow.right_x, EDGE);
+        assert_eq!(narrow.right_y(100.0), BODY_TOP + 100.0 + STACK_GAP);
+        assert_eq!(
+            narrow.height(100.0, 200.0),
+            BODY_TOP + 100.0 + STACK_GAP + 200.0 + BODY_END
+        );
+        // A scroll bar takes its room from the left part and doesn't stack them.
+        let barred = Geo::of(900.0, 14.0);
+        assert!(!barred.stacked);
+        assert_eq!((barred.left_w, barred.right_w), (370.0, RIGHT_W));
+        assert_eq!(Geo::of(300.0, 0.0).w, MIN_W, "scrolled sideways");
+    }
+
+    /// A file's parts have their place in the strip at the dock's own widths: as wide as their
+    /// share of the file, the last one to the strip's end.
+    #[test]
+    fn segments_fill_the_strip_at_the_docks_widths() {
+        for pane in [600.0, 760.0, 899.0, 900.0, 1080.0, 1920.0] {
+            let w = Geo::of(pane, 0.0).left_w;
+            let parts = segment_parts(&[(0, 250.0), (250, 375.0)], 1000, w).unwrap();
+            assert_eq!(parts[0].x0, 0.0);
+            assert!((parts[0].x1 + PART_GAP - w / 4.0).abs() < 0.01, "{pane}");
+            assert!((parts[1].x0 - w / 4.0).abs() < 0.01);
+            assert!((parts[1].x1 - w).abs() < 0.01);
+            assert!((parts[1].fill - w * 0.625).abs() < 0.01);
         }
+    }
+
+    /// It comes up from below and fades in within 0.26 s; at once where Windows' animations are
+    /// off.
+    #[test]
+    fn the_dock_rises_unless_motion_is_reduced() {
+        let ctx = egui::Context::default();
+        let rc = Rect::from_min_size(pos2(0.0, 300.0), vec2(900.0, 260.0));
+        let (at, solid) = rise(&ctx, rc, 0.0).unwrap();
+        assert_eq!((at.top(), solid), (300.0 + RISE, 0.0));
+        let (mid, half) = rise(&ctx, rc, 0.1).unwrap();
+        assert!(mid.top() < at.top() && mid.top() >= 300.0 && half > 0.5);
+        assert_eq!(rise(&ctx, rc, RISE_TIME), None);
+        ctx.all_styles_mut(|s| s.animation_time = 0.0);
+        assert_eq!(rise(&ctx, rc, 0.0), None);
     }
 
     /// Info always, Connections for a running file only, a torrent's three in every state.
@@ -739,34 +961,25 @@ mod tests {
     #[test]
     fn info_rows_follow_the_table() {
         use Fact::*;
-        let limit = [Limit, Remember, Note];
-        let when = [WhenDone, Force];
-        let all = |parts: &[&[Fact]]| parts.concat();
         for state in [State::Downloading, State::Stopped] {
             assert_eq!(
                 info_rows(Kind::File, state),
-                all(&[&[Saved, Server, CanResume, Source], &limit, &when])
+                [Saved, Server, CanResume, Source, Limit, WhenDone]
             );
             assert_eq!(
                 info_rows(Kind::Video, state),
-                all(&[&[Saved, Source, Format, By], &limit, &when])
+                [Saved, Source, Format, By, Limit, WhenDone]
             );
         }
         for state in [State::Error, State::ExpiredLink, State::WebPage] {
             assert_eq!(
                 info_rows(Kind::File, state),
-                all(&[&[Saved, Server, CanResume, Source], &when])
+                [Saved, Server, CanResume, Source, WhenDone]
             );
-            assert_eq!(
-                info_rows(Kind::Video, state),
-                all(&[&[Saved, Source], &when])
-            );
+            assert_eq!(info_rows(Kind::Video, state), [Saved, Source, WhenDone]);
         }
         for kind in [Kind::File, Kind::Video] {
-            assert_eq!(
-                info_rows(kind, State::Waiting),
-                all(&[&[Saved, Source], &when])
-            );
+            assert_eq!(info_rows(kind, State::Waiting), [Saved, Source, WhenDone]);
         }
         assert_eq!(
             info_rows(Kind::File, State::Complete),
@@ -776,11 +989,15 @@ mod tests {
         for state in STATES {
             let rows = info_rows(Kind::Torrent, state);
             match state {
-                State::Sharing => assert_eq!(rows, [Saved, Source, Peers, Sent, UpLimit]),
-                State::Complete => assert_eq!(rows, [Saved, Source, Sent]),
+                State::Sharing => {
+                    assert_eq!(rows, [Saved, Source, Peers, Sent, Ratio, UpLimit])
+                }
+                State::Complete => assert_eq!(rows, [Saved, Source, Sent, Ratio]),
                 _ => assert_eq!(
                     rows,
-                    all(&[&[Saved, Source, Peers, Sent, Pieces], &limit, &when]),
+                    [
+                        Saved, Source, Peers, Sent, Ratio, Pieces, Limit, Remember, WhenDone
+                    ],
                     "{state:?}"
                 ),
             }
@@ -833,23 +1050,19 @@ mod tests {
                 ]
             );
         }
-        // What stops a download is never filled; what gets it going is.
-        assert_eq!(look(RowCmd::Stop, true, true), ButtonKind::Normal);
-        assert_eq!(look(RowCmd::StopSharing, true, true), ButtonKind::Normal);
-        assert_eq!(look(RowCmd::Resume, true, true), ButtonKind::Accent);
-        assert_eq!(look(RowCmd::Open, false, false), ButtonKind::Disabled);
     }
 
-    /// Every tab fits the body's height, whatever the state.
+    /// Every tab fits the right part's height, whatever the state.
     #[test]
-    fn the_body_is_as_high_as_its_tallest_part() {
+    fn the_right_part_is_as_high_as_its_tallest_tab() {
         for kind in [Kind::File, Kind::Video, Kind::Torrent] {
             for state in STATES {
-                let h = body_height(kind, state, has_graph(kind, state), &[2, 2]);
+                let h = right_height(kind, state, |_| 34.0);
                 let set = tab_set(kind, state);
-                assert!(h >= rows_end(&info_rows(kind, state), info_top(set)));
-                assert!(h >= DETAIL_BASE - LIFT + GAP + 2.0 * (2.0 * DONE_LINE + GAP));
-                assert!(!has_graph(kind, state) || h >= GRAPH_END);
+                let top = tabs_height(set);
+                assert!(h >= top + rows_h(info_rows(kind, state).len()));
+                assert!(!set.contains(&Tab::Connections) || h >= top + TABLE_H);
+                assert!(kind != Kind::Torrent || h >= top + TABLE_H + 34.0);
             }
         }
     }

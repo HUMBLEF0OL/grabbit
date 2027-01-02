@@ -440,16 +440,22 @@ pub fn pane<R>(
     out
 }
 
+/// Whether `content` points don't fit in `view`, so a scroll bar shows.
+///
+/// One device pixel over is the window's client rounded down at the interface size (520 points at
+/// 125 % is 650 px, and the client came back 649), not content left out: both bars showed over a
+/// window whose content was wholly visible (#672). Counted in whole device pixels, so the
+/// conversion's float noise can't tip it either way.
+pub(crate) fn over(content: f32, view: f32, ppp: f32) -> bool {
+    ((content - view) * ppp).round() > 1.0
+}
+
 /// Which scroll bars a `content` needs in `view`: (vertical, horizontal), both in points, with
 /// `ppp` device pixels to a point. A bar takes room from the other direction, which can make
 /// that one needed too.
 fn bars(content: Vec2, view: Vec2, ppp: f32) -> (bool, bool) {
     use crate::scrollbar::THICK;
-    // One device pixel over is the window's client rounded down at the interface size (520
-    // points at 125 % is 650 px, and the client came back 649), not content left out: both bars
-    // showed over a window whose content was wholly visible (#672). Counted in whole device
-    // pixels, so the conversion's float noise can't tip it either way.
-    let over = |content: f32, view: f32| ((content - view) * ppp).round() > 1.0;
+    let over = |content: f32, view: f32| over(content, view, ppp);
     let mut v = over(content.y, view.y);
     let h = over(content.x, view.x - if v { THICK } else { 0.0 });
     v = v || (h && over(content.y, view.y - THICK));

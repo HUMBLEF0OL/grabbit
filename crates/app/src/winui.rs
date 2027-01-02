@@ -2410,12 +2410,18 @@ enum EditCmd {
 /// value, a version, an address): the whole text goes to the clipboard. Ctrl+C does the same
 /// while `resp` has the focus.
 pub fn copy_menu(resp: &Response, text: &str) {
+    let ctx = &resp.ctx;
+    if resp.has_focus() && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
+        crate::copy_text(ctx, text.to_owned());
+    }
+    copy_menu_only(resp, text);
+}
+
+/// [`copy_menu`] without Ctrl+C: for a button where the window's own Ctrl+C goes on.
+pub fn copy_menu_only(resp: &Response, text: &str) {
     use crate::chrome::{MenuEntry, PopupResult};
     let ctx = resp.ctx.clone();
     let key = resp.id.with("copy-menu");
-    if resp.has_focus() && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
-        crate::copy_text(&ctx, text.to_owned());
-    }
     if resp.secondary_clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
@@ -3093,6 +3099,25 @@ pub enum ButtonKind {
     Danger,
     /// A quiet button (a footer's Help): no face or border until the pointer is on it.
     Ghost,
+    /// The details dock's commands (plan 14e): never a face or a border, a wash and the label
+    /// underlined under the pointer; in the secondary ink, in the accent, greyed.
+    Quiet,
+    QuietAccent,
+    QuietDisabled,
+}
+
+impl ButtonKind {
+    /// It can be pressed.
+    fn enabled(self) -> bool {
+        !matches!(self, ButtonKind::Disabled | ButtonKind::QuietDisabled)
+    }
+
+    fn quiet(self) -> bool {
+        matches!(
+            self,
+            ButtonKind::Quiet | ButtonKind::QuietAccent | ButtonKind::QuietDisabled
+        )
+    }
 }
 
 /// Push button: #333333 fill, 1 px rounded (r 4) border by state, text centred with its
@@ -3183,6 +3208,16 @@ const BUTTON_ICON_GAP: f32 = 6.0;
 /// the label and the mockup's 14 at either end (`.btn`). Narrower, the label ends in "...".
 pub fn icon_label_button_width(p: &Painter, label: &str) -> f32 {
     (BUTTON_ICON + BUTTON_ICON_GAP + text_width(p, crate::i18n::t(label)) + 2.0 * 14.0).ceil()
+}
+
+/// A quiet button's icon ([`ButtonKind::Quiet`]), and the room either side of it and its label.
+const QUIET_ICON: f32 = 14.0;
+const QUIET_PAD: f32 = 8.0;
+
+/// How wide a quiet [`icon_label_button`] is with its (translated) `label` whole.
+pub fn quiet_button_width(p: &Painter, label: &str) -> f32 {
+    let text = text_width(p, crate::i18n::t(label));
+    (QUIET_ICON + BUTTON_ICON_GAP + text + 2.0 * QUIET_PAD).ceil()
 }
 
 /// How wide a [`button`] must be for its translated `label` to show whole, with the room it
@@ -4177,7 +4212,7 @@ pub fn button_chevron(ui: &Ui, resp: &Response, kind: ButtonKind) {
     } else {
         kind
     };
-    let state = State::of(resp, kind != ButtonKind::Disabled);
+    let state = State::of(resp, kind.enabled());
     let face = button_colors(kind, state, crate::theme::colors());
     let c = resp.rect.center();
     ui.painter().line(
@@ -4193,10 +4228,6 @@ pub fn button_chevron(ui: &Ui, resp: &Response, kind: ButtonKind) {
 /// Two buttons side by side (`left` ending where `right` starts) drawn as one control, a split
 /// button (a finished download's Open | ▾, plan 13d): square where they meet, a divider between
 /// them, each part in its own state with its own focus ring. After both are drawn.
-#[expect(
-    dead_code,
-    reason = "the dock's split Open draws with it from plan 14e"
-)]
 pub fn join_buttons(ui: &Ui, left: (&Response, ButtonKind), right: (&Response, ButtonKind)) {
     let p = ui.painter();
     let c = crate::theme::colors();
@@ -4213,7 +4244,7 @@ pub fn join_buttons(ui: &Ui, left: (&Response, ButtonKind), right: (&Response, B
     // Each part's face drawn as the whole control's, over its rounded corners at the seam only.
     for (k, (resp, kind)) in [left, right].into_iter().enumerate() {
         let kind = filled(kind);
-        let state = State::of(resp, kind != ButtonKind::Disabled);
+        let state = State::of(resp, kind.enabled());
         let face = button_colors(kind, state, c);
         let (x0, x1) = if k == 0 {
             (seam - radius - 1.0, seam)
@@ -4232,6 +4263,8 @@ pub fn join_buttons(ui: &Ui, left: (&Response, ButtonKind), right: (&Response, B
     let face = button_colors(kind, State::Normal, c);
     let divider = if kind == ButtonKind::Accent {
         face.text.gamma_multiply(0.3)
+    } else if kind.quiet() {
+        c.button_border
     } else {
         face.border
     };
@@ -4529,7 +4562,12 @@ fn button_face(
     icon: Option<&str>,
     press: PressFocus,
 ) -> Response {
-    let enabled = kind != ButtonKind::Disabled;
+    let enabled = kind.enabled();
+    let side = if kind.quiet() {
+        QUIET_ICON
+    } else {
+        BUTTON_ICON
+    };
     let sense = if enabled {
         Sense::click()
     } else {
@@ -4572,8 +4610,8 @@ fn button_face(
     // An icon takes its side and a gap of the label's room; the pair is centred.
     let icon_room = match icon {
         // An icon alone ([`icon_only_button`]) is centred without a gap after it.
-        Some(_) if label.is_empty() => BUTTON_ICON,
-        Some(_) => BUTTON_ICON + BUTTON_ICON_GAP,
+        Some(_) if label.is_empty() => side,
+        Some(_) => side + BUTTON_ICON_GAP,
         None => 0.0,
     };
     let label_room = Rect::from_min_max(pos2(rc.left() + icon_room, rc.top()), rc.max);
@@ -4590,10 +4628,10 @@ fn button_face(
     };
     if let Some(need) = icon {
         let glyph = Rect::from_min_size(
-            pos2(icon_x, (rc.center().y - BUTTON_ICON / 2.0).round()),
-            vec2(BUTTON_ICON, BUTTON_ICON),
+            pos2(icon_x, (rc.center().y - side / 2.0).round()),
+            vec2(side, side),
         );
-        let px = BUTTON_ICON * ui.ctx().pixels_per_point();
+        let px = side * ui.ctx().pixels_per_point();
         if let Some((src, tint)) = crate::themeicons::graphite(need, px, face.text, enabled) {
             let img = egui::Image::new(src);
             if let Ok(egui::load::TexturePoll::Ready { texture }) =
@@ -4616,6 +4654,9 @@ fn button_face(
     };
     // Centred in a rect on screen: placed by its left, not by an English pen.
     let drawn = text_at(p, tahoma(), x, baseline, &shown, face.text);
+    if kind.quiet() && state == State::Hot && !shown.is_empty() {
+        hline(p, drawn.left(), drawn.right(), baseline + 2.0, face.text);
+    }
     let mut pressed_by_key = false;
     if let Some(before) = mnemonic
         && let Some(letter) = shown[before.len()..].chars().next()
@@ -4765,6 +4806,23 @@ fn button_colors(kind: ButtonKind, state: State, c: &crate::palette::Palette) ->
             },
         };
     }
+    if kind.quiet() {
+        let fill = match state {
+            State::Pressed => c.button_pressed,
+            State::Hot | State::Open => c.button_hot,
+            State::Normal | State::Disabled => Color32::TRANSPARENT,
+        };
+        return Face {
+            fill,
+            border: Color32::TRANSPARENT,
+            bottom: Color32::TRANSPARENT,
+            text: match kind {
+                ButtonKind::QuietAccent => c.link,
+                ButtonKind::QuietDisabled => c.text_disabled,
+                _ => c.text_secondary,
+            },
+        };
+    }
     if kind == ButtonKind::Accent {
         // The accent filled, a shade lighter under the pointer and darker pressed.
         let (fill, text) = match state {
@@ -4790,9 +4848,11 @@ fn button_colors(kind: ButtonKind, state: State, c: &crate::palette::Palette) ->
         ButtonKind::Default | ButtonKind::Accent | ButtonKind::Danger => {
             (c.button_default_border, c.button_default_bottom)
         }
-        ButtonKind::Disabled | ButtonKind::Ghost => {
-            (c.button_disabled_border, c.button_disabled_border)
-        }
+        ButtonKind::Disabled
+        | ButtonKind::Ghost
+        | ButtonKind::Quiet
+        | ButtonKind::QuietAccent
+        | ButtonKind::QuietDisabled => (c.button_disabled_border, c.button_disabled_border),
     };
     let face = Face {
         fill: match state {
@@ -5334,6 +5394,11 @@ pub fn expose(resp: &Response, role: egui::Role, label: &str, enabled: bool, on:
         info.selected = on;
         info
     });
+}
+
+/// A name for [`expose`] with data in it (a path, a file's name): its "&"s are its own.
+pub fn literal(name: &str) -> String {
+    name.replace('&', "&&")
 }
 
 /// A drop-down list for screen readers and UI Automation, whose list (the shared popup) they

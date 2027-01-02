@@ -135,9 +135,9 @@ downloading** (also **Esc**) or **Stop anyway** (it would start over from the be
 
 Click a download and its details open under the list, which keeps at least a third of the room. They stay open as you go to other downloads, and show the last one you clicked or went to with the arrow keys; selecting more with **Ctrl** or **Shift** leaves them as they are. **Esc** or the **×** closes them. A download you start opens them too, while the main window is shown.
 
-At the top are the download's name, with a handle to drag a finished file by, and its command: **Stop**, **Resume**, **Retry**, **Refresh download address...**, **Open in browser** or **Stop sharing**. A finished download has **Open** and, under the arrow beside it, **Open with...**; with no one main file, **Open folder** and **Open file** with its largest files. A file moved or deleted since is said, with **Open folder** in its place. Below are how far it is, the speed and the last minute's graph, and beside them:
+At the top are the download's name, which a finished file is dragged out by, and its command: **Stop**, **Resume**, **Retry**, **Refresh download address...**, **Open in browser** or **Stop sharing**. A finished download has **Open** and, under the arrow beside it, **Open with...**; with no one main file, **Open folder** and **Open file** with its largest files. A file moved or deleted since is said, with **Open folder** in its place. Below are how far it is, the speed and the last minute's graph, and beside them (under them in a window narrower than 900 points):
 
-- **Info** — where it is saved (the button opens the folder), where it comes from (the button copies the address), its server, whether it can resume, its own **Limit**, and **When done**. See [Connections and speed](connections-and-speed.md#a-downloads-progress).
+- **Info** — where it is saved (click the folder to open it), where it comes from (click the address to copy it), its server, whether it can resume, its own **Limit**, and **When done**. See [Connections and speed](connections-and-speed.md#a-downloads-progress).
 - **Connections** — what each connection of a running file is doing.
 - **Files**, **Peers** and **Trackers** — for a torrent. See [Torrents](torrents.md#while-it-downloads).
 

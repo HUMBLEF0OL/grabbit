@@ -476,7 +476,7 @@ id = "first-complete"
 page = "guide-first-download.md"
 under = "Steps"
 take = "dock:done+@main"
-ring = ["Open garden-plans.pdf", "Open folder"]
+ring = ["Open garden-plans.pdf", "Open folder:"]
 alt = "The Done window with Open and Open folder"
 caption = "Done: Open the file, or Open folder."
 

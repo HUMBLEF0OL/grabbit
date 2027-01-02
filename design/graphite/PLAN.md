@@ -121,7 +121,8 @@ A phase is ticked when its PR is merged into `dev` on origin (00, Paperwork).
       `/show dock:<state>[:<tab>]`)
 - [x] 14d The progress and Done windows retired (no download opens a window; `/show progress`
       refused; the shot scripts take the dock's scenes)
-- [ ] 14e The dock's look
+- [x] 14e The dock's look (one line over a thin strip, the area graph, framed tables, stacked below
+      900 points, its rise)
 - [ ] 14f Flyout, notifications, taskbar, When done
 - [ ] 14g The flyout's look
 

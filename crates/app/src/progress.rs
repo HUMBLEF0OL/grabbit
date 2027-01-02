@@ -25,8 +25,6 @@ const GLIDE_FRAME: std::time::Duration = std::time::Duration::from_millis(80);
 /// The app's own frames while a download runs (app.rs): a bar slower than a pixel in this long
 /// needs no frames of its own.
 const APP_FRAME: f64 = 0.25;
-/// The strip's width ([`view::STRIP_W`]).
-const BAR_WIDTH: f64 = view::STRIP_W as f64;
 /// A figure reached in about the time the last one took to come, a quarter more (seconds): the
 /// next one comes before the bar has stopped, so it never halts between figures that keep
 /// coming. Within these bounds (a figure after a long pause glides in half a second).
@@ -67,13 +65,13 @@ struct Drawn {
     rate: f64,
 }
 
-/// When the dock wants its next frame while its bar moves at `rate` bytes a second of `total`, on
-/// a screen of `ppp` pixels a point: when the bar has moved a pixel, 12.5 frames a second at most;
-/// none when it moves less than a pixel between the app's own frames (a slow download, an unknown
-/// size, a bar standing still).
-fn glide_frame(rate: f64, total: Option<u64>, ppp: f32) -> Option<std::time::Duration> {
+/// When the dock wants its next frame while its bar, `width` points wide, moves at `rate` bytes a
+/// second of `total`, on a screen of `ppp` pixels a point: when the bar has moved a pixel, 12.5
+/// frames a second at most; none when it moves less than a pixel between the app's own frames (a
+/// slow download, an unknown size, a bar standing still).
+fn glide_frame(rate: f64, total: Option<u64>, ppp: f32, width: f32) -> Option<std::time::Duration> {
     let total = total.filter(|t| *t > 0)? as f64;
-    let pixels = rate / total * BAR_WIDTH * f64::from(ppp);
+    let pixels = rate / total * f64::from(width) * f64::from(ppp);
     let every = 1.0 / pixels;
     (pixels > 0.0 && every < APP_FRAME)
         .then(|| std::time::Duration::from_secs_f64(every).max(GLIDE_FRAME))
@@ -223,13 +221,11 @@ pub struct Progress {
     pub keep_sharing: bool,
     /// A debrid download's service by name, its From row (set by the app each frame).
     pub service: Option<String>,
-    /// The queue it waits in, by name (set by the app each frame): "Waiting in Main queue".
-    pub queue: Option<String>,
     /// The torrent session (the app's), for a finished torrent still shared without a `Run`:
     /// its tabs read the session directly.
     pub host: Option<crate::torrents::Host>,
     /// The speed limit holding the download back (set by the app each frame, upstream issue
-    /// 1191): the detail line names it after the speed, the speed graph draws it dashed.
+    /// 1191): the speed graph names it and draws it dashed.
     pub limit: Option<crate::model::Limit>,
     /// The bar and the segment map between figures.
     glide: Glide,
@@ -275,9 +271,9 @@ pub enum Action {
         all: bool,
         size: u64,
     },
-    /// The From row's copy button: the download's address (a torrent's: `Torrent(CopyMagnet)`).
+    /// The From row's address pressed: copies it (a torrent's: `Torrent(CopyMagnet)`).
     CopyAddress,
-    /// Saved to's folder button: the download in its folder.
+    /// Saved to's folder pressed: shows the download in it.
     OpenFolder,
     /// A torrent's command from the dock (plan 13b).
     Torrent(TorrentCmd),
@@ -308,7 +304,6 @@ impl Progress {
             pending_when: None,
             keep_sharing: false,
             service: None,
-            queue: None,
             host: None,
             limit: None,
             glide: Glide::default(),
@@ -481,8 +476,9 @@ struct Samples<'a> {
     word: Option<&'a str>,
 }
 
-/// The download's status word ("Receiving data...", "Stopped", "Error: {error}"): beside its
-/// name and in its line (progress_view.rs). `samples`: a made-up download's state said instead of the
+/// The download's status word ("Receiving data...", "Stopped", "Error: {error}"): its
+/// reading while nothing is in yet, a live stream's line under the strip (progress_view.rs).
+/// `samples`: a made-up download's state said instead of the
 /// download's own.
 fn status_word(item: &Item, snap: Option<&Snapshot>, samples: Samples) -> String {
     match item.status {
@@ -862,7 +858,7 @@ mod tests {
 
 #[cfg(test)]
 mod glide_tests {
-    use super::{BAR_WIDTH, GLIDE_HOLD, GLIDE_MAX, Glide, glide_frame};
+    use super::{GLIDE_HOLD, GLIDE_MAX, Glide, glide_frame};
 
     /// Figures every quarter second (`delta` bytes more each), read by frames every 40 ms that
     /// don't fall on them, as the app reads them: (time, the figure, what is drawn) a frame.
@@ -1000,18 +996,21 @@ mod glide_tests {
         let total = Some(100 * 1024 * 1024);
         // 100 MB at 10 MB/s: 40 pixels a second of the 400-point strip, at the cap.
         assert_eq!(
-            glide_frame(10.0 * mb, total, 1.0),
+            glide_frame(10.0 * mb, total, 1.0, 400.0),
             Some(Duration::from_millis(80))
         );
         // At 2 MB/s: 8 pixels a second (12 at 150 %).
-        let every = glide_frame(2.0 * mb, total, 1.0).unwrap();
-        assert!((every.as_secs_f64() - 1.0 / (0.02 * BAR_WIDTH)).abs() < 1e-3);
-        let every = glide_frame(2.0 * mb, total, 1.5).unwrap();
-        assert!((every.as_secs_f64() - 1.0 / (0.03 * BAR_WIDTH)).abs() < 1e-3);
+        let every = glide_frame(2.0 * mb, total, 1.0, 400.0).unwrap();
+        assert!((every.as_secs_f64() - 1.0 / (0.02 * 400.0)).abs() < 1e-3);
+        let every = glide_frame(2.0 * mb, total, 1.5, 400.0).unwrap();
+        assert!((every.as_secs_f64() - 1.0 / (0.03 * 400.0)).abs() < 1e-3);
         // At 0.5 MB/s: 2 pixels a second, the app's 4 frames do.
-        assert_eq!(glide_frame(0.5 * mb, total, 1.0), None);
-        assert_eq!(glide_frame(0.0, total, 1.0), None);
-        assert_eq!(glide_frame(10.0 * mb, None, 1.0), None);
-        assert_eq!(glide_frame(10.0 * mb, Some(0), 1.0), None);
+        assert_eq!(glide_frame(0.5 * mb, total, 1.0, 400.0), None);
+        // Across a wider strip (a wide window) the same speed is more pixels.
+        let wide = glide_frame(0.5 * mb, total, 1.0, 1600.0).unwrap();
+        assert!((wide.as_secs_f64() - 1.0 / (0.005 * 1600.0)).abs() < 1e-3);
+        assert_eq!(glide_frame(0.0, total, 1.0, 400.0), None);
+        assert_eq!(glide_frame(10.0 * mb, None, 1.0, 400.0), None);
+        assert_eq!(glide_frame(10.0 * mb, Some(0), 1.0, 400.0), None);
     }
 }

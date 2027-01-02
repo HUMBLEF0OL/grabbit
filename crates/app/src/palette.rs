@@ -86,7 +86,7 @@ palette! {
     text_disabled: "text.disabled", "Disabled text, the one grey of every greyed control and label" = grey(0x8a), grey(0x8a);
     // Dark: #ababab, 4.5:1 on the dark tab page (#a0a0a0 was 4.0:1 there, 4.4:1 on the window).
     muted: "text.muted", "Secondary text: notes, sizes, versions" = grey(0xab), grey(0x6d);
-    link: "link", "Text that opens something" = rgb(0x99, 0xc8, 0xff), rgb(0x00, 0x66, 0xcc);
+    link: "link", "Text that opens something, and a command in a download's details" = rgb(0x99, 0xc8, 0xff), rgb(0x00, 0x66, 0xcc);
     // Dark: #ff9999, 5:1 on the dark tab page (#ff8080 was 4.3:1 there).
     error: "error", "Error text" = rgb(0xff, 0x99, 0x99), rgb(0xc4, 0x2b, 0x1c);
     // Dark: the error colour (light mode's #c42b1c was 2:1 on the dark dialog).
@@ -162,17 +162,17 @@ palette! {
     check_mark: "check.mark", "The tick or dot on the checked accent" = grey(0x00), grey(0xff);
     // ---- progress and meters ----
     progress_track: "progress.track", "A progress bar's track" = grey(0x9a), grey(0x86);
-    progress_bar: "progress.bar", "A progress bar's fill" = rgb(0x60, 0xcd, 0xff), rgb(0x00, 0x78, 0xd4);
+    progress_bar: "progress.bar", "A progress bar's fill, and the line of a download's speed graph" = rgb(0x60, 0xcd, 0xff), rgb(0x00, 0x78, 0xd4);
     meter_track: "meter.track", "A meter's track (a download's part done)" = grey(0x2b), grey(0xe6);
     meter_edge: "meter.edge", "A meter's edge" = grey(0x4b), grey(0xbc);
     meter_fill: "meter.fill", "A meter's fill" = rgb(0x0f, 0x7b, 0x0f), rgb(0x0f, 0x7b, 0x0f);
     // ---- lists and tables ----
     list: "list", "The download list's background" = grey(0x39), grey(0xff);
     list_frame: "list.frame", "A list's, a table's or a box's outline" = grey(0x5a), rgb(0x82, 0x87, 0x90);
-    grid: "grid", "Grid lines between a list's rows in dialogs" = grey(0x40), grey(0xf0);
+    grid: "grid", "Grid lines between a list's rows in dialogs, and the floor of a download's speed graph" = grey(0x40), grey(0xf0);
     list_grid: "list.grid", "The download list's grid lines" = grey(0x55), grey(0xf0);
     header: "header", "Every list's and table's column headers" = grey(0x19), grey(0xff);
-    header_line: "header.line", "A header's bottom line in dialogs' lists" = grey(0x4e), grey(0xe5);
+    header_line: "header.line", "A header's bottom line in dialogs' lists, and the tables' frames in a download's details" = grey(0x4e), grey(0xe5);
     header_sep: "header.sep", "The dividers between column headers" = grey(0x63), grey(0xe5);
     table_line: "table.line", "The dividers in the link grabber's and Add torrent's tables" = grey(0x4a), grey(0xe5);
     sort_arrow: "header.sort-arrow", "The sort chevron" = grey(0xc8), grey(0x60);
@@ -218,7 +218,7 @@ palette! {
     piece_missing: "pieces.missing", "A piece not here yet" = grey(0x45), grey(0xd6);
     strip_error: "strip.error", "The strip in a download's details: the part a failed download is missing" = rgb(0x44, 0x27, 0x26), rgb(0xfd, 0xe7, 0xe9);
     strip_error_hatch: "strip.error.hatch", "That part's hatching" = rgb(0x5e, 0x30, 0x2e), rgb(0xf6, 0xc9, 0xc5);
-    strip_accent: "strip.accent", "The strip in a download's details while a step after the bytes (a check, a join) goes on: its track" = rgb(0x2d, 0x4a, 0x60), rgb(0xe5, 0xf1, 0xfb);
+    strip_accent: "strip.accent", "In a download's details: the strip's track while a step after the bytes (a check, a join) goes on, its stripes while a debrid service downloads, and the area under the speed graph" = rgb(0x2d, 0x4a, 0x60), rgb(0xe5, 0xf1, 0xfb);
     // ---- title bars we draw ----
     caption: "caption", "A title bar Grabbit draws itself" = grey(0x20), grey(0xff);
     caption_text: "caption.text", "Its title and glyphs" = grey(0xff), grey(0x00);
@@ -232,7 +232,7 @@ palette! {
     drop_edge: "drop-target.edge", "The drop target's edge at rest" = grey(0x8d), grey(0x8d);
     // ---- the Graphite layout's parts: drawn only where `[controls] chrome = "graphite"`. The
     // classic look keeps today's colours, derived themes get theirs from derive.rs ----
-    panel: "panel", "A band behind the title bar, toolbar, status bar and dialog footers (Graphite layout)" = grey(0x39), grey(0xf0);
+    panel: "panel", "A band behind the title bar, toolbar, status bar, dialog footers and a download's details (Graphite layout)" = grey(0x39), grey(0xf0);
     tile: "tile", "The square behind a dialog's or an empty list's icon (Graphite layout)" = grey(0x44), grey(0xe6);
     text_secondary: "text.secondary", "Secondary text: toolbar labels, menu titles and icons, the Categories tree, the Status column, the status bar, the empty list's reason (Graphite layout)" = grey(0xd8), grey(0x40);
     menu_shortcut: "menu.shortcut", "A menu item's keyboard shortcut, and Find's (Graphite layout)" = grey(0xab), grey(0x6d);

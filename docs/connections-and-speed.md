@@ -8,28 +8,34 @@ A download shows its progress in its [details](download-list.md#a-downloads-deta
 
 ![The progress window](images/progress.webp)
 
-The details show the file's name (and, when it isn't simply downloading, its state: **Stopped**, **Waiting**, **Stopped by an error** and so on), then:
+The details show the file's name, with where it comes from beside it (a finished one's folder), then:
 
-- How far it is, large, with the time left beside it.
+- How far it is, large, or its state (**Stopped**, **Waiting**, **Error** and so on). On the same
+  line, how much has come of the whole and the speed (**2.38 of 5.80 GB, 18.400 MB/s**), and the
+  time left.
 - A strip of the whole file. The file is split into parts that download side by side; each part
   has its own place in the strip, as wide as its share of the file, filled as far as it has come,
   with a small mark where it is being written now. With many small parts the strip is one
   plain fill. A torrent's strip shows its pieces: the brighter a place, the more of its pieces
   are in. A video's strip is one plain fill.
-- How much has come of the whole (**2.38 of 5.80 GB**), and the speed.
+- **Speed, last 60 s**: a graph of the last minute, with the limit as a dashed line, so you can
+  see whether the limit holds the download back. It starts empty when the details open.
+
+In a window narrower than 900 points, **Info** and the other tabs are under these instead of beside
+them.
 
 Each state has its own look:
 
-- **Stopped**: the strip turns grey and the percent dims; **Resumes where it stopped** when the
-  server allows it.
-- **Stopped by an error**: the part still missing is hatched in red, and the reason is in its
-  own line under the strip, such as **The download link has expired (HTTP 403).**
+- **Stopped**: the strip turns grey, with how much is in and its percent beside the word.
+- **Error**: the part still missing is hatched in red, how much is kept is beside the word, and the
+  reason is under the strip, with what to do about it, such as **The download link has expired
+  (HTTP 403). Refresh the download address and it carries on from 41%.**
 - **Size not known**: the server didn't say how big the file is, so the reading is how much has
   come, with the speed beside it, and there is no time estimate.
-- **Waiting**: the queue it waits in, such as **in Main queue**.
-- **Finishing** once every byte is in (**Writing the file**), **Joining picture and sound** for
-  a video, or **Checking files** for a torrent (the bytes checked, then it downloads what's
-  missing).
+- **Waiting**: the queue it waits in, and its size.
+- **Done**: where the file is, and its size.
+- Once every byte is in: **Writing the file**, or **Joining picture and sound** for a video. A
+  torrent says **Checking files** while it checks its bytes, then downloads what's missing.
 - **At Real-Debrid** (or your service): how far your debrid service has come; then the files
   come here at full speed.
 - **Sharing**, for a finished torrent: its ratio, what it sent and to how many peers.
@@ -38,8 +44,8 @@ Each state has its own look:
 
 **Info** has:
 
-- **Saved to** — the folder; its button shows the download there.
-- **From** — the download's address; its button copies it.
+- **Saved to** — the folder; click it to show the download there.
+- **From** — the download's address; click it to copy it.
 - **Server** — where the server is, and how near. See [Where the server is](#where-the-server-is).
 - **Can resume** — **Yes** if the server lets Grabbit continue the download later, **No** if it doesn't.
 - **Limit** — a limit for this download only. See [For one download](#for-one-download).
@@ -47,8 +53,6 @@ Each state has its own look:
 
 A video shows **Format** and **Downloaded by** in place of **Server** and **Can resume**.
 
-Under how far it is, **Speed, last 60 s**: a graph of the last minute, with the limit as a dashed line,
-so you can see whether the limit holds the download back. It starts empty when the details open.
 **Connections** has one row per connection, with its number, how much it has received and
 its speed, or what it is doing (receiving ones first, then those retrying, connecting, and done).
 
@@ -83,7 +87,7 @@ How Grabbit knows:
 ## When a download finishes
 
 The list shows it finished, and [its details](download-list.md#a-downloads-details) have **Open** (its
-arrow has the largest files and **Open with...**) and **Open folder**. A download saved as a folder, such as a torrent of several files, opens its main file, the one it is mostly made of, and **Open folder** shows that file in the folder; when there is no main file, **Open folder** opens the folder and **Open file** lists its largest files. If the file was moved or deleted since, the details say so, with **Open folder** in its place.
+arrow has the largest files and **Open with...**) and, after **Saved to**, its folder: click it to see the file there. A download saved as a folder, such as a torrent of several files, opens its main file, the one it is mostly made of, and its folder shows that file; when there is no main file, **Open folder** opens the folder and **Open file** lists its largest files. If the file was moved or deleted since, the details say so, with **Open folder** in its place.
 
 You can also drag the file's name at the top of its details into Explorer, an email or a chat to drop the file there. As when you drag a file in Explorer, a folder on the same drive gets the file moved there and another drive gets a copy (hold **Shift** to move it, **Ctrl** to copy it). The download follows a moved file: the list and **Open** find it in its new place.
 
