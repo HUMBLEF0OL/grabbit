@@ -23,7 +23,7 @@ The download list redesigned: tabs over it, a ring for each download's state, an
 
 ### Fixed
 
-- **A download given another name and left for later is no longer deleted.** With **Start downloading immediately while displaying "Download file info" dialog** on, changing the name or folder and choosing **Later** could let a running queue, or the end of a download limit, finish the download under its old name, and that file was then deleted. It now starts under its new name.
+- **A download given another name and left for later is no longer deleted.** With **Start downloading immediately while displaying "Download file info" dialog** on, changing the name or folder and choosing **Later** could let a running queue, the end of a download limit or a network adapter coming back finish the download under its old name, and that file was then deleted. It now starts under its new name; and **Later** on a download the limit held leaves it to its queue.
 - **Screen readers read where a download's server is** and how near, in its details, its Properties and the download question; it was painted only.
 - **A freeze inside the graphics driver with Direct3D 12 moves Grabbit to OpenGL** (#135, upstream issue 847). When the window froze inside a graphics card's Direct3D 12 driver (Intel's, NVIDIA's, AMD's), every later start drew with Direct3D 12 again and could freeze the same way. Grabbit now remembers it, as it did for a freeze inside OpenGL's driver: the next starts draw with OpenGL, **View → Draw with** says why, and Direct3D 12 is tried again after a month, or at once after a graphics driver update.
 

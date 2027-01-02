@@ -4,12 +4,12 @@ title: Accessible download manager: screen readers and full keyboard use
 headline: Every window, from the keyboard. Read aloud.
 line: Works with Narrator and NVDA, and everything can be done from the keyboard, menus and dialogs included.
 lede: Grabbit works with screen readers such as Narrator and NVDA, which hear what each control is and its state. Everything can be done from the keyboard, with the keys most Windows programs use.
-description: Grabbit works with screen readers (Narrator, NVDA) and from the keyboard alone: menus, dialogs, the download list and the Categories tree.
+description: Grabbit works with screen readers (Narrator, NVDA) and from the keyboard alone: menus, dialogs, the download list and a download's details.
 group: app
 order: 350
 since: 0.2.2
 shot: images/help/main-window.webp
-shot_alt: The main window: the menu bar, the toolbar, the categories on the left and the download list on the right
+shot_alt: The main window: the menu bar, the toolbar, the paste bar, the tabs over the download list and a download's details under it
 where: Help → Keyboard shortcuts
 help: keyboard-shortcuts.md
 ---
@@ -27,8 +27,9 @@ The help names Windows' screen readers, Narrator and NVDA.
 The keys are the ones Windows users already know. **Ctrl+N** adds a download, **Ctrl+F** finds
 one, **Enter** opens it and **Alt+Enter** shows its **Properties**. **F10** or **Alt** opens the
 menus, and the underlined letters run their items. **Shift+F10** or the **Menu** key opens the
-selected download's menu. **Tab** moves between the **Categories** tree and the list, and the
-tree answers the arrow keys.
+selected download's menu. **Tab** moves between the paste bar, the tabs above the list, the list and a
+download's details, **F6** from one part of the window to the next, and **Left** and **Right** change
+the tab.
 
 In dialogs, **Tab** moves between controls, the arrows go through radio groups and tab strips,
 **Ctrl+Tab** changes tabs, and typing a name jumps to it in any list or drop-down. The paste
@@ -46,8 +47,7 @@ button greys itself or Escape closes a drop-down, so **Tab** never starts over a
 
 <!--@coming 0.5-->
 
-The **Categories** pane will read as a tree, each category with its count, open or shut, and the
-menu bar and every right-click menu as menus whose items can be run. Screen readers will reach
+The menu bar and every right-click menu will read as menus whose items can be run. Screen readers will reach
 every row of a list, not only those in view, with its place ("12 of 40"), and lists such as Download video's qualities and Add torrent's files will read with their
 names and ticks. A window will show its contents the first time a screen reader reads it, and a
 drop-down's choice can be set by its text. In dark mode, grey notes and error texts will have the

@@ -2996,6 +2996,15 @@ impl App {
             self.stop(id);
         }
         if !now {
+            // Later: for its queue to start, not the end of a limit it was held by.
+            let waits = self.item(id).is_some_and(|i| {
+                i.live.is_none() && i.status == Status::Queued && i.downloaded == 0
+            });
+            self.let_go(id);
+            // One that never ran still waits, as any left for later.
+            if waits && let Some(item) = self.item(id) {
+                item.status = Status::Queued;
+            }
             self.queue_later(vec![id], self.settings.queue_panel_later);
         }
         self.reveal(id);
@@ -3059,7 +3068,12 @@ impl App {
                     }
                     item.dest = dest;
                     item.downloaded = 0;
-                    item.status = Status::Stopped;
+                    // Left for later, with nothing of it yet: it waits, as any other.
+                    item.status = if start {
+                        Status::Stopped
+                    } else {
+                        Status::Queued
+                    };
                     // Download File Info's place, given without waiting for the disk (#743).
                     item.number_at_start = true;
                     if start {
@@ -4270,6 +4284,12 @@ impl App {
     /// [`Self::start`] without its notification: did it fail before it ran (no yt-dlp, a proxy
     /// it can't use)? A failure as any: a queue tries it again after its delay, so many times.
     fn start_failed(&mut self, id: u64, show: Show) -> bool {
+        // To be dropped, or to start over in another place: `finish_stopped` does it, whoever
+        // asks (the download limit's end, the network adapter back, the automation API). Started
+        // here, under its old name, it would finish a file that is then deleted.
+        if self.after_stop.iter().any(|(a, _)| *a == id) {
+            return false;
+        }
         #[cfg(test)]
         self.shows.push((id, show));
         let idle = self.item(id).is_some_and(|i| {
@@ -4608,6 +4628,12 @@ impl App {
         if saved == Some(true) {
             self.saved_by_hand.insert(id);
         }
+        self.let_go(id);
+    }
+
+    /// Download `id` no longer waits to start again by itself (the network adapter, a new speed
+    /// limit, the download limit).
+    fn let_go(&mut self, id: u64) {
         self.adapter_paused.retain(|x| *x != id);
         self.limit_restarts.retain(|x| *x != id);
         if let Some(at) = self.quota.held.iter().position(|x| *x == id) {
@@ -8030,12 +8056,6 @@ impl App {
             }
             Some(false) => {
                 for id in std::mem::take(&mut self.quota.held) {
-                    // To be dropped, or to start over in another place: `finish_stopped` does
-                    // it. Started here, under its old name, it would finish a file that is then
-                    // deleted.
-                    if self.after_stop.iter().any(|(a, _)| *a == id) {
-                        continue;
-                    }
                     if let Some(item) = self.item(id) {
                         item.status = Status::Stopped;
                     }
@@ -14246,6 +14266,53 @@ mod window_thread_tests {
         assert_eq!(get(&app, id).dest, new);
         assert_eq!(std::fs::metadata(&new).unwrap().len(), 200 << 10);
         assert!(!old.exists());
+    }
+
+    /// Later on a download the limit holds leaves it to its queue: the limit's end doesn't start
+    /// it, its name changed or not.
+    #[test]
+    fn later_leaves_a_held_download_to_its_queue() {
+        for renamed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (old, new) = (dir.path().join("old.bin"), dir.path().join("new.bin"));
+            let mut app = app(vec![row(1, &old, Status::Queued)], dir.path());
+            let (gate, _seen) = slow_deletes(&mut app, dir.path());
+            drop(gate);
+            let ctx = egui::Context::default();
+            app.settings.queue_panel_later = false;
+            let url = get(&app, 1).url.clone();
+            app.open_file_info(
+                dialogs::NewUrl { url, login: None },
+                Default::default(),
+                &ctx,
+            );
+            let mut fi = app.file_info.take().unwrap();
+            let to = if renamed { &new } else { &old };
+            fi.save_as = to.display().to_string();
+            (app.quota.blocked, app.quota.held) = (true, vec![1]);
+            app.adapter_paused.push(1);
+            app.adopt_early(&fi, 1, dialogs::Start::Later);
+            app.finish_stopped();
+            app.settings.limits_on = false;
+            app.poll(&ctx);
+            assert!(app.shows.is_empty(), "renamed: {renamed}");
+            assert!(app.adapter_paused.is_empty());
+            assert_eq!(get(&app, 1).dest, *to);
+            assert_eq!(get(&app, 1).status, Status::Queued);
+        }
+    }
+
+    /// No start goes ahead for one that waits to start over, whoever asks.
+    #[test]
+    fn nothing_starts_what_waits_for_its_new_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old.bin"), dir.path().join("new.bin"));
+        let mut app = app(vec![row(1, &old, Status::Stopped)], dir.path());
+        app.after_stop.push((1, Some((new, false))));
+        app.adapter_paused.push(1);
+        app.network_adapter_tick(&egui::Context::default());
+        app.start(1, Show::None);
+        assert!(app.shows.is_empty() && get(&app, 1).live.is_none());
     }
 
     /// The download limit's end starts again what it held, but not one that waits to start over

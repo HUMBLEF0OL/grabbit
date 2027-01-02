@@ -19,7 +19,7 @@ You can add your own queues in the Scheduler, with **New queue...**.
 - Or select downloads in the list, right-click and choose **Add to queue**, then the queue. A download that is already in a queue shows **Move to queue** instead.
 - To take a download out of its queue, right-click it and choose **Remove from queue**. The download stays in the list.
 
-A waiting download's row names the queue it waits in, and the **Waiting** tab lists them all. Right-click a download for **Add to queue**, **Move to queue** and **Remove from queue**; the Scheduler edits each queue's files.
+A download that hasn't started yet is under the **Waiting** tab, its row naming the queue it waits in; one stopped part-way stays under **Active**, a failed one under **Errors**. Right-click a download for **Add to queue**, **Move to queue** and **Remove from queue**; the Scheduler edits each queue's files.
 
 ### Start and stop a queue
 

@@ -748,7 +748,7 @@ upstream fixes and features of 2026-11-21.
 ## Version 1.2.0
 
 Released 2027-01-02: the download list redesigned, with a download's details in it instead of
-windows of their own (plan 14), and two fixes.
+windows of their own (plan 14), and fixes.
 
 - ✅ The download list redesigned; details in the list instead of per-download windows (plan 14,
   `design/graphite/plans/14-download-list.md`). Done: the list's model (14a): view tabs (All,
@@ -771,8 +771,9 @@ windows of their own (plan 14), and two fixes.
   is on, and the help pages' pictures of the list and the details taken again; and the website's pages
   and pictures
 - ✅ A download started early behind Download File Info, given another name or folder and left
-  for Later, starts from a running queue, or after a download limit, under its new name; its
-  finished file was deleted
+  for Later, is started by its queue under its new name, never under its old one (by a queue, a
+  download limit's end or a network adapter coming back); its finished file was deleted
+- ✅ Screen readers read where a download's server is and how near; it was painted only
 - ✅ A freeze inside a Direct3D 12 graphics driver (Intel's, NVIDIA's, AMD's) moves Grabbit to
   OpenGL from the next start, as a freeze inside OpenGL's driver already did
   ([#135](https://github.com/HUMBLEF0OL/grabbit/issues/135), upstream issue 847)
