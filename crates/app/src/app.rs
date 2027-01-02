@@ -8030,6 +8030,12 @@ impl App {
             }
             Some(false) => {
                 for id in std::mem::take(&mut self.quota.held) {
+                    // To be dropped, or to start over in another place: `finish_stopped` does
+                    // it. Started here, under its old name, it would finish a file that is then
+                    // deleted.
+                    if self.after_stop.iter().any(|(a, _)| *a == id) {
+                        continue;
+                    }
                     if let Some(item) = self.item(id) {
                         item.status = Status::Stopped;
                     }
@@ -14175,6 +14181,93 @@ mod window_thread_tests {
             );
             app.stop(id);
         }
+    }
+
+    /// Download File Info given another name and Later on a download that started early, the
+    /// main queue running with a free slot: the queue never starts it again under its old name
+    /// while its move waits for it to stop. It did, and the file that run finished was deleted
+    /// as the early start's.
+    #[test]
+    fn a_running_queue_waits_for_an_early_starts_new_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old.bin"), dir.path().join("new.bin"));
+        // One stopped by hand keeps the queue running (an empty one is done), its slots free.
+        let held = row(1, &dir.path().join("held.bin"), Status::Stopped);
+        let mut app = app(vec![held], dir.path());
+        let lab = app
+            .rt
+            .block_on(mdm_labserver::LabServer::start(Default::default()))
+            .unwrap();
+        let ctx = egui::Context::default();
+        app.settings.start_immediately = true;
+        // Later goes straight into the main queue.
+        app.settings.queue_panel_later = false;
+        app.stopped_by_hand.insert(1);
+        app.queues[0].items.push(1);
+        app.queues[0].running = true;
+        let (gate, seen) = slow_deletes(&mut app, dir.path());
+        drop(gate);
+        // About a second long: still running when the dialog is answered.
+        let url = url::Url::parse(&lab.url("/gen/200K/old.bin?rate=200K")).unwrap();
+        let named = ipc::Command {
+            name: Some("old.bin".into()),
+            size: Some(200 << 10),
+            ..Default::default()
+        };
+        app.open_file_info(dialogs::NewUrl { url, login: None }, named, &ctx);
+        let mut fi = app.file_info.take().unwrap();
+        fi.save_as = old.display().to_string();
+        let end = Instant::now() + Duration::from_secs(10);
+        while fi.early.is_none() {
+            assert!(Instant::now() < end, "it never started early");
+            app.start_early(&mut fi);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let id = fi.early.unwrap();
+        while get(&app, id).downloaded == 0 {
+            assert!(Instant::now() < end, "nothing came");
+            app.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(get(&app, id).live.is_some() && get(&app, id).dest == old);
+        fi.save_as = new.display().to_string();
+        app.adopt_early(&fi, id, dialogs::Start::Later);
+        // Frames, in their order: the clock, then the dialogs.
+        while !(app.after_stop.is_empty() && get(&app, id).status == Status::Complete) {
+            assert!(Instant::now() < end, "it never finished");
+            app.poll(&ctx);
+            app.finish_stopped();
+            std::thread::sleep(Duration::from_millis(5));
+            assert!(
+                !seen.lock().unwrap().contains(&old),
+                "a finished file was deleted"
+            );
+        }
+        assert_eq!(get(&app, id).dest, new);
+        assert_eq!(std::fs::metadata(&new).unwrap().len(), 200 << 10);
+        assert!(!old.exists());
+    }
+
+    /// The download limit's end starts again what it held, but not one that waits to start over
+    /// under another name (Download File Info's answer): never under its old one.
+    #[test]
+    fn the_limits_end_waits_for_an_early_starts_new_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old.bin"), dir.path().join("new.bin"));
+        let other = row(2, &dir.path().join("other.bin"), Status::Queued);
+        let mut app = app(vec![row(1, &old, Status::Queued), other], dir.path());
+        let (gate, _seen) = slow_deletes(&mut app, dir.path());
+        drop(gate);
+        app.settings.limits_on = false;
+        (app.quota.blocked, app.quota.held) = (true, vec![1, 2]);
+        app.after_stop.push((1, Some((new.clone(), true))));
+        app.poll(&egui::Context::default());
+        let started = |a: &App| a.shows.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        assert_eq!(started(&app), [2]);
+        app.finish_stopped();
+        assert!(app.after_stop.is_empty());
+        assert_eq!(get(&app, 1).dest, new);
+        assert_eq!(started(&app), [2, 1]);
     }
 
     /// Adding an address already in the list as a finished download doesn't look at its file on

@@ -929,6 +929,9 @@ These ship in a later version, when they're ready.
   ([#507](https://github.com/anefzaoui/misterdownloadmanager/issues/507)): fix in review
 - 🔄 A freeze when a video finishes, while its file is marked as downloaded from the web
   ([#510](https://github.com/anefzaoui/misterdownloadmanager/issues/510)): fix in review
+- ✅ A download started early behind Download File Info, given another name or folder and left
+  for Later, starts from a running queue, or after a download limit, under its new name; its
+  finished file was deleted
 - ✅ A bright white line under the menu bar in dark mode
   ([#379](https://github.com/anefzaoui/misterdownloadmanager/issues/379)): gone with the old looks
   (Graphite, the only one, never drew it)
