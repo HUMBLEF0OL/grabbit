@@ -54,9 +54,7 @@ attach the crash data**.
 
 <!--@coming 0.5-->
 
-A freeze report will say whether Grabbit's window ran all along (a loop), waited (on a lock, the disk
+A freeze report says whether Grabbit's window ran all along (a loop), waited (on a lock, the disk
 or the network), or hardly ran at all. That last kind usually means a computer too busy to run
 Grabbit, most likely not a bug in Grabbit, and those reports share one signature so they find one issue
-instead of many. The window's title will be in Grabbit's language
-too, and the report will keep its own lines in every language, left to right in Arabic and
-Persian.
+instead of many.

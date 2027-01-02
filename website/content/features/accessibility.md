@@ -47,12 +47,12 @@ button greys itself or Escape closes a drop-down, so **Tab** never starts over a
 
 <!--@coming 0.5-->
 
-The menu bar and every right-click menu will read as menus whose items can be run. Screen readers will reach
-every row of a list, not only those in view, with its place ("12 of 40"), and lists such as Download video's qualities and Add torrent's files will read with their
-names and ticks. A window will show its contents the first time a screen reader reads it, and a
-drop-down's choice can be set by its text. In dark mode, grey notes and error texts will have the
+The menu bar and every right-click menu read as menus whose items can be run. Screen readers reach
+every row of a list, not only those in view, with its place ("12 of 40"), and lists such as Download video's qualities and Add torrent's files read with their
+names and ticks. A window shows its contents the first time a screen reader reads it, and a
+drop-down's choice can be set by its text. In dark mode, grey notes and error texts have the
 4.5:1 contrast WCAG asks for. A theme file with `contrast = "high"` draws every edge and text in
 stronger colours (see [themes](/themes.html)). **View → Interface
-size** will make every window larger, from 100 % to 200 % on top of the system's display scale,
+size** makes every window larger, from 100 % to 200 % on top of the system's display scale,
 with **Ctrl +**, **Ctrl −** and **Ctrl 0** in any Grabbit window, as in a browser; a window larger
 than the screen scrolls the rest.
